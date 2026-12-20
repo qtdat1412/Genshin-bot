@@ -1,4 +1,4 @@
-package com.genshin.bot
+﻿package com.genshin.bot
 
 import android.app.Service
 import android.content.Intent
@@ -40,9 +40,7 @@ class FloatingOverlayService : Service() {
     private lateinit var bubbleBorderView: View
     private lateinit var bubbleStatusDot: View
     private lateinit var panelView: View
-    private lateinit var panelScrimView: View
     private lateinit var panelStatusText: TextView
-    private lateinit var masterSwitch: Switch
     private lateinit var rightContentContainer: LinearLayout
 
     private val tabViews = mutableMapOf<MacroSection, TextView>()
@@ -52,9 +50,10 @@ class FloatingOverlayService : Service() {
     private var running = false
     private var expanded = false
     private var runToken = 0
+    private var suppressSwitchEvents = false
     private var currentMode = MacroMode.DIALOG_SKIP
     private var selectedSection = MacroSection.entries.first()
-    private var scrimAlpha = 180 // 40..240
+    private var uiAlphaPercent = 95 // 25..100 (%)
 
     private var bubbleBitmap: Bitmap? = null
     private var panelBgDrawable: Drawable? = null
@@ -117,7 +116,7 @@ class FloatingOverlayService : Service() {
         }
         if (!::bubbleContainer.isInitialized) {
             val prefs = getSharedPreferences("genshin_bot_assets", MODE_PRIVATE)
-            scrimAlpha = prefs.getInt("panel_scrim_alpha", 180).coerceIn(40, 240)
+            uiAlphaPercent = prefs.getInt("panel_ui_alpha", 100).coerceIn(20, 100)
             bubbleBitmap = loadBubbleBitmap()
             panelBgDrawable = loadPanelDrawable()
             initOverlays()
@@ -127,7 +126,13 @@ class FloatingOverlayService : Service() {
     }
 
     private fun loadBubbleBitmap(): Bitmap? {
-        val candidates = listOf("bubble_small.png", "bubble_small.webp", "bubble_small.jpg", "bubble_small.jpeg")
+        val candidates = listOf(
+            "overlaybubble_small.png",
+            "bubble_small.png",
+            "bubble_small.webp",
+            "bubble_small.jpg",
+            "bubble_small.jpeg"
+        )
         for (name in candidates) {
             runCatching {
                 assets.open(name).use { return BitmapFactory.decodeStream(it) }
@@ -137,7 +142,14 @@ class FloatingOverlayService : Service() {
     }
 
     private fun loadPanelDrawable(): Drawable? {
-        val candidates = listOf("panel_large.webp", "panel_large.gif", "panel_large.png", "panel_large.jpg", "panel_large.jpeg")
+        val candidates = listOf(
+            "overlaypanel_large.png",
+            "panel_large.webp",
+            "panel_large.gif",
+            "panel_large.png",
+            "panel_large.jpg",
+            "panel_large.jpeg"
+        )
         for (name in candidates) {
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -254,6 +266,7 @@ class FloatingOverlayService : Service() {
     private fun buildPanelView(density: Float): View {
         val cornerPx = 14 * density
         val rootFrame = FrameLayout(this).apply {
+            alpha = uiAlphaPercent / 100f
             background = GradientDrawable().apply {
                 cornerRadius = cornerPx
                 setColor(Color.parseColor("#F00B1120"))
@@ -279,14 +292,15 @@ class FloatingOverlayService : Service() {
             rootFrame.addView(bgImage)
         }
 
-        panelScrimView = View(this).apply {
-            setBackgroundColor(Color.argb(scrimAlpha, 11, 17, 32))
+        // Lớp phủ mờ nhẹ giúp chữ dễ đọc nhưng vẫn hiện rõ ảnh nền menu
+        val scrimView = View(this).apply {
+            setBackgroundColor(Color.argb(120, 11, 17, 32))
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         }
-        rootFrame.addView(panelScrimView)
+        rootFrame.addView(scrimView)
 
         val mainRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -300,7 +314,7 @@ class FloatingOverlayService : Service() {
         val sidebar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((8 * density).toInt(), (8 * density).toInt(), (8 * density).toInt(), (8 * density).toInt())
-            setBackgroundColor(Color.parseColor("#B3090E1A"))
+            setBackgroundColor(Color.parseColor("#99090E1A"))
             layoutParams = LinearLayout.LayoutParams(
                 (128 * density).toInt(),
                 LinearLayout.LayoutParams.MATCH_PARENT
@@ -393,7 +407,7 @@ class FloatingOverlayService : Service() {
         val headerBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, (2 * density).toInt(), 0, (8 * density).toInt())
+            setPadding(0, (2 * density).toInt(), 0, (4 * density).toInt())
         }
         val titleTv = TextView(this).apply {
             text = "GenshinBot V1"
@@ -406,19 +420,10 @@ class FloatingOverlayService : Service() {
         attachDragAndClick(headerBar, panelParams, null)
         rightCol.addView(headerBar)
 
-        // Dòng công tắc tổng + trạng thái
-        masterSwitch = createStyledSwitch("Bật Bot Auto").apply {
-            setOnCheckedChangeListener { _, isChecked ->
-                if (isChecked && !running) startBot()
-                else if (!isChecked && running) stopBot()
-            }
-        }
-        rightCol.addView(masterSwitch)
-
         panelStatusText = TextView(this).apply {
             textSize = 11f
             setTextColor(Color.parseColor("#9CA3AF"))
-            setPadding(0, (2 * density).toInt(), 0, (4 * density).toInt())
+            setPadding(0, 0, 0, (4 * density).toInt())
         }
         rightCol.addView(panelStatusText)
 
@@ -434,31 +439,31 @@ class FloatingOverlayService : Service() {
         contentScroll.addView(rightContentContainer)
         rightCol.addView(contentScroll)
 
-        // Thanh chỉnh độ mờ ảnh nền ngay trong menu
+        // Thanh chỉnh độ trong suốt toàn bộ UI menu (25% -> 100%)
         val opacityRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, (6 * density).toInt(), 0, 0)
         }
         val opacityLabel = TextView(this).apply {
-            text = "Độ tối nền"
+            text = "Độ trong suốt UI"
             textSize = 11f
             setTextColor(Color.parseColor("#CBD5E1"))
         }
         val opacitySeek = SeekBar(this).apply {
-            max = 200
-            progress = (scrimAlpha - 40).coerceIn(0, 200)
+            max = 80
+            progress = (100 - uiAlphaPercent).coerceIn(0, 80)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                    scrimAlpha = progress + 40
-                    panelScrimView.setBackgroundColor(Color.argb(scrimAlpha, 11, 17, 32))
+                    uiAlphaPercent = 100 - progress
+                    rootFrame.alpha = uiAlphaPercent / 100f
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) = Unit
                 override fun onStopTrackingTouch(sb: SeekBar?) {
                     getSharedPreferences("genshin_bot_assets", MODE_PRIVATE)
                         .edit()
-                        .putInt("panel_scrim_alpha", scrimAlpha)
+                        .putInt("panel_ui_alpha", uiAlphaPercent)
                         .apply()
                 }
             })
@@ -518,7 +523,7 @@ class FloatingOverlayService : Service() {
 
                 pair.forEachIndexed { colIdx, mode ->
                     val sw = createStyledSwitch(mode.label).apply {
-                        isChecked = (mode == currentMode)
+                        isChecked = (running && mode == currentMode)
                         layoutParams = LinearLayout.LayoutParams(
                             0,
                             LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -527,19 +532,17 @@ class FloatingOverlayService : Service() {
                             if (colIdx == 0) marginEnd = (8 * density).toInt()
                         }
                         setOnCheckedChangeListener { _, isChecked ->
+                            if (suppressSwitchEvents) return@setOnCheckedChangeListener
                             if (isChecked) {
                                 currentMode = mode
+                                suppressSwitchEvents = true
                                 modeSwitches.forEach { (m, other) ->
                                     if (m != mode && other.isChecked) other.isChecked = false
                                 }
-                                if (running) {
-                                    stopBot()
-                                    startBot()
-                                } else {
-                                    refreshPanelInfo()
-                                }
-                            } else if (mode == currentMode) {
-                                this.isChecked = true
+                                suppressSwitchEvents = false
+                                startBot()
+                            } else if (mode == currentMode && running) {
+                                stopBot()
                             }
                         }
                     }
@@ -651,7 +654,7 @@ class FloatingOverlayService : Service() {
 
     private fun startBot() {
         if (BotAccessibilityService.instance == null) {
-            if (::masterSwitch.isInitialized) masterSwitch.isChecked = false
+            running = false
             refreshPanelInfo("Chưa bật Trợ năng — quay lại app bật bước 2!")
             return
         }
@@ -672,11 +675,20 @@ class FloatingOverlayService : Service() {
     private fun refreshPanelInfo(warning: String? = null) {
         val density = resources.displayMetrics.density
         if (::panelStatusText.isInitialized) {
-            panelStatusText.text = warning ?: "Chế độ: ${currentMode.label} | ${if (running) "ĐANG CHẠY" else "ĐANG DỪNG"}"
+            panelStatusText.text = warning
+                ?: if (running) "Đang chạy: ${currentMode.label}" else "Trạng thái: ĐANG DỪNG"
         }
-        if (::masterSwitch.isInitialized && masterSwitch.isChecked != running) {
-            masterSwitch.isChecked = running
+
+        // Đồng bộ trạng thái bật/tắt của các công tắc chức năng
+        suppressSwitchEvents = true
+        modeSwitches.forEach { (mode, sw) ->
+            val shouldBeChecked = running && (mode == currentMode)
+            if (sw.isChecked != shouldBeChecked) {
+                sw.isChecked = shouldBeChecked
+            }
         }
+        suppressSwitchEvents = false
+
         val statusColor = Color.parseColor(if (running) "#EF4444" else "#60A5FA")
         if (::bubbleBorderView.isInitialized) {
             (bubbleBorderView.background as? GradientDrawable)?.setStroke(
