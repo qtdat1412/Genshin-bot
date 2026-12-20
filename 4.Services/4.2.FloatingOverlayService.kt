@@ -1,0 +1,714 @@
+package com.genshin.bot
+
+import android.app.Service
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.graphics.Outline
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewOutlineProvider
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
+import android.widget.TextView
+import kotlin.math.abs
+import kotlin.random.Random
+
+class FloatingOverlayService : Service() {
+
+    private lateinit var windowManager: WindowManager
+    private lateinit var bubbleContainer: FrameLayout
+    private lateinit var bubbleBorderView: View
+    private lateinit var bubbleStatusDot: View
+    private lateinit var panelView: View
+    private lateinit var panelScrimView: View
+    private lateinit var panelStatusText: TextView
+    private lateinit var masterSwitch: Switch
+    private lateinit var rightContentContainer: LinearLayout
+
+    private val tabViews = mutableMapOf<MacroSection, TextView>()
+    private val modeSwitches = mutableMapOf<MacroMode, Switch>()
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var running = false
+    private var expanded = false
+    private var runToken = 0
+    private var currentMode = MacroMode.DIALOG_SKIP
+    private var selectedSection = MacroSection.entries.first()
+    private var scrimAlpha = 180 // 40..240
+
+    private var bubbleBitmap: Bitmap? = null
+    private var panelBgDrawable: Drawable? = null
+
+    private lateinit var bubbleParams: WindowManager.LayoutParams
+    private lateinit var panelParams: WindowManager.LayoutParams
+
+    private fun scheduleLoop(token: Int, delayMs: Long = 0L) {
+        handler.postDelayed({
+            if (!running || token != runToken) return@postDelayed
+            val service = BotAccessibilityService.instance
+            if (service == null) {
+                refreshPanelInfo("Chưa bật Trợ năng (Accessibility)!")
+                scheduleLoop(token, 1000L)
+                return@postDelayed
+            }
+            val steps = currentMode.steps
+            if (steps.isEmpty()) {
+                refreshPanelInfo("Chế độ này chưa có bước bấm.")
+                stopBot()
+                return@postDelayed
+            }
+            runSteps(service, steps, 0, token) {
+                if (running && token == runToken) {
+                    val nextDelay = (currentMode.loopDelayMs + Random.nextLong(0L, 250L))
+                        .coerceAtLeast(100L)
+                    scheduleLoop(token, nextDelay)
+                }
+            }
+        }, delayMs)
+    }
+
+    private fun runSteps(
+        service: BotAccessibilityService,
+        steps: List<TapStep>,
+        index: Int,
+        token: Int,
+        onFinished: () -> Unit
+    ) {
+        if (!running || token != runToken || index >= steps.size) {
+            onFinished()
+            return
+        }
+        val step = steps[index]
+        service.tapPercent(step.xPct, step.yPct) {
+            if (!running || token != runToken) return@tapPercent
+            val halfJitter = (step.jitterMs / 2L).coerceAtLeast(0L)
+            val jitter = if (halfJitter > 0L) Random.nextLong(-halfJitter, halfJitter + 1L) else 0L
+            val wait = (step.delayMs + jitter).coerceAtLeast(80L)
+            handler.postDelayed({
+                runSteps(service, steps, index + 1, token, onFinished)
+            }, wait)
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        intent?.getStringExtra(EXTRA_MODE)?.let { name ->
+            currentMode = runCatching { MacroMode.valueOf(name) }.getOrDefault(MacroMode.DIALOG_SKIP)
+            selectedSection = currentMode.section
+        }
+        if (!::bubbleContainer.isInitialized) {
+            val prefs = getSharedPreferences("genshin_bot_assets", MODE_PRIVATE)
+            scrimAlpha = prefs.getInt("panel_scrim_alpha", 180).coerceIn(40, 240)
+            bubbleBitmap = loadBubbleBitmap()
+            panelBgDrawable = loadPanelDrawable()
+            initOverlays()
+        }
+        refreshPanelInfo()
+        return START_STICKY
+    }
+
+    private fun loadBubbleBitmap(): Bitmap? {
+        val candidates = listOf("bubble_small.png", "bubble_small.webp", "bubble_small.jpg", "bubble_small.jpeg")
+        for (name in candidates) {
+            runCatching {
+                assets.open(name).use { return BitmapFactory.decodeStream(it) }
+            }
+        }
+        return null
+    }
+
+    private fun loadPanelDrawable(): Drawable? {
+        val candidates = listOf("panel_large.webp", "panel_large.gif", "panel_large.png", "panel_large.jpg", "panel_large.jpeg")
+        for (name in candidates) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    return ImageDecoder.decodeDrawable(ImageDecoder.createSource(assets, name))
+                } else {
+                    assets.open(name).use {
+                        val bmp = BitmapFactory.decodeStream(it)
+                        if (bmp != null) return BitmapDrawable(resources, bmp)
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun startPanelAnimation() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            (panelBgDrawable as? AnimatedImageDrawable)?.start()
+        }
+    }
+
+    private fun stopPanelAnimation() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            (panelBgDrawable as? AnimatedImageDrawable)?.stop()
+        }
+    }
+
+    private fun initOverlays() {
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        val density = resources.displayMetrics.density
+        val bubbleSize = (58 * density).toInt()
+
+        bubbleParams = WindowManager.LayoutParams(
+            bubbleSize,
+            bubbleSize,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (24 * density).toInt()
+            y = (140 * density).toInt()
+        }
+
+        bubbleContainer = buildBubbleView(density, bubbleSize)
+        attachDragAndClick(bubbleContainer, bubbleParams) { expandPanel() }
+
+        // Khung ngang 2 cột kiểu mod menu
+        panelParams = WindowManager.LayoutParams(
+            (460 * density).toInt(),
+            (295 * density).toInt(),
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (48 * density).toInt()
+            y = (52 * density).toInt()
+        }
+
+        panelView = buildPanelView(density)
+        runCatching { windowManager.addView(bubbleContainer, bubbleParams) }
+    }
+
+    private fun buildBubbleView(density: Float, sizePx: Int): FrameLayout {
+        val root = FrameLayout(this)
+
+        val avatarView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            if (bubbleBitmap != null) setImageBitmap(bubbleBitmap) else setImageResource(applicationInfo.icon)
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setOval(0, 0, view.width, view.height)
+                }
+            }
+            clipToOutline = true
+            layoutParams = FrameLayout.LayoutParams(sizePx, sizePx)
+        }
+        root.addView(avatarView)
+
+        bubbleBorderView = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.TRANSPARENT)
+                setStroke((2.5f * density).toInt(), Color.parseColor("#60A5FA"))
+            }
+            layoutParams = FrameLayout.LayoutParams(sizePx, sizePx)
+        }
+        root.addView(bubbleBorderView)
+
+        val dotSize = (13 * density).toInt()
+        bubbleStatusDot = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#60A5FA"))
+                setStroke((2 * density).toInt(), Color.parseColor("#0B1120"))
+            }
+            layoutParams = FrameLayout.LayoutParams(dotSize, dotSize, Gravity.BOTTOM or Gravity.END).apply {
+                setMargins(0, 0, (2 * density).toInt(), (2 * density).toInt())
+            }
+        }
+        root.addView(bubbleStatusDot)
+
+        return root
+    }
+
+    private fun buildPanelView(density: Float): View {
+        val cornerPx = 14 * density
+        val rootFrame = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = cornerPx
+                setColor(Color.parseColor("#F00B1120"))
+                setStroke((1.5f * density).toInt(), Color.parseColor("#334155"))
+            }
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, cornerPx)
+                }
+            }
+            clipToOutline = true
+        }
+
+        if (panelBgDrawable != null) {
+            val bgImage = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setImageDrawable(panelBgDrawable)
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+            rootFrame.addView(bgImage)
+        }
+
+        panelScrimView = View(this).apply {
+            setBackgroundColor(Color.argb(scrimAlpha, 11, 17, 32))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        rootFrame.addView(panelScrimView)
+
+        val mainRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        // === CỘT TRÁI (Sidebar) ===
+        val sidebar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((8 * density).toInt(), (8 * density).toInt(), (8 * density).toInt(), (8 * density).toInt())
+            setBackgroundColor(Color.parseColor("#B3090E1A"))
+            layoutParams = LinearLayout.LayoutParams(
+                (128 * density).toInt(),
+                LinearLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        // Nút X vuông xanh góc trên trái (thu nhỏ về bong bóng)
+        val btnMinimize = TextView(this).apply {
+            text = "X"
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = 8 * density
+                setColor(Color.parseColor("#4F8DFD"))
+            }
+            layoutParams = LinearLayout.LayoutParams((36 * density).toInt(), (36 * density).toInt()).apply {
+                bottomMargin = (10 * density).toInt()
+            }
+            setOnClickListener { collapsePanel() }
+        }
+        sidebar.addView(btnMinimize)
+
+        // Danh sách Tab chức năng
+        val tabScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        }
+        val tabList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        tabViews.clear()
+        MacroSection.entries.forEach { section ->
+            val tv = TextView(this).apply {
+                text = section.title
+                textSize = 12f
+                setPadding((10 * density).toInt(), (9 * density).toInt(), (8 * density).toInt(), (9 * density).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = (6 * density).toInt()
+                }
+                setOnClickListener {
+                    selectedSection = section
+                    rebuildRightContent(density)
+                    refreshTabStyles(density)
+                }
+            }
+            tabViews[section] = tv
+            tabList.addView(tv)
+        }
+        tabScroll.addView(tabList)
+        sidebar.addView(tabScroll)
+
+        // Nút Tắt hẳn ở góc dưới trái
+        val btnExit = TextView(this).apply {
+            text = "Tắt Bot"
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#FCA5A5"))
+            gravity = Gravity.CENTER
+            setPadding(0, (7 * density).toInt(), 0, (7 * density).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 8 * density
+                setColor(Color.parseColor("#40DC2626"))
+                setStroke((1 * density).toInt(), Color.parseColor("#7F1D1D"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (6 * density).toInt()
+            }
+            setOnClickListener { stopSelf() }
+        }
+        sidebar.addView(btnExit)
+
+        mainRow.addView(sidebar)
+
+        // === CỘT PHẢI (Nội dung + Công tắc) ===
+        val rightCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((12 * density).toInt(), (8 * density).toInt(), (12 * density).toInt(), (8 * density).toInt())
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+        }
+
+        // Thanh tiêu đề (kéo thả bảng menu)
+        val headerBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, (2 * density).toInt(), 0, (8 * density).toInt())
+        }
+        val titleTv = TextView(this).apply {
+            text = "GenshinBot V1"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#93C5FD"))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        headerBar.addView(titleTv)
+        attachDragAndClick(headerBar, panelParams, null)
+        rightCol.addView(headerBar)
+
+        // Dòng công tắc tổng + trạng thái
+        masterSwitch = createStyledSwitch("Bật Bot Auto").apply {
+            setOnCheckedChangeListener { _, isChecked ->
+                if (isChecked && !running) startBot()
+                else if (!isChecked && running) stopBot()
+            }
+        }
+        rightCol.addView(masterSwitch)
+
+        panelStatusText = TextView(this).apply {
+            textSize = 11f
+            setTextColor(Color.parseColor("#9CA3AF"))
+            setPadding(0, (2 * density).toInt(), 0, (4 * density).toInt())
+        }
+        rightCol.addView(panelStatusText)
+
+        // Khu vực cuộn chứa các mục con + công tắc 2 cột
+        val contentScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        }
+        rightContentContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        contentScroll.addView(rightContentContainer)
+        rightCol.addView(contentScroll)
+
+        // Thanh chỉnh độ mờ ảnh nền ngay trong menu
+        val opacityRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, (6 * density).toInt(), 0, 0)
+        }
+        val opacityLabel = TextView(this).apply {
+            text = "Độ tối nền"
+            textSize = 11f
+            setTextColor(Color.parseColor("#CBD5E1"))
+        }
+        val opacitySeek = SeekBar(this).apply {
+            max = 200
+            progress = (scrimAlpha - 40).coerceIn(0, 200)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    scrimAlpha = progress + 40
+                    panelScrimView.setBackgroundColor(Color.argb(scrimAlpha, 11, 17, 32))
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    getSharedPreferences("genshin_bot_assets", MODE_PRIVATE)
+                        .edit()
+                        .putInt("panel_scrim_alpha", scrimAlpha)
+                        .apply()
+                }
+            })
+        }
+        opacityRow.addView(opacityLabel)
+        opacityRow.addView(opacitySeek)
+        rightCol.addView(opacityRow)
+
+        mainRow.addView(rightCol)
+        rootFrame.addView(mainRow)
+
+        rebuildRightContent(density)
+        refreshTabStyles(density)
+        return rootFrame
+    }
+
+    private fun rebuildRightContent(density: Float) {
+        rightContentContainer.removeAllViews()
+        modeSwitches.clear()
+
+        val modesInSection = MacroMode.entries.filter { it.section == selectedSection }
+        val grouped = modesInSection.groupBy { it.subGroup }
+
+        grouped.forEach { (subTitle, modes) ->
+            // Đường kẻ ngăn cách nhẹ giữa các mục con
+            val divider = View(this).apply {
+                setBackgroundColor(Color.parseColor("#334155"))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (1 * density).toInt()
+                ).apply {
+                    topMargin = (6 * density).toInt()
+                    bottomMargin = (6 * density).toInt()
+                }
+            }
+            rightContentContainer.addView(divider)
+
+            // Tiêu đề mục con màu xanh
+            val subHeader = TextView(this).apply {
+                text = subTitle
+                textSize = 12.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#60A5FA"))
+                setPadding(0, (2 * density).toInt(), 0, (4 * density).toInt())
+            }
+            rightContentContainer.addView(subHeader)
+
+            // Xếp công tắc 2 cột song song mỗi hàng
+            modes.chunked(2).forEach { pair ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                }
+
+                pair.forEachIndexed { colIdx, mode ->
+                    val sw = createStyledSwitch(mode.label).apply {
+                        isChecked = (mode == currentMode)
+                        layoutParams = LinearLayout.LayoutParams(
+                            0,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            1f
+                        ).apply {
+                            if (colIdx == 0) marginEnd = (8 * density).toInt()
+                        }
+                        setOnCheckedChangeListener { _, isChecked ->
+                            if (isChecked) {
+                                currentMode = mode
+                                modeSwitches.forEach { (m, other) ->
+                                    if (m != mode && other.isChecked) other.isChecked = false
+                                }
+                                if (running) {
+                                    stopBot()
+                                    startBot()
+                                } else {
+                                    refreshPanelInfo()
+                                }
+                            } else if (mode == currentMode) {
+                                this.isChecked = true
+                            }
+                        }
+                    }
+                    modeSwitches[mode] = sw
+                    row.addView(sw)
+                }
+
+                // Nếu hàng chỉ có 1 nút thì thêm ô trống bên phải để giữ đều 2 cột
+                if (pair.size == 1) {
+                    row.addView(View(this).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+                    })
+                }
+
+                rightContentContainer.addView(row)
+            }
+        }
+    }
+
+    private fun createStyledSwitch(label: String): Switch {
+        return Switch(this).apply {
+            text = label
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            setPadding(0, 10, 0, 10)
+            thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            trackTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(Color.parseColor("#60A5FA"), Color.parseColor("#475569"))
+            )
+        }
+    }
+
+    private fun refreshTabStyles(density: Float) {
+        tabViews.forEach { (section, tv) ->
+            val active = section == selectedSection
+            tv.setTextColor(if (active) Color.WHITE else Color.parseColor("#94A3B8"))
+            tv.background = GradientDrawable().apply {
+                cornerRadius = 8 * density
+                setColor(Color.parseColor(if (active) "#334155" else "#00000000"))
+                if (active) {
+                    setStroke((1 * density).toInt(), Color.parseColor("#60A5FA"))
+                }
+            }
+        }
+    }
+
+    private fun attachDragAndClick(
+        targetView: View,
+        params: WindowManager.LayoutParams,
+        onClick: (() -> Unit)?
+    ) {
+        var downX = 0f
+        var downY = 0f
+        var initX = 0
+        var initY = 0
+        var moved = false
+
+        targetView.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    initX = params.x
+                    initY = params.y
+                    moved = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - downX).toInt()
+                    val dy = (event.rawY - downY).toInt()
+                    if (abs(dx) > 12 || abs(dy) > 12) moved = true
+                    params.x = initX + dx
+                    params.y = initY + dy
+                    val rootToUpdate = if (targetView == bubbleContainer) bubbleContainer else panelView
+                    runCatching { windowManager.updateViewLayout(rootToUpdate, params) }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!moved) onClick?.invoke()
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun expandPanel() {
+        if (expanded) return
+        refreshPanelInfo()
+        runCatching {
+            windowManager.removeView(bubbleContainer)
+            windowManager.addView(panelView, panelParams)
+            expanded = true
+            startPanelAnimation()
+        }
+    }
+
+    private fun collapsePanel() {
+        if (!expanded) return
+        stopPanelAnimation()
+        runCatching {
+            windowManager.removeView(panelView)
+            windowManager.addView(bubbleContainer, bubbleParams)
+            expanded = false
+        }
+        refreshPanelInfo()
+    }
+
+    private fun startBot() {
+        if (BotAccessibilityService.instance == null) {
+            if (::masterSwitch.isInitialized) masterSwitch.isChecked = false
+            refreshPanelInfo("Chưa bật Trợ năng — quay lại app bật bước 2!")
+            return
+        }
+        running = true
+        runToken++
+        handler.removeCallbacksAndMessages(null)
+        scheduleLoop(runToken, 0L)
+        refreshPanelInfo()
+    }
+
+    private fun stopBot() {
+        running = false
+        runToken++
+        handler.removeCallbacksAndMessages(null)
+        refreshPanelInfo()
+    }
+
+    private fun refreshPanelInfo(warning: String? = null) {
+        val density = resources.displayMetrics.density
+        if (::panelStatusText.isInitialized) {
+            panelStatusText.text = warning ?: "Chế độ: ${currentMode.label} | ${if (running) "ĐANG CHẠY" else "ĐANG DỪNG"}"
+        }
+        if (::masterSwitch.isInitialized && masterSwitch.isChecked != running) {
+            masterSwitch.isChecked = running
+        }
+        val statusColor = Color.parseColor(if (running) "#EF4444" else "#60A5FA")
+        if (::bubbleBorderView.isInitialized) {
+            (bubbleBorderView.background as? GradientDrawable)?.setStroke(
+                (2.5f * density).toInt(),
+                statusColor
+            )
+        }
+        if (::bubbleStatusDot.isInitialized) {
+            (bubbleStatusDot.background as? GradientDrawable)?.setColor(statusColor)
+        }
+    }
+
+    override fun onDestroy() {
+        running = false
+        runToken++
+        handler.removeCallbacksAndMessages(null)
+        stopPanelAnimation()
+        if (expanded && ::panelView.isInitialized) {
+            runCatching { windowManager.removeView(panelView) }
+            expanded = false
+        } else if (::bubbleContainer.isInitialized) {
+            runCatching { windowManager.removeView(bubbleContainer) }
+        }
+        bubbleBitmap?.recycle()
+        bubbleBitmap = null
+        panelBgDrawable = null
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        const val EXTRA_MODE = "extra_mode"
+    }
+}

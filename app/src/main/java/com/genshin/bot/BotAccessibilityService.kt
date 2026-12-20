@@ -1,0 +1,117 @@
+package com.genshin.bot
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.content.Intent
+import android.graphics.Path
+import android.os.Build
+import android.util.DisplayMetrics
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import kotlin.random.Random
+
+class BotAccessibilityService : AccessibilityService() {
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onInterrupt() = Unit
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        instance = null
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        instance = null
+        super.onDestroy()
+    }
+
+    fun tapPercent(
+        xPct: Float,
+        yPct: Float,
+        jitterPx: Int = 14,
+        onDone: (() -> Unit)? = null
+    ) {
+        val (width, height) = getRealScreenSize()
+        val dx = if (jitterPx > 0) Random.nextInt(-jitterPx, jitterPx + 1) else 0
+        val dy = if (jitterPx > 0) Random.nextInt(-jitterPx, jitterPx + 1) else 0
+
+        val x = (width * xPct.coerceIn(0f, 1f) + dx).coerceIn(1f, (width - 2).coerceAtLeast(1).toFloat())
+        val y = (height * yPct.coerceIn(0f, 1f) + dy).coerceIn(1f, (height - 2).coerceAtLeast(1).toFloat())
+
+        val path = Path().apply { moveTo(x, y) }
+        val durationMs = Random.nextLong(50L, 85L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+
+        dispatchSafe(gesture, onDone)
+    }
+
+    fun swipePercent(
+        startXPct: Float,
+        startYPct: Float,
+        endXPct: Float,
+        endYPct: Float,
+        durationMs: Long = 260L,
+        onDone: (() -> Unit)? = null
+    ) {
+        val (width, height) = getRealScreenSize()
+        val maxX = (width - 2).coerceAtLeast(1).toFloat()
+        val maxY = (height - 2).coerceAtLeast(1).toFloat()
+
+        val startX = (width * startXPct.coerceIn(0f, 1f)).coerceIn(1f, maxX)
+        val startY = (height * startYPct.coerceIn(0f, 1f)).coerceIn(1f, maxY)
+        val endX = (width * endXPct.coerceIn(0f, 1f)).coerceIn(1f, maxX)
+        val endY = (height * endYPct.coerceIn(0f, 1f)).coerceIn(1f, maxY)
+
+        val path = Path().apply {
+            moveTo(startX, startY)
+            lineTo(endX, endY)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(50L))
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+
+        dispatchSafe(gesture, onDone)
+    }
+
+    private fun dispatchSafe(gesture: GestureDescription, onDone: (() -> Unit)?) {
+        val dispatched = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    onDone?.invoke()
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    onDone?.invoke()
+                }
+            },
+            null
+        )
+        if (!dispatched) {
+            onDone?.invoke()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getRealScreenSize(): Pair<Int, Int> {
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = wm.maximumWindowMetrics.bounds
+            bounds.width() to bounds.height()
+        } else {
+            val dm = DisplayMetrics()
+            wm.defaultDisplay.getRealMetrics(dm)
+            dm.widthPixels to dm.heightPixels
+        }
+    }
+
+    companion object {
+        @Volatile
+        var instance: BotAccessibilityService? = null
+    }
+}

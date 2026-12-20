@@ -1,0 +1,3341 @@
+{
+  "version": "genshin-catalog-materials-v1",
+  "language": "both",
+  "scope": "all_materials",
+  "category": "material",
+  "source": "Genshin Impact Wiki",
+  "status": "in_progress",
+  "batch_range": "01-10",
+  "items": [
+    {
+      "id": "crown_of_insight",
+      "name_vi": null,
+      "name_en": "Crown of Insight",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["All"],
+      "tags": ["talent_level_up", "special_material"],
+      "verified": true
+    },
+    {
+      "id": "wanderers_advice",
+      "name_vi": null,
+      "name_en": "Wanderer's Advice",
+      "category": "material",
+      "subcategory": "exp_material",
+      "regions": ["All"],
+      "tags": ["character_exp", "1_star"],
+      "verified": true
+    },
+    {
+      "id": "adventurers_experience",
+      "name_vi": null,
+      "name_en": "Adventurer's Experience",
+      "category": "material",
+      "subcategory": "exp_material",
+      "regions": ["All"],
+      "tags": ["character_exp", "2_star"],
+      "verified": true
+    },
+    {
+      "id": "heros_wit",
+      "name_vi": null,
+      "name_en": "Hero's Wit",
+      "category": "material",
+      "subcategory": "exp_material",
+      "regions": ["All"],
+      "tags": ["character_exp", "3_star"],
+      "verified": true
+    },
+    {
+      "id": "enhancement_ore",
+      "name_vi": null,
+      "name_en": "Enhancement Ore",
+      "category": "material",
+      "subcategory": "exp_material",
+      "regions": ["All"],
+      "tags": ["weapon_exp", "1_star"],
+      "verified": false
+    },
+    {
+      "id": "fine_enhancement_ore",
+      "name_vi": null,
+      "name_en": "Fine Enhancement Ore",
+      "category": "material",
+      "subcategory": "exp_material",
+      "regions": ["All"],
+      "tags": ["weapon_exp", "2_star"],
+      "verified": false
+    },
+    {
+      "id": "mystic_enhancement_ore",
+      "name_vi": null,
+      "name_en": "Mystic Enhancement Ore",
+      "category": "material",
+      "subcategory": "exp_material",
+      "regions": ["All"],
+      "tags": ["weapon_exp", "3_star"],
+      "verified": true
+    },
+    {
+      "id": "shivada_jade_sliver",
+      "name_vi": null,
+      "name_en": "Shivada Jade Sliver",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["cryo", "gemstone", "1_star"],
+      "verified": true
+    },
+    {
+      "id": "shivada_jade_fragment",
+      "name_vi": null,
+      "name_en": "Shivada Jade Fragment",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["cryo", "gemstone", "2_star"],
+      "verified": true
+    },
+    {
+      "id": "shivada_jade_chunk",
+      "name_vi": null,
+      "name_en": "Shivada Jade Chunk",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["cryo", "gemstone", "3_star"],
+      "verified": true
+    },
+    {
+      "id": "shivada_jade_gemstone",
+      "name_vi": null,
+      "name_en": "Shivada Jade Gemstone",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["cryo", "gemstone", "4_star"],
+      "verified": true
+    },
+    {
+      "id": "agnidus_agate_sliver",
+      "name_vi": null,
+      "name_en": "Agnidus Agate Sliver",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["pyro", "gemstone", "1_star"],
+      "verified": true
+    },
+    {
+      "id": "agnidus_agate_fragment",
+      "name_vi": null,
+      "name_en": "Agnidus Agate Fragment",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["pyro", "gemstone", "2_star"],
+      "verified": true
+    },
+    {
+      "id": "agnidus_agate_chunk",
+      "name_vi": null,
+      "name_en": "Agnidus Agate Chunk",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["pyro", "gemstone", "3_star"],
+      "verified": true
+    },
+    {
+      "id": "agnidus_agate_gemstone",
+      "name_vi": null,
+      "name_en": "Agnidus Agate Gemstone",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["pyro", "gemstone", "4_star"],
+      "verified": true
+    },
+    {
+      "id": "varunada_lazurite_sliver",
+      "name_vi": null,
+      "name_en": "Varunada Lazurite Sliver",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["hydro", "gemstone", "1_star"],
+      "verified": true
+    },
+    {
+      "id": "varunada_lazurite_fragment",
+      "name_vi": null,
+      "name_en": "Varunada Lazurite Fragment",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["hydro", "gemstone", "2_star"],
+      "verified": true
+    },
+    {
+      "id": "varunada_lazurite_chunk",
+      "name_vi": null,
+      "name_en": "Varunada Lazurite Chunk",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["hydro", "gemstone", "3_star"],
+      "verified": true
+    },
+    {
+      "id": "varunada_lazurite_gemstone",
+      "name_vi": null,
+      "name_en": "Varunada Lazurite Gemstone",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["hydro", "gemstone", "4_star"],
+      "verified": true
+    },
+    {
+      "id": "vayuda_turquoise_sliver",
+      "name_vi": null,
+      "name_en": "Vayuda Turquoise Sliver",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["anemo", "gemstone", "1_star"],
+      "verified": true
+    },
+    {
+      "id": "vayuda_turquoise_fragment",
+      "name_vi": null,
+      "name_en": "Vayuda Turquoise Fragment",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["anemo", "gemstone", "2_star"],
+      "verified": true
+    },
+    {
+      "id": "vayuda_turquoise_chunk",
+      "name_vi": null,
+      "name_en": "Vayuda Turquoise Chunk",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["anemo", "gemstone", "3_star"],
+      "verified": true
+    },
+    {
+      "id": "vayuda_turquoise_gemstone",
+      "name_vi": null,
+      "name_en": "Vayuda Turquoise Gemstone",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["anemo", "gemstone", "4_star"],
+      "verified": true
+    },
+    {
+      "id": "vajrada_amethyst_sliver",
+      "name_vi": null,
+      "name_en": "Vajrada Amethyst Sliver",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["electro", "gemstone", "1_star"],
+      "verified": true
+    },
+    {
+      "id": "vajrada_amethyst_fragment",
+      "name_vi": null,
+      "name_en": "Vajrada Amethyst Fragment",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["electro", "gemstone", "2_star"],
+      "verified": true
+    },
+    {
+      "id": "vajrada_amethyst_chunk",
+      "name_vi": null,
+      "name_en": "Vajrada Amethyst Chunk",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["electro", "gemstone", "3_star"],
+      "verified": true
+    },
+    {
+      "id": "vajrada_amethyst_gemstone",
+      "name_vi": null,
+      "name_en": "Vajrada Amethyst Gemstone",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["electro", "gemstone", "4_star"],
+      "verified": true
+    },
+    {
+      "id": "nagadus_emerald_sliver",
+      "name_vi": null,
+      "name_en": "Nagadus Emerald Sliver",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["dendro", "gemstone", "1_star"],
+      "verified": true
+    },
+    {
+      "id": "nagadus_emerald_fragment",
+      "name_vi": null,
+      "name_en": "Nagadus Emerald Fragment",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["dendro", "gemstone", "2_star"],
+      "verified": true
+    },
+    {
+      "id": "nagadus_emerald_chunk",
+      "name_vi": null,
+      "name_en": "Nagadus Emerald Chunk",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["dendro", "gemstone", "3_star"],
+      "verified": true
+    },
+    {
+      "id": "nagadus_emerald_gemstone",
+      "name_vi": null,
+      "name_en": "Nagadus Emerald Gemstone",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["dendro", "gemstone", "4_star"],
+      "verified": true
+    },
+    {
+      "id": "prithiva_topaz_sliver",
+      "name_vi": null,
+      "name_en": "Prithiva Topaz Sliver",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["geo", "gemstone", "1_star"],
+      "verified": true
+    },
+    {
+      "id": "prithiva_topaz_fragment",
+      "name_vi": null,
+      "name_en": "Prithiva Topaz Fragment",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["geo", "gemstone", "2_star"],
+      "verified": true
+    },
+    {
+      "id": "prithiva_topaz_chunk",
+      "name_vi": null,
+      "name_en": "Prithiva Topaz Chunk",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["geo", "gemstone", "3_star"],
+      "verified": true
+    },
+    {
+      "id": "prithiva_topaz_gemstone",
+      "name_vi": null,
+      "name_en": "Prithiva Topaz Gemstone",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["geo", "gemstone", "4_star"],
+      "verified": true
+    },
+    {
+      "id": "brilliant_diamond_sliver",
+      "name_vi": null,
+      "name_en": "Brilliant Diamond Sliver",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["traveler", "gemstone", "1_star"],
+      "verified": true
+    },
+    {
+      "id": "brilliant_diamond_fragment",
+      "name_vi": null,
+      "name_en": "Brilliant Diamond Fragment",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["traveler", "gemstone", "2_star"],
+      "verified": true
+    },
+    {
+      "id": "brilliant_diamond_chunk",
+      "name_vi": null,
+      "name_en": "Brilliant Diamond Chunk",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["traveler", "gemstone", "3_star"],
+      "verified": true
+    },
+    {
+      "id": "brilliant_diamond_gemstone",
+      "name_vi": null,
+      "name_en": "Brilliant Diamond Gemstone",
+      "category": "material",
+      "subcategory": "gemstone",
+      "regions": ["All"],
+      "tags": ["traveler", "gemstone", "4_star"],
+      "verified": true
+    },
+    {
+      "id": "hurricane_seed",
+      "name_vi": null,
+      "name_en": "Hurricane Seed",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Mondstadt"],
+      "tags": ["anemo", "normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "lightning_prism",
+      "name_vi": null,
+      "name_en": "Lightning Prism",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Mondstadt"],
+      "tags": ["electro", "normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "basalt_pillar",
+      "name_vi": null,
+      "name_en": "Basalt Pillar",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Liyue"],
+      "tags": ["geo", "normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "hoarfrost_core",
+      "name_vi": null,
+      "name_en": "Hoarfrost Core",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Mondstadt"],
+      "tags": ["cryo", "normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "everflame_seed",
+      "name_vi": null,
+      "name_en": "Everflame Seed",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Liyue"],
+      "tags": ["pyro", "normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "cleansing_heart",
+      "name_vi": null,
+      "name_en": "Cleansing Heart",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Liyue"],
+      "tags": ["hydro", "normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "juvenile_jade",
+      "name_vi": null,
+      "name_en": "Juvenile Jade",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Liyue"],
+      "tags": ["geo", "normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "crystalline_bloom",
+      "name_vi": null,
+      "name_en": "Crystalline Bloom",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Mondstadt"],
+      "tags": ["cryo", "normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "marionette_core",
+      "name_vi": null,
+      "name_en": "Marionette Core",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Inazuma"],
+      "tags": ["anemo", "normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "perpetual_heart",
+      "name_vi": null,
+      "name_en": "Perpetual Heart",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Inazuma"],
+      "tags": ["normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "smoldering_pearl",
+      "name_vi": null,
+      "name_en": "Smoldering Pearl",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Inazuma"],
+      "tags": ["pyro", "normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "dew_of_repudiation",
+      "name_vi": null,
+      "name_en": "Dew of Repudiation",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Inazuma"],
+      "tags": ["hydro", "normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "storm_beads",
+      "name_vi": null,
+      "name_en": "Storm Beads",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Inazuma"],
+      "tags": ["electro", "normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "riftborn_regalia",
+      "name_vi": null,
+      "name_en": "Riftborn Regalia",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Inazuma"],
+      "tags": ["normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "runic_fang",
+      "name_vi": null,
+      "name_en": "Runic Fang",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["The Chasm"],
+      "tags": ["normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "majestic_hooked_beak",
+      "name_vi": null,
+      "name_en": "Majestic Hooked Beak",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Sumeru"],
+      "tags": ["dendro", "normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "light_guiding_tetrahedron",
+      "name_vi": null,
+      "name_en": "Light Guiding Tetrahedron",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Sumeru"],
+      "tags": ["normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "perpetual_caliber",
+      "name_vi": null,
+      "name_en": "Perpetual Caliber",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Sumeru"],
+      "tags": ["normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "quelled_creeper",
+      "name_vi": null,
+      "name_en": "Quelled Creeper",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Sumeru"],
+      "tags": ["dendro", "normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "pseudo_stamens",
+      "name_vi": null,
+      "name_en": "Pseudo-Stamens",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Sumeru"],
+      "tags": ["normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "fontemer_unihorn",
+      "name_vi": null,
+      "name_en": "Fontemer Unihorn",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Fontaine"],
+      "tags": ["normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "tourbillon_device",
+      "name_vi": null,
+      "name_en": "Tourbillon Device",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Fontaine"],
+      "tags": ["normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "emperor_resolution",
+      "name_vi": null,
+      "name_en": "Emperor's Resolution",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Fontaine"],
+      "tags": ["pyro", "normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "artificed_spare_clockwork_component_coppelia",
+      "name_vi": null,
+      "name_en": "Artificed Spare Clockwork Component — Coppelia",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Fontaine"],
+      "tags": ["normal_boss", "ascension"],
+      "verified": false
+    },
+    {
+      "id": "artificed_spare_clockwork_component_coppelius",
+      "name_vi": null,
+      "name_en": "Artificed Spare Clockwork Component — Coppelius",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Fontaine"],
+      "tags": ["normal_boss", "ascension"],
+      "verified": false
+    },
+    {
+      "id": "mark_of_the_binding_blessing",
+      "name_vi": null,
+      "name_en": "Mark of the Binding Blessing",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Natlan"],
+      "tags": ["normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "overripe_flamegranate",
+      "name_vi": null,
+      "name_en": "Overripe Flamegranate",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Natlan"],
+      "tags": ["normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "gold_inscribed_secret_source_core",
+      "name_vi": null,
+      "name_en": "Gold-Inscribed Secret Source Core",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Natlan"],
+      "tags": ["normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "ensnaring_gaze",
+      "name_vi": null,
+      "name_en": "Ensnaring Gaze",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Natlan"],
+      "tags": ["normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "talisman_of_the_enigmatic_land",
+      "name_vi": null,
+      "name_en": "Talisman of the Enigmatic Land",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Natlan"],
+      "tags": ["normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "sparkless_statue_core",
+      "name_vi": null,
+      "name_en": "Sparkless Statue Core",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Natlan"],
+      "tags": ["normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "secret_source_airflow_accumulator",
+      "name_vi": null,
+      "name_en": "Secret Source Airflow Accumulator",
+      "category": "material",
+      "subcategory": "character_boss_material",
+      "regions": ["Natlan"],
+      "tags": ["normal_boss", "ascension"],
+      "verified": true
+    },
+    {
+      "id": "dvalins_plume",
+      "name_vi": null,
+      "name_en": "Dvalin's Plume",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Mondstadt"],
+      "tags": ["dvalin", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "dvalins_claw",
+      "name_vi": null,
+      "name_en": "Dvalin's Claw",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Mondstadt"],
+      "tags": ["dvalin", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "dvalins_sigh",
+      "name_vi": null,
+      "name_en": "Dvalin's Sigh",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Mondstadt"],
+      "tags": ["dvalin", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "tail_of_boreas",
+      "name_vi": null,
+      "name_en": "Tail of Boreas",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Mondstadt"],
+      "tags": ["andrius", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "ring_of_boreas",
+      "name_vi": null,
+      "name_en": "Ring of Boreas",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Mondstadt"],
+      "tags": ["andrius", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "spirit_locket_of_boreas",
+      "name_vi": null,
+      "name_en": "Spirit Locket of Boreas",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Mondstadt"],
+      "tags": ["andrius", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "tusk_of_monoceros_caeli",
+      "name_vi": null,
+      "name_en": "Tusk of Monoceros Caeli",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Liyue"],
+      "tags": ["childe", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "shard_of_a_foul_legacy",
+      "name_vi": null,
+      "name_en": "Shard of a Foul Legacy",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Liyue"],
+      "tags": ["childe", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "shadow_of_the_warrior",
+      "name_vi": null,
+      "name_en": "Shadow of the Warrior",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Liyue"],
+      "tags": ["childe", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "dragon_lords_crown",
+      "name_vi": null,
+      "name_en": "Dragon Lord's Crown",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Liyue"],
+      "tags": ["azhdaha", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "bloodjade_branch",
+      "name_vi": null,
+      "name_en": "Bloodjade Branch",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Liyue"],
+      "tags": ["azhdaha", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "gilded_scale",
+      "name_vi": null,
+      "name_en": "Gilded Scale",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Liyue"],
+      "tags": ["azhdaha", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "molten_moment",
+      "name_vi": null,
+      "name_en": "Molten Moment",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Inazuma"],
+      "tags": ["signora", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "hellfire_butterfly",
+      "name_vi": null,
+      "name_en": "Hellfire Butterfly",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Inazuma"],
+      "tags": ["signora", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "ashen_heart",
+      "name_vi": null,
+      "name_en": "Ashen Heart",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Inazuma"],
+      "tags": ["signora", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "mudra_of_the_malefic_general",
+      "name_vi": null,
+      "name_en": "Mudra of the Malefic General",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Inazuma"],
+      "tags": ["raiden_shogun", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "tears_of_the_calamitous_god",
+      "name_vi": null,
+      "name_en": "Tears of the Calamitous God",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Inazuma"],
+      "tags": ["raiden_shogun", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "the_meaning_of_aeons",
+      "name_vi": null,
+      "name_en": "The Meaning of Aeons",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Inazuma"],
+      "tags": ["raiden_shogun", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "puppet_strings",
+      "name_vi": null,
+      "name_en": "Puppet Strings",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Sumeru"],
+      "tags": ["scaramouche", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "dakas_bell",
+      "name_vi": null,
+      "name_en": "Daka's Bell",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Sumeru"],
+      "tags": ["scaramouche", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "mirror_of_mushin",
+      "name_vi": null,
+      "name_en": "Mirror of Mushin",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Sumeru"],
+      "tags": ["scaramouche", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "worldspan_fern",
+      "name_vi": null,
+      "name_en": "Worldspan Fern",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Sumeru"],
+      "tags": ["apep", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "primordial_greenbloom",
+      "name_vi": null,
+      "name_en": "Primordial Greenbloom",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Sumeru"],
+      "tags": ["apep", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "everamber",
+      "name_vi": null,
+      "name_en": "Everamber",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Sumeru"],
+      "tags": ["apep", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "lightless_silk_string",
+      "name_vi": null,
+      "name_en": "Lightless Silk String",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Fontaine"],
+      "tags": ["all_devouring_narwhal", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "lightless_eye_of_the_maelstrom",
+      "name_vi": null,
+      "name_en": "Lightless Eye of the Maelstrom",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Fontaine"],
+      "tags": ["all_devouring_narwhal", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "lightless_mass",
+      "name_vi": null,
+      "name_en": "Lightless Mass",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Fontaine"],
+      "tags": ["all_devouring_narwhal", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "fading_candle",
+      "name_vi": null,
+      "name_en": "Fading Candle",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Fontaine"],
+      "tags": ["the_knave", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "silken_feather",
+      "name_vi": null,
+      "name_en": "Silken Feather",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Fontaine"],
+      "tags": ["the_knave", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "denial_and_judgment",
+      "name_vi": null,
+      "name_en": "Denial and Judgment",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Fontaine"],
+      "tags": ["the_knave", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "eroded_horn",
+      "name_vi": null,
+      "name_en": "Eroded Horn",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Natlan"],
+      "tags": ["lord_of_eroded_primal_fire", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "eroded_sunfire",
+      "name_vi": null,
+      "name_en": "Eroded Sunfire",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Natlan"],
+      "tags": ["lord_of_eroded_primal_fire", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "eroded_scale_feather",
+      "name_vi": null,
+      "name_en": "Eroded Scale-Feather",
+      "category": "material",
+      "subcategory": "weekly_boss_material",
+      "regions": ["Natlan"],
+      "tags": ["lord_of_eroded_primal_fire", "talent_level_up"],
+      "verified": true
+    },
+    {
+      "id": "slime_condensate",
+      "name_vi": null,
+      "name_en": "Slime Condensate",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["slime", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "slime_secretions",
+      "name_vi": null,
+      "name_en": "Slime Secretions",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["slime", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "slime_concentrate",
+      "name_vi": null,
+      "name_en": "Slime Concentrate",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["slime", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "damaged_mask",
+      "name_vi": null,
+      "name_en": "Damaged Mask",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["hilichurl", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "stained_mask",
+      "name_vi": null,
+      "name_en": "Stained Mask",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["hilichurl", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "ominous_mask",
+      "name_vi": null,
+      "name_en": "Ominous Mask",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["hilichurl", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "firm_arrowhead",
+      "name_vi": null,
+      "name_en": "Firm Arrowhead",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["hilichurl_shooter", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "sharp_arrowhead",
+      "name_vi": null,
+      "name_en": "Sharp Arrowhead",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["hilichurl_shooter", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "weathered_arrowhead",
+      "name_vi": null,
+      "name_en": "Weathered Arrowhead",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["hilichurl_shooter", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "divining_scroll",
+      "name_vi": null,
+      "name_en": "Divining Scroll",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["samachurl", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "sealed_scroll",
+      "name_vi": null,
+      "name_en": "Sealed Scroll",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["samachurl", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "forbidden_curse_scroll",
+      "name_vi": null,
+      "name_en": "Forbidden Curse Scroll",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["samachurl", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "heavy_horn",
+      "name_vi": null,
+      "name_en": "Heavy Horn",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["mitachurl", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "black_bronze_horn",
+      "name_vi": null,
+      "name_en": "Black Bronze Horn",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["mitachurl", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "black_crystal_horn",
+      "name_vi": null,
+      "name_en": "Black Crystal Horn",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["mitachurl", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "dead_ley_line_branch",
+      "name_vi": null,
+      "name_en": "Dead Ley Line Branch",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["abyss_mage", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "dead_ley_line_leaves",
+      "name_vi": null,
+      "name_en": "Dead Ley Line Leaves",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["abyss_mage", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "ley_line_sprout",
+      "name_vi": null,
+      "name_en": "Ley Line Sprout",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["abyss_mage", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "chaos_device",
+      "name_vi": null,
+      "name_en": "Chaos Device",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine"],
+      "tags": ["ruin_machine", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "chaos_circuit",
+      "name_vi": null,
+      "name_en": "Chaos Circuit",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine"],
+      "tags": ["ruin_machine", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "chaos_core",
+      "name_vi": null,
+      "name_en": "Chaos Core",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine"],
+      "tags": ["ruin_machine", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "whopperflower_nectar",
+      "name_vi": null,
+      "name_en": "Whopperflower Nectar",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["whopperflower", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "shimmering_nectar",
+      "name_vi": null,
+      "name_en": "Shimmering Nectar",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["whopperflower", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "energy_nectar",
+      "name_vi": null,
+      "name_en": "Energy Nectar",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["whopperflower", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "treasure_hoarders_insignia",
+      "name_vi": null,
+      "name_en": "Treasure Hoarder's Insignia",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["treasure_hoarder", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "silver_raven_insignia",
+      "name_vi": null,
+      "name_en": "Silver Raven Insignia",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["treasure_hoarder", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "golden_raven_insignia",
+      "name_vi": null,
+      "name_en": "Golden Raven Insignia",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine", "Natlan"],
+      "tags": ["treasure_hoarder", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "old_handguard",
+      "name_vi": null,
+      "name_en": "Old Handguard",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Inazuma"],
+      "tags": ["nobushi", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "kageuchi_handguard",
+      "name_vi": null,
+      "name_en": "Kageuchi Handguard",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Inazuma"],
+      "tags": ["nobushi", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "famed_handguard",
+      "name_vi": null,
+      "name_en": "Famed Handguard",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Inazuma"],
+      "tags": ["nobushi", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "recruits_insignia",
+      "name_vi": null,
+      "name_en": "Recruit's Insignia",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine"],
+      "tags": ["fatui", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "sergeants_insignia",
+      "name_vi": null,
+      "name_en": "Sergeant's Insignia",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine"],
+      "tags": ["fatui", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "lieutenants_insignia",
+      "name_vi": null,
+      "name_en": "Lieutenant's Insignia",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Mondstadt", "Liyue", "Inazuma", "Sumeru", "Fontaine"],
+      "tags": ["fatui", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "spectral_husk",
+      "name_vi": null,
+      "name_en": "Spectral Husk",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Inazuma", "Sumeru"],
+      "tags": ["specter", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "spectral_heart",
+      "name_vi": null,
+      "name_en": "Spectral Heart",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Inazuma", "Sumeru"],
+      "tags": ["specter", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "spectral_nucleus",
+      "name_vi": null,
+      "name_en": "Spectral Nucleus",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Inazuma", "Sumeru"],
+      "tags": ["specter", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "faded_red_satin",
+      "name_vi": null,
+      "name_en": "Faded Red Satin",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Sumeru"],
+      "tags": ["eremite", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "trimmed_red_silk",
+      "name_vi": null,
+      "name_en": "Trimmed Red Silk",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Sumeru"],
+      "tags": ["eremite", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "rich_red_brocade",
+      "name_vi": null,
+      "name_en": "Rich Red Brocade",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Sumeru"],
+      "tags": ["eremite", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "fungal_spores",
+      "name_vi": null,
+      "name_en": "Fungal Spores",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Sumeru"],
+      "tags": ["fungi", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "luminescent_pollen",
+      "name_vi": null,
+      "name_en": "Luminescent Pollen",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Sumeru"],
+      "tags": ["fungi", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "crystalline_cyst_dust",
+      "name_vi": null,
+      "name_en": "Crystalline Cyst Dust",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Sumeru"],
+      "tags": ["fungi", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "inactivated_fungal_nucleus",
+      "name_vi": null,
+      "name_en": "Inactivated Fungal Nucleus",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Sumeru"],
+      "tags": ["fungi", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "dormant_fungal_nucleus",
+      "name_vi": null,
+      "name_en": "Dormant Fungal Nucleus",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Sumeru"],
+      "tags": ["fungi", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "robust_fungal_nucleus",
+      "name_vi": null,
+      "name_en": "Robust Fungal Nucleus",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Sumeru"],
+      "tags": ["fungi", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "transoceanic_pearl",
+      "name_vi": null,
+      "name_en": "Transoceanic Pearl",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Fontaine"],
+      "tags": ["fontemer_aberrant", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "transoceanic_chunk",
+      "name_vi": null,
+      "name_en": "Transoceanic Chunk",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Fontaine"],
+      "tags": ["fontemer_aberrant", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "xenochromatic_crystal",
+      "name_vi": null,
+      "name_en": "Xenochromatic Crystal",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Fontaine"],
+      "tags": ["fontemer_aberrant", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "meshing_gear",
+      "name_vi": null,
+      "name_en": "Meshing Gear",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Fontaine"],
+      "tags": ["clockwork_meka", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "mechanical_spur_gear",
+      "name_vi": null,
+      "name_en": "Mechanical Spur Gear",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Fontaine"],
+      "tags": ["clockwork_meka", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "artificed_dynamic_gear",
+      "name_vi": null,
+      "name_en": "Artificed Dynamic Gear",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Fontaine"],
+      "tags": ["clockwork_meka", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "old_operatives_pocket_watch",
+      "name_vi": null,
+      "name_en": "Old Operative's Pocket Watch",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Fontaine"],
+      "tags": ["fatui_operative", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "operatives_standard_pocket_watch",
+      "name_vi": null,
+      "name_en": "Operative's Standard Pocket Watch",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Fontaine"],
+      "tags": ["fatui_operative", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "operatives_constables_pocket_watch",
+      "name_vi": null,
+      "name_en": "Operative's Constable's Pocket Watch",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Fontaine"],
+      "tags": ["fatui_operative", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "tainted_water",
+      "name_vi": null,
+      "name_en": "Tainted Water",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Fontaine"],
+      "tags": ["hydro_phantasm", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "scoop_of_tainted_water",
+      "name_vi": null,
+      "name_en": "Scoop of Tainted Water",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Fontaine"],
+      "tags": ["hydro_phantasm", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "newborn_tainted_hydro_phantasm",
+      "name_vi": null,
+      "name_en": "Newborn Tainted Hydro Phantasm",
+      "category": "material",
+      "subcategory": "monster_drop",
+      "regions": ["Fontaine"],
+      "tags": ["hydro_phantasm", "character_ascension", "weapon_ascension"],
+      "verified": true
+    },
+    {
+      "id": "calla_lily",
+      "name_vi": null,
+      "name_en": "Calla Lily",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Mondstadt"],
+      "tags": ["local_specialty", "character_ascension", "cooking"],
+      "verified": true
+    },
+    {
+      "id": "cecilia",
+      "name_vi": null,
+      "name_en": "Cecilia",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Mondstadt"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "dandelion_seed",
+      "name_vi": null,
+      "name_en": "Dandelion Seed",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Mondstadt"],
+      "tags": ["local_specialty", "character_ascension", "alchemy"],
+      "verified": true
+    },
+    {
+      "id": "etherwing_moth",
+      "name_vi": null,
+      "name_en": "Etherwing Moth",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Mondstadt"],
+      "tags": ["local_specialty", "foraging"],
+      "verified": true
+    },
+    {
+      "id": "philanemo_mushroom",
+      "name_vi": null,
+      "name_en": "Philanemo Mushroom",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Mondstadt"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "small_lamp_grass",
+      "name_vi": null,
+      "name_en": "Small Lamp Grass",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Mondstadt"],
+      "tags": ["local_specialty", "character_ascension", "cooking"],
+      "verified": true
+    },
+    {
+      "id": "valberry",
+      "name_vi": null,
+      "name_en": "Valberry",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Mondstadt"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "windwheel_aster",
+      "name_vi": null,
+      "name_en": "Windwheel Aster",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Mondstadt"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "wolfhook",
+      "name_vi": null,
+      "name_en": "Wolfhook",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Mondstadt"],
+      "tags": ["local_specialty", "character_ascension", "cooking"],
+      "verified": true
+    },
+    {
+      "id": "clearwater_jade",
+      "name_vi": null,
+      "name_en": "Clearwater Jade",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Liyue"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "cor_lapis",
+      "name_vi": null,
+      "name_en": "Cor Lapis",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Liyue"],
+      "tags": ["local_specialty", "character_ascension", "alchemy"],
+      "verified": true
+    },
+    {
+      "id": "glaze_lily",
+      "name_vi": null,
+      "name_en": "Glaze Lily",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Liyue"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "jueyun_chili",
+      "name_vi": null,
+      "name_en": "Jueyun Chili",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Liyue"],
+      "tags": ["local_specialty", "character_ascension", "cooking"],
+      "verified": true
+    },
+    {
+      "id": "noctilucous_jade",
+      "name_vi": null,
+      "name_en": "Noctilucous Jade",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Liyue"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "qingxin",
+      "name_vi": null,
+      "name_en": "Qingxin",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Liyue"],
+      "tags": ["local_specialty", "character_ascension", "cooking"],
+      "verified": true
+    },
+    {
+      "id": "silk_flower",
+      "name_vi": null,
+      "name_en": "Silk Flower",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Liyue"],
+      "tags": ["local_specialty", "character_ascension", "crafting"],
+      "verified": true
+    },
+    {
+      "id": "starconch",
+      "name_vi": null,
+      "name_en": "Starconch",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Liyue"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "violetgrass",
+      "name_vi": null,
+      "name_en": "Violetgrass",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Liyue"],
+      "tags": ["local_specialty", "character_ascension", "cooking"],
+      "verified": true
+    },
+    {
+      "id": "amakumo_fruit",
+      "name_vi": "Quả Amakumo",
+      "name_en": "Amakumo Fruit",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Inazuma"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "crystal_marrow",
+      "name_vi": "Tủy Pha Lê",
+      "name_en": "Crystal Marrow",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Inazuma"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "dendrobium",
+      "name_vi": "Huyết Long Hoa",
+      "name_en": "Dendrobium",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Inazuma"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "fluorescent_fungus",
+      "name_vi": "Nấm Huỳnh Quang",
+      "name_en": "Fluorescent Fungus",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Inazuma"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "naku_weed",
+      "name_vi": "Cỏ Naku",
+      "name_en": "Naku Weed",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Inazuma"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "onikabuto",
+      "name_vi": "Onikabuto",
+      "name_en": "Onikabuto",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Inazuma"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "sakura_bloom",
+      "name_vi": "Hoa Anh Đào",
+      "name_en": "Sakura Bloom",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Inazuma"],
+      "tags": ["local_specialty", "character_ascension", "alchemy"],
+      "verified": true
+    },
+    {
+      "id": "sango_pearl",
+      "name_vi": "Ngọc San Hô",
+      "name_en": "Sango Pearl",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Inazuma"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "sea_ganoderma",
+      "name_vi": "Linh Chi Biển",
+      "name_en": "Sea Ganoderma",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Inazuma"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "henna_berry",
+      "name_vi": null,
+      "name_en": "Henna Berry",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Sumeru"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "kalpalata_lotus",
+      "name_vi": null,
+      "name_en": "Kalpalata Lotus",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Sumeru"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "mourning_flower",
+      "name_vi": null,
+      "name_en": "Mourning Flower",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Sumeru"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "nilotpala_lotus",
+      "name_vi": null,
+      "name_en": "Nilotpala Lotus",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Sumeru"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "padisarah",
+      "name_vi": null,
+      "name_en": "Padisarah",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Sumeru"],
+      "tags": ["local_specialty", "character_ascension", "cooking"],
+      "verified": true
+    },
+    {
+      "id": "rukkhashava_mushrooms",
+      "name_vi": null,
+      "name_en": "Rukkhashava Mushrooms",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Sumeru"],
+      "tags": ["local_specialty", "character_ascension", "cooking"],
+      "verified": true
+    },
+    {
+      "id": "sand_grease_pupa",
+      "name_vi": null,
+      "name_en": "Sand Grease Pupa",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Sumeru"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "scarab",
+      "name_vi": null,
+      "name_en": "Scarab",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Sumeru"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "trishiraite",
+      "name_vi": null,
+      "name_en": "Trishiraite",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Sumeru"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+{
+      "id": "beryl_conch",
+      "name_vi": null,
+      "name_en": "Beryl Conch",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Fontaine"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "lumidouce_bell",
+      "name_vi": null,
+      "name_en": "Lumidouce Bell",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Fontaine"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "lakelight_lily",
+      "name_vi": null,
+      "name_en": "Lakelight Lily",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Fontaine"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "subdetection_unit",
+      "name_vi": null,
+      "name_en": "Subdetection Unit",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Fontaine"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "romaritime_flower",
+      "name_vi": null,
+      "name_en": "Romaritime Flower",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Fontaine"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "rainbow_rose",
+      "name_vi": null,
+      "name_en": "Rainbow Rose",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Fontaine"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "spring_of_the_first_dewdrop",
+      "name_vi": null,
+      "name_en": "Spring of the First Dewdrop",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Fontaine"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "lumitoile",
+      "name_vi": null,
+      "name_en": "Lumitoile",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Fontaine"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "blazing_prysm_core",
+      "name_vi": null,
+      "name_en": "Blazing Prysm Core",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Natlan"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "quenpa_berry",
+      "name_vi": null,
+      "name_en": "Quenpa Berry",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Natlan"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "saurian_claw_succulent",
+      "name_vi": null,
+      "name_en": "Saurian Claw Succulent",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Natlan"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "sprayfeather_gill",
+      "name_vi": null,
+      "name_en": "Sprayfeather Gill",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Natlan"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "withering_purpurbloom",
+      "name_vi": null,
+      "name_en": "Withering Purpurbloom",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Natlan"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "dracolite",
+      "name_vi": null,
+      "name_en": "Dracolite",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Natlan"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "skysplit_gembloom",
+      "name_vi": null,
+      "name_en": "Skysplit Gembloom",
+      "category": "material",
+      "subcategory": "local_specialty",
+      "regions": ["Natlan"],
+      "tags": ["local_specialty", "character_ascension"],
+      "verified": true
+    },
+    {
+      "id": "teachings_of_freedom",
+      "name_vi": null,
+      "name_en": "Teachings of Freedom",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Mondstadt"],
+      "tags": ["talent_book", "1_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "guide_to_freedom",
+      "name_vi": null,
+      "name_en": "Guide to Freedom",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Mondstadt"],
+      "tags": ["talent_book", "2_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "philosophies_of_freedom",
+      "name_vi": null,
+      "name_en": "Philosophies of Freedom",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Mondstadt"],
+      "tags": ["talent_book", "3_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "teachings_of_resistance",
+      "name_vi": null,
+      "name_en": "Teachings of Resistance",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Mondstadt"],
+      "tags": ["talent_book", "1_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "guide_to_resistance",
+      "name_vi": null,
+      "name_en": "Guide to Resistance",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Mondstadt"],
+      "tags": ["talent_book", "2_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "philosophies_of_resistance",
+      "name_vi": null,
+      "name_en": "Philosophies of Resistance",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Mondstadt"],
+      "tags": ["talent_book", "3_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "teachings_of_ballad",
+      "name_vi": null,
+      "name_en": "Teachings of Ballad",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Mondstadt"],
+      "tags": ["talent_book", "1_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "guide_to_ballad",
+      "name_vi": null,
+      "name_en": "Guide to Ballad",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Mondstadt"],
+      "tags": ["talent_book", "2_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "philosophies_of_ballad",
+      "name_vi": null,
+      "name_en": "Philosophies of Ballad",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Mondstadt"],
+      "tags": ["talent_book", "3_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "teachings_of_prosperity",
+      "name_vi": null,
+      "name_en": "Teachings of Prosperity",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Liyue"],
+      "tags": ["talent_book", "1_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "guide_to_prosperity",
+      "name_vi": null,
+      "name_en": "Guide to Prosperity",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Liyue"],
+      "tags": ["talent_book", "2_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "philosophies_of_prosperity",
+      "name_vi": null,
+      "name_en": "Philosophies of Prosperity",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Liyue"],
+      "tags": ["talent_book", "3_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "teachings_of_diligence",
+      "name_vi": null,
+      "name_en": "Teachings of Diligence",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Liyue"],
+      "tags": ["talent_book", "1_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "guide_to_diligence",
+      "name_vi": null,
+      "name_en": "Guide to Diligence",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Liyue"],
+      "tags": ["talent_book", "2_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "philosophies_of_diligence",
+      "name_vi": null,
+      "name_en": "Philosophies of Diligence",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Liyue"],
+      "tags": ["talent_book", "3_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "teachings_of_gold",
+      "name_vi": null,
+      "name_en": "Teachings of Gold",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Liyue"],
+      "tags": ["talent_book", "1_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "guide_to_gold",
+      "name_vi": null,
+      "name_en": "Guide to Gold",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Liyue"],
+      "tags": ["talent_book", "2_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "philosophies_of_gold",
+      "name_vi": null,
+      "name_en": "Philosophies of Gold",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Liyue"],
+      "tags": ["talent_book", "3_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+  {
+      "id": "teachings_of_transience",
+      "name_vi": null,
+      "name_en": "Teachings of Transience",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Inazuma"],
+      "tags": ["talent_book", "1_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "guide_to_transience",
+      "name_vi": null,
+      "name_en": "Guide to Transience",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Inazuma"],
+      "tags": ["talent_book", "2_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "philosophies_of_transience",
+      "name_vi": null,
+      "name_en": "Philosophies of Transience",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Inazuma"],
+      "tags": ["talent_book", "3_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "teachings_of_elegance",
+      "name_vi": null,
+      "name_en": "Teachings of Elegance",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Inazuma"],
+      "tags": ["talent_book", "1_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "guide_to_elegance",
+      "name_vi": null,
+      "name_en": "Guide to Elegance",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Inazuma"],
+      "tags": ["talent_book", "2_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "philosophies_of_elegance",
+      "name_vi": null,
+      "name_en": "Philosophies of Elegance",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Inazuma"],
+      "tags": ["talent_book", "3_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "teachings_of_light",
+      "name_vi": null,
+      "name_en": "Teachings of Light",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Inazuma"],
+      "tags": ["talent_book", "1_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "guide_to_light",
+      "name_vi": null,
+      "name_en": "Guide to Light",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Inazuma"],
+      "tags": ["talent_book", "2_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "philosophies_of_light",
+      "name_vi": null,
+      "name_en": "Philosophies of Light",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Inazuma"],
+      "tags": ["talent_book", "3_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "teachings_of_admonition",
+      "name_vi": null,
+      "name_en": "Teachings of Admonition",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Sumeru"],
+      "tags": ["talent_book", "1_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "guide_to_admonition",
+      "name_vi": null,
+      "name_en": "Guide to Admonition",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Sumeru"],
+      "tags": ["talent_book", "2_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "philosophies_of_admonition",
+      "name_vi": null,
+      "name_en": "Philosophies of Admonition",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Sumeru"],
+      "tags": ["talent_book", "3_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "teachings_of_ingenuity",
+      "name_vi": null,
+      "name_en": "Teachings of Ingenuity",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Sumeru"],
+      "tags": ["talent_book", "1_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "guide_to_ingenuity",
+      "name_vi": null,
+      "name_en": "Guide to Ingenuity",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Sumeru"],
+      "tags": ["talent_book", "2_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "philosophies_of_ingenuity",
+      "name_vi": null,
+      "name_en": "Philosophies of Ingenuity",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Sumeru"],
+      "tags": ["talent_book", "3_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "teachings_of_praxis",
+      "name_vi": null,
+      "name_en": "Teachings of Praxis",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Sumeru"],
+      "tags": ["talent_book", "1_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "guide_to_praxis",
+      "name_vi": null,
+      "name_en": "Guide to Praxis",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Sumeru"],
+      "tags": ["talent_book", "2_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "philosophies_of_praxis",
+      "name_vi": null,
+      "name_en": "Philosophies of Praxis",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Sumeru"],
+      "tags": ["talent_book", "3_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "teachings_of_equity",
+      "name_vi": null,
+      "name_en": "Teachings of Equity",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Fontaine"],
+      "tags": ["talent_book", "1_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "guide_to_equity",
+      "name_vi": null,
+      "name_en": "Guide to Equity",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Fontaine"],
+      "tags": ["talent_book", "2_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "philosophies_of_equity",
+      "name_vi": null,
+      "name_en": "Philosophies of Equity",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Fontaine"],
+      "tags": ["talent_book", "3_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "teachings_of_justice",
+      "name_vi": null,
+      "name_en": "Teachings of Justice",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Fontaine"],
+      "tags": ["talent_book", "1_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "guide_to_justice",
+      "name_vi": null,
+      "name_en": "Guide to Justice",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Fontaine"],
+      "tags": ["talent_book", "2_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "philosophies_of_justice",
+      "name_vi": null,
+      "name_en": "Philosophies of Justice",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Fontaine"],
+      "tags": ["talent_book", "3_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "teachings_of_order",
+      "name_vi": null,
+      "name_en": "Teachings of Order",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Fontaine"],
+      "tags": ["talent_book", "1_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "guide_to_order",
+      "name_vi": null,
+      "name_en": "Guide to Order",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Fontaine"],
+      "tags": ["talent_book", "2_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "philosophies_of_order",
+      "name_vi": null,
+      "name_en": "Philosophies of Order",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Fontaine"],
+      "tags": ["talent_book", "3_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "teachings_of_contention",
+      "name_vi": null,
+      "name_en": "Teachings of Contention",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Natlan"],
+      "tags": ["talent_book", "1_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "guide_to_contention",
+      "name_vi": null,
+      "name_en": "Guide to Contention",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Natlan"],
+      "tags": ["talent_book", "2_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "philosophies_of_contention",
+      "name_vi": null,
+      "name_en": "Philosophies of Contention",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Natlan"],
+      "tags": ["talent_book", "3_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "teachings_of_kindling",
+      "name_vi": null,
+      "name_en": "Teachings of Kindling",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Natlan"],
+      "tags": ["talent_book", "1_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "guide_to_kindling",
+      "name_vi": null,
+      "name_en": "Guide to Kindling",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Natlan"],
+      "tags": ["talent_book", "2_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "philosophies_of_kindling",
+      "name_vi": null,
+      "name_en": "Philosophies of Kindling",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Natlan"],
+      "tags": ["talent_book", "3_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "teachings_of_conflict",
+      "name_vi": null,
+      "name_en": "Teachings of Conflict",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Natlan"],
+      "tags": ["talent_book", "1_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "guide_to_conflict",
+      "name_vi": null,
+      "name_en": "Guide to Conflict",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Natlan"],
+      "tags": ["talent_book", "2_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "philosophies_of_conflict",
+      "name_vi": null,
+      "name_en": "Philosophies of Conflict",
+      "category": "material",
+      "subcategory": "talent_book",
+      "regions": ["Natlan"],
+      "tags": ["talent_book", "3_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "tile_of_decarabians_tower",
+      "name_vi": null,
+      "name_en": "Tile of Decarabian's Tower",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Mondstadt"],
+      "tags": ["weapon_ascension", "1_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "debris_of_decarabians_city",
+      "name_vi": null,
+      "name_en": "Debris of Decarabian's City",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Mondstadt"],
+      "tags": ["weapon_ascension", "2_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "fragment_of_decarabians_epic",
+      "name_vi": null,
+      "name_en": "Fragment of Decarabian's Epic",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Mondstadt"],
+      "tags": ["weapon_ascension", "3_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "scattered_piece_of_decarabians_dream",
+      "name_vi": null,
+      "name_en": "Scattered Piece of Decarabian's Dream",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Mondstadt"],
+      "tags": ["weapon_ascension", "4_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "boreal_wolfs_milk_tooth",
+      "name_vi": null,
+      "name_en": "Boreal Wolf's Milk Tooth",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Mondstadt"],
+      "tags": ["weapon_ascension", "1_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "boreal_wolfs_cracked_tooth",
+      "name_vi": null,
+      "name_en": "Boreal Wolf's Cracked Tooth",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Mondstadt"],
+      "tags": ["weapon_ascension", "2_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "boreal_wolfs_broken_fang",
+      "name_vi": null,
+      "name_en": "Boreal Wolf's Broken Fang",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Mondstadt"],
+      "tags": ["weapon_ascension", "3_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "boreal_wolfs_nostalgia",
+      "name_vi": null,
+      "name_en": "Boreal Wolf's Nostalgia",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Mondstadt"],
+      "tags": ["weapon_ascension", "4_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "fetters_of_the_dandelion_gladiator",
+      "name_vi": null,
+      "name_en": "Fetters of the Dandelion Gladiator",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Mondstadt"],
+      "tags": ["weapon_ascension", "1_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "chains_of_the_dandelion_gladiator",
+      "name_vi": null,
+      "name_en": "Chains of the Dandelion Gladiator",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Mondstadt"],
+      "tags": ["weapon_ascension", "2_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "shackles_of_the_dandelion_gladiator",
+      "name_vi": null,
+      "name_en": "Shackles of the Dandelion Gladiator",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Mondstadt"],
+      "tags": ["weapon_ascension", "3_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "dream_of_the_dandelion_gladiator",
+      "name_vi": null,
+      "name_en": "Dream of the Dandelion Gladiator",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Mondstadt"],
+      "tags": ["weapon_ascension", "4_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "luminous_sands_from_guyun",
+      "name_vi": null,
+      "name_en": "Luminous Sands from Guyun",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Liyue"],
+      "tags": ["weapon_ascension", "1_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "lustrous_stone_from_guyun",
+      "name_vi": null,
+      "name_en": "Lustrous Stone from Guyun",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Liyue"],
+      "tags": ["weapon_ascension", "2_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "relic_from_guyun",
+      "name_vi": null,
+      "name_en": "Relic from Guyun",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Liyue"],
+      "tags": ["weapon_ascension", "3_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "divine_body_from_guyun",
+      "name_vi": null,
+      "name_en": "Divine Body from Guyun",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Liyue"],
+      "tags": ["weapon_ascension", "4_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "mist_veiled_lead_elixir",
+      "name_vi": null,
+      "name_en": "Mist Veiled Lead Elixir",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Liyue"],
+      "tags": ["weapon_ascension", "1_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "mist_veiled_mercury_elixir",
+      "name_vi": null,
+      "name_en": "Mist Veiled Mercury Elixir",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Liyue"],
+      "tags": ["weapon_ascension", "2_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "mist_veiled_gold_elixir",
+      "name_vi": null,
+      "name_en": "Mist Veiled Gold Elixir",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Liyue"],
+      "tags": ["weapon_ascension", "3_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "mist_veiled_primo_elixir",
+      "name_vi": null,
+      "name_en": "Mist Veiled Primo Elixir",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Liyue"],
+      "tags": ["weapon_ascension", "4_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "grain_of_aerosiderite",
+      "name_vi": null,
+      "name_en": "Grain of Aerosiderite",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Liyue"],
+      "tags": ["weapon_ascension", "1_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "piece_of_aerosiderite",
+      "name_vi": null,
+      "name_en": "Piece of Aerosiderite",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Liyue"],
+      "tags": ["weapon_ascension", "2_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "bit_of_aerosiderite",
+      "name_vi": null,
+      "name_en": "Bit of Aerosiderite",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Liyue"],
+      "tags": ["weapon_ascension", "3_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "chunk_of_aerosiderite",
+      "name_vi": null,
+      "name_en": "Chunk of Aerosiderite",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Liyue"],
+      "tags": ["weapon_ascension", "4_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "coral_branch_of_a_distant_sea",
+      "name_vi": null,
+      "name_en": "Coral Branch of a Distant Sea",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Inazuma"],
+      "tags": ["weapon_ascension", "1_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "jeweled_branch_of_a_distant_sea",
+      "name_vi": null,
+      "name_en": "Jeweled Branch of a Distant Sea",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Inazuma"],
+      "tags": ["weapon_ascension", "2_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "jade_branch_of_a_distant_sea",
+      "name_vi": null,
+      "name_en": "Jade Branch of a Distant Sea",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Inazuma"],
+      "tags": ["weapon_ascension", "3_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "golden_branch_of_a_distant_sea",
+      "name_vi": null,
+      "name_en": "Golden Branch of a Distant Sea",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Inazuma"],
+      "tags": ["weapon_ascension", "4_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "narukamis_wisdom",
+      "name_vi": null,
+      "name_en": "Narukami's Wisdom",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Inazuma"],
+      "tags": ["weapon_ascension", "1_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "narukamis_joy",
+      "name_vi": null,
+      "name_en": "Narukami's Joy",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Inazuma"],
+      "tags": ["weapon_ascension", "2_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "narukamis_affection",
+      "name_vi": null,
+      "name_en": "Narukami's Affection",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Inazuma"],
+      "tags": ["weapon_ascension", "3_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "narukamis_valor",
+      "name_vi": null,
+      "name_en": "Narukami's Valor",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Inazuma"],
+      "tags": ["weapon_ascension", "4_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "mask_of_the_wicked_lieutenant",
+      "name_vi": null,
+      "name_en": "Mask of the Wicked Lieutenant",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Inazuma"],
+      "tags": ["weapon_ascension", "1_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "mask_of_the_tigers_bite",
+      "name_vi": null,
+      "name_en": "Mask of the Tiger's Bite",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Inazuma"],
+      "tags": ["weapon_ascension", "2_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "mask_of_the_one_horned",
+      "name_vi": null,
+      "name_en": "Mask of the One-Horned",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Inazuma"],
+      "tags": ["weapon_ascension", "3_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "mask_of_the_kijin",
+      "name_vi": null,
+      "name_en": "Mask of the Kijin",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Inazuma"],
+      "tags": ["weapon_ascension", "4_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "oasis_gardens_reminiscence",
+      "name_vi": null,
+      "name_en": "Oasis Garden's Reminiscence",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Sumeru"],
+      "tags": ["weapon_ascension", "1_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "oasis_gardens_kindness",
+      "name_vi": null,
+      "name_en": "Oasis Garden's Kindness",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Sumeru"],
+      "tags": ["weapon_ascension", "2_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "oasis_gardens_mourning",
+      "name_vi": null,
+      "name_en": "Oasis Garden's Mourning",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Sumeru"],
+      "tags": ["weapon_ascension", "3_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "oasis_gardens_truth",
+      "name_vi": null,
+      "name_en": "Oasis Garden's Truth",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Sumeru"],
+      "tags": ["weapon_ascension", "4_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "echoes_of_an_ancient_chord",
+      "name_vi": null,
+      "name_en": "Echoes of an Ancient Chord",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Sumeru"],
+      "tags": ["weapon_ascension", "1_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "remnant_glow_of_scorching_might",
+      "name_vi": null,
+      "name_en": "Remnant Glow of Scorching Might",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Sumeru"],
+      "tags": ["weapon_ascension", "2_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "dream_of_scorching_might",
+      "name_vi": null,
+      "name_en": "Dream of Scorching Might",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Sumeru"],
+      "tags": ["weapon_ascension", "3_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "olden_days_of_scorching_might",
+      "name_vi": null,
+      "name_en": "Olden Days of Scorching Might",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Sumeru"],
+      "tags": ["weapon_ascension", "4_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "fragment_of_an_ancient_chord",
+      "name_vi": null,
+      "name_en": "Fragment of an Ancient Chord",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Fontaine"],
+      "tags": ["weapon_ascension", "1_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "chapter_of_an_ancient_chord",
+      "name_vi": null,
+      "name_en": "Chapter of an Ancient Chord",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Fontaine"],
+      "tags": ["weapon_ascension", "2_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "movement_of_an_ancient_chord",
+      "name_vi": null,
+      "name_en": "Movement of an Ancient Chord",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Fontaine"],
+      "tags": ["weapon_ascension", "3_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "echo_of_an_ancient_chord",
+      "name_vi": null,
+      "name_en": "Echo of an Ancient Chord",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Fontaine"],
+      "tags": ["weapon_ascension", "4_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "dross_of_pure_sacred_dewdrop",
+      "name_vi": null,
+      "name_en": "Dross of Pure Sacred Dewdrop",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Fontaine"],
+      "tags": ["weapon_ascension", "1_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "sublimation_of_pure_sacred_dewdrop",
+      "name_vi": null,
+      "name_en": "Sublimation of Pure Sacred Dewdrop",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Fontaine"],
+      "tags": ["weapon_ascension", "2_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "spring_of_pure_sacred_dewdrop",
+      "name_vi": null,
+      "name_en": "Spring of Pure Sacred Dewdrop",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Fontaine"],
+      "tags": ["weapon_ascension", "3_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "essence_of_pure_sacred_dewdrop",
+      "name_vi": null,
+      "name_en": "Essence of Pure Sacred Dewdrop",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Fontaine"],
+      "tags": ["weapon_ascension", "4_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "broken_goblet_of_the_pristine_sea",
+      "name_vi": null,
+      "name_en": "Broken Goblet of the Pristine Sea",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Fontaine"],
+      "tags": ["weapon_ascension", "1_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "wine_goblet_of_the_pristine_sea",
+      "name_vi": null,
+      "name_en": "Wine Goblet of the Pristine Sea",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Fontaine"],
+      "tags": ["weapon_ascension", "2_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "silver_goblet_of_the_pristine_sea",
+      "name_vi": null,
+      "name_en": "Silver Goblet of the Pristine Sea",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Fontaine"],
+      "tags": ["weapon_ascension", "3_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "golden_goblet_of_the_pristine_sea",
+      "name_vi": null,
+      "name_en": "Golden Goblet of the Pristine Sea",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Fontaine"],
+      "tags": ["weapon_ascension", "4_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "delirious_decadence_of_the_sacred_artisan",
+      "name_vi": null,
+      "name_en": "Delirious Decadence of the Sacred Artisan",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Natlan"],
+      "tags": ["weapon_ascension", "1_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "desolate_ward_of_the_sacred_artisan",
+      "name_vi": null,
+      "name_en": "Desolate Ward of the Sacred Artisan",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Natlan"],
+      "tags": ["weapon_ascension", "2_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "will_of_the_sacred_artisan",
+      "name_vi": null,
+      "name_en": "Will of the Sacred Artisan",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Natlan"],
+      "tags": ["weapon_ascension", "3_star", "monday_thursday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "night_wind_mystic_tribulation",
+      "name_vi": null,
+      "name_en": "Night-Wind's Mystic Tribulation",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Natlan"],
+      "tags": ["weapon_ascension", "1_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "night_wind_mystic_omen",
+      "name_vi": null,
+      "name_en": "Night-Wind's Mystic Omen",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Natlan"],
+      "tags": ["weapon_ascension", "2_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "night_wind_mystic_augury",
+      "name_vi": null,
+      "name_en": "Night-Wind's Mystic Augury",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Natlan"],
+      "tags": ["weapon_ascension", "3_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "night_wind_mystic_revelation",
+      "name_vi": null,
+      "name_en": "Night-Wind's Mystic Revelation",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Natlan"],
+      "tags": ["weapon_ascension", "4_star", "tuesday_friday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "blazing_sacrificial_hearts_terror",
+      "name_vi": null,
+      "name_en": "Blazing Sacrificial Heart's Terror",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Natlan"],
+      "tags": ["weapon_ascension", "1_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "blazing_sacrificial_hearts_hesitation",
+      "name_vi": null,
+      "name_en": "Blazing Sacrificial Heart's Hesitation",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Natlan"],
+      "tags": ["weapon_ascension", "2_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "blazing_sacrificial_hearts_resolve",
+      "name_vi": null,
+      "name_en": "Blazing Sacrificial Heart's Resolve",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Natlan"],
+      "tags": ["weapon_ascension", "3_star", "wednesday_saturday_sunday"],
+      "verified": true
+    },
+    {
+      "id": "blazing_sacrificial_hearts_splendor",
+      "name_vi": null,
+      "name_en": "Blazing Sacrificial Heart's Splendor",
+      "category": "material",
+      "subcategory": "weapon_ascension_material",
+      "regions": ["Natlan"],
+      "tags": ["weapon_ascension", "4_star", "wednesday_saturday_sunday"],
+      "verified": true
+    }
+  ]
+}

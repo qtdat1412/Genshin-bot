@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">GenshinBot</string>
+    <string name="accessibility_service_description">Hỗ trợ tự động chạm (macro) trong Genshin Impact qua bong bóng nổi.</string>
+</resources>
