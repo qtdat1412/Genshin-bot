@@ -3,6 +3,16 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val generatedAssetsDir = layout.buildDirectory.dir("generated/genshinAssets")
+
+val syncGenshinAssets = tasks.register<Sync>("syncGenshinAssets") {
+    from(rootProject.file("7.Assets")) {
+        include("7.1.materials/**", "7.2.trees/**", "7.5.ui_icons/**")
+        include("7.3.wood_catalog.json", "7.4.materials_catalog.json")
+    }
+    into(generatedAssetsDir)
+}
+
 android {
     namespace = "com.genshin.bot"
     compileSdk = 34
@@ -13,6 +23,12 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0.0"
+    }
+
+    sourceSets {
+        getByName("main") {
+            assets.srcDir(generatedAssetsDir)
+        }
     }
 
     signingConfigs {
@@ -46,6 +62,12 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+tasks.matching {
+    it.name == "preBuild" || (it.name.startsWith("merge") && it.name.endsWith("Assets"))
+}.configureEach {
+    dependsOn(syncGenshinAssets)
 }
 
 dependencies {

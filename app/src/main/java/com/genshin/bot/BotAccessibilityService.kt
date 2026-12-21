@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Path
 import android.os.Build
 import android.util.DisplayMetrics
+import android.view.KeyEvent
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import kotlin.random.Random
@@ -19,6 +20,15 @@ class BotAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
     override fun onInterrupt() = Unit
+
+    override fun onKeyEvent(event: KeyEvent?): Boolean {
+        if (event?.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            if (onEmergencyStop?.invoke() == true) {
+                return true
+            }
+        }
+        return super.onKeyEvent(event)
+    }
 
     override fun onUnbind(intent: Intent?): Boolean {
         instance = null
@@ -57,22 +67,25 @@ class BotAccessibilityService : AccessibilityService() {
         endXPct: Float,
         endYPct: Float,
         durationMs: Long = 260L,
+        jitterPx: Int = 8,
         onDone: (() -> Unit)? = null
     ) {
         val (width, height) = getRealScreenSize()
         val maxX = (width - 2).coerceAtLeast(1).toFloat()
         val maxY = (height - 2).coerceAtLeast(1).toFloat()
+        val j = { if (jitterPx > 0) Random.nextInt(-jitterPx, jitterPx + 1) else 0 }
 
-        val startX = (width * startXPct.coerceIn(0f, 1f)).coerceIn(1f, maxX)
-        val startY = (height * startYPct.coerceIn(0f, 1f)).coerceIn(1f, maxY)
-        val endX = (width * endXPct.coerceIn(0f, 1f)).coerceIn(1f, maxX)
-        val endY = (height * endYPct.coerceIn(0f, 1f)).coerceIn(1f, maxY)
+        val startX = (width * startXPct.coerceIn(0f, 1f) + j()).coerceIn(1f, maxX)
+        val startY = (height * startYPct.coerceIn(0f, 1f) + j()).coerceIn(1f, maxY)
+        val endX = (width * endXPct.coerceIn(0f, 1f) + j()).coerceIn(1f, maxX)
+        val endY = (height * endYPct.coerceIn(0f, 1f) + j()).coerceIn(1f, maxY)
 
         val path = Path().apply {
             moveTo(startX, startY)
             lineTo(endX, endY)
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(50L))
+        val actualDuration = (durationMs + Random.nextLong(-25L, 35L)).coerceAtLeast(50L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, actualDuration)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
 
         dispatchSafe(gesture, onDone)
@@ -113,5 +126,8 @@ class BotAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile
         var instance: BotAccessibilityService? = null
+
+        @Volatile
+        var onEmergencyStop: (() -> Boolean)? = null
     }
 }

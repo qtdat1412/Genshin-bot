@@ -3,6 +3,16 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val generatedAssetsDir = layout.buildDirectory.dir("generated/genshinAssets")
+
+val syncGenshinAssets = tasks.register<Sync>("syncGenshinAssets") {
+    from(rootProject.file("7.Assets")) {
+        include("7.1.materials/**", "7.2.trees/**", "7.5.ui_icons/**")
+        include("7.3.wood_catalog.json", "7.4.materials_catalog.json")
+    }
+    into(generatedAssetsDir)
+}
+
 android {
     namespace = "com.genshin.bot"
     compileSdk = 34
@@ -12,12 +22,31 @@ android {
         minSdk = 24
         targetSdk = 34
         versionCode = 1
-        versionName = "0.2.0-beta"
+        versionName = "1.0.0"
+    }
+
+    sourceSets {
+        getByName("main") {
+            assets.srcDir(generatedAssetsDir)
+        }
+    }
+
+    signingConfigs {
+        create("release") {
+            val keystoreFile = file("release.jks")
+            if (keystoreFile.exists()) {
+                storeFile = keystoreFile
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -33,6 +62,12 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+tasks.matching {
+    it.name == "preBuild" || (it.name.startsWith("merge") && it.name.endsWith("Assets"))
+}.configureEach {
+    dependsOn(syncGenshinAssets)
 }
 
 dependencies {

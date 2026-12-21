@@ -12,21 +12,28 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.Window
 import android.view.accessibility.AccessibilityManager
+import android.widget.BaseAdapter
+import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.ProgressBar
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import org.json.JSONArray
-import org.json.JSONObject
+import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
@@ -38,17 +45,31 @@ class MainActivity : AppCompatActivity() {
     private lateinit var modeGroup: RadioGroup
 
     private lateinit var homeTabView: ScrollView
+    private lateinit var catalogTabView: LinearLayout
     private lateinit var settingsTabView: ScrollView
+
     private lateinit var navHomeBtn: TextView
+    private lateinit var navCatalogBtn: TextView
     private lateinit var navSettingsBtn: TextView
+
+    // Catalog UI
+    private lateinit var filterTodayBtn: TextView
+    private lateinit var filterMaterialsBtn: TextView
+    private lateinit var filterWoodsBtn: TextView
+    private lateinit var catalogCountText: TextView
+    private lateinit var catalogSearchInput: EditText
+    private lateinit var catalogAdapter: CatalogAdapter
+    private var catalogFilter = 0 // 0 = Hôm nay, 1 = Nguyên liệu, 2 = Gỗ
+    private var catalogSearchQuery = ""
 
     private var pickingForTree = false
     private var woodCatalogCount = 0
     private var materialCatalogCount = 0
-    private var currentTab = 0 // 0 = Trang chủ, 1 = Cài đặt
+    private var currentTab = 0 // 0 = Trang chủ, 1 = Tra cứu, 2 = Cài đặt
     private val uiHandler = Handler(Looper.getMainLooper())
+    private val iconExecutor = Executors.newFixedThreadPool(3)
 
-    // Bảng màu Teyvat Night (Cổ điển pha hiện đại, dịu mắt)
+    // Bảng màu Teyvat Night
     private val colorBg = Color.parseColor("#0B1120")
     private val colorCard = Color.parseColor("#131C31")
     private val colorCardBorder = Color.parseColor("#24324A")
@@ -88,15 +109,14 @@ class MainActivity : AppCompatActivity() {
         window.statusBarColor = colorBg
         window.navigationBarColor = colorNavBg
 
-        woodCatalogCount = countCatalogItems(listOf("7.3.wood_catalog.json", "wood_catalog.json"))
-        materialCatalogCount = countCatalogItems(listOf("7.4.materials_catalog.json", "materials_catalog.json"))
+        woodCatalogCount = CatalogRepository.getWoods(this).size
+        materialCatalogCount = CatalogRepository.getMaterials(this).size
 
         val density = resources.displayMetrics.density
         val rootFrame = FrameLayout(this).apply {
             setBackgroundColor(colorBg)
         }
 
-        // === KHUNG CHÍNH (Nội dung cuộn phía trên + Thanh điều hướng phía dưới) ===
         val mainLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = FrameLayout.LayoutParams(
@@ -114,19 +134,22 @@ class MainActivity : AppCompatActivity() {
         }
 
         homeTabView = buildHomeTab(density)
+        catalogTabView = buildCatalogTab(density)
         settingsTabView = buildSettingsTab(density)
+
         tabContainer.addView(homeTabView)
+        tabContainer.addView(catalogTabView)
         tabContainer.addView(settingsTabView)
         mainLayout.addView(tabContainer)
 
         mainLayout.addView(buildBottomNav(density))
         rootFrame.addView(mainLayout)
 
-        // === THẺ LOADER LÚC MỞ APP ===
         val loaderOverlay = buildLoaderOverlay(density)
         rootFrame.addView(loaderOverlay)
 
         switchTab(0, density)
+        applyCatalogFilter(0, density)
         setContentView(rootFrame)
     }
 
@@ -145,7 +168,6 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(20, density), dp(28, density), dp(20, density), dp(24, density))
         }
 
-        // Header
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -185,7 +207,6 @@ class MainActivity : AppCompatActivity() {
         }
         content.addView(subtitle)
 
-        // Thẻ Trạng thái hệ thống
         val statusCard = createCard(density)
         statusCard.addView(createSectionTitle("TRẠNG THÁI HỆ THỐNG", density))
 
@@ -205,7 +226,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(8, density)
             }
-            setOnClickListener { switchTab(1, density) }
+            setOnClickListener { switchTab(2, density) }
         }
 
         accBadge = TextView(this).apply {
@@ -214,7 +235,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setPadding(dp(10, density), dp(8, density), dp(10, density), dp(8, density))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { switchTab(1, density) }
+            setOnClickListener { switchTab(2, density) }
         }
 
         badgeRow.addView(overlayBadge)
@@ -233,7 +254,6 @@ class MainActivity : AppCompatActivity() {
         statusCard.addView(statusMessageText)
         content.addView(statusCard)
 
-        // Thẻ Chọn chế độ mặc định
         val modeCard = createCard(density)
         modeCard.addView(createSectionTitle("CHẾ ĐỘ MẶC ĐỊNH", density))
 
@@ -259,7 +279,6 @@ class MainActivity : AppCompatActivity() {
         modeCard.addView(modeGroup)
         content.addView(modeCard)
 
-        // Nút chính: BẬT BONG BÓNG NỔI
         val launchBtn = createStyledButton(
             label = "BẬT BONG BÓNG NỔI",
             bgColor = Color.parseColor("#2563EB"),
@@ -295,7 +314,331 @@ class MainActivity : AppCompatActivity() {
         return scroll
     }
 
-    // ==================== TAB 2: CÀI ĐẶT ====================
+    // ==================== TAB 2: TRA CỨU CATALOG & BÍ CẢNH ====================
+    private fun buildCatalogTab(density: Float): LinearLayout {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18, density), dp(26, density), dp(18, density), dp(8, density))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12, density) }
+        }
+
+        val title = TextView(this).apply {
+            text = "Kho Dữ Liệu"
+            textSize = 22f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(colorGold)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        catalogCountText = TextView(this).apply {
+            textSize = 12f
+            setTextColor(colorTextMuted)
+        }
+        titleRow.addView(title)
+        titleRow.addView(catalogCountText)
+        root.addView(titleRow)
+
+        // Ô tìm kiếm
+        catalogSearchInput = EditText(this).apply {
+            hint = "Tìm tên tiếng Việt hoặc English..."
+            setHintTextColor(colorTextMuted)
+            setTextColor(colorTextPrimary)
+            textSize = 13.5f
+            isSingleLine = true
+            setPadding(dp(14, density), dp(10, density), dp(14, density), dp(10, density))
+            background = makeRoundedBg(colorCard, colorCardBorder, 12f, density)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10, density) }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    catalogSearchQuery = s?.toString()?.trim() ?: ""
+                    updateCatalogList()
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        }
+        root.addView(catalogSearchInput)
+
+        // Hàng nút lọc 3 mục
+        val filterRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12, density) }
+        }
+
+        filterTodayBtn = createFilterChip("Hôm nay", density, endMargin = 6) {
+            applyCatalogFilter(0, density)
+        }
+        filterMaterialsBtn = createFilterChip("Nguyên liệu", density, endMargin = 6) {
+            applyCatalogFilter(1, density)
+        }
+        filterWoodsBtn = createFilterChip("Gỗ ($woodCatalogCount)", density) {
+            applyCatalogFilter(2, density)
+        }
+        filterRow.addView(filterTodayBtn)
+        filterRow.addView(filterMaterialsBtn)
+        filterRow.addView(filterWoodsBtn)
+        root.addView(filterRow)
+
+        // Danh sách hiển thị
+        catalogAdapter = CatalogAdapter(density)
+        val listView = ListView(this).apply {
+            adapter = catalogAdapter
+            divider = null
+            dividerHeight = dp(8, density)
+            overScrollMode = View.OVER_SCROLL_NEVER
+            setSelector(android.R.color.transparent)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+            setOnItemClickListener { _, _, position, _ ->
+                showItemDetailDialog(catalogAdapter.getItem(position), density)
+            }
+        }
+        root.addView(listView)
+
+        return root
+    }
+
+    private fun createFilterChip(
+        label: String,
+        density: Float,
+        endMargin: Int = 0,
+        onClick: () -> Unit
+    ): TextView {
+        return TextView(this).apply {
+            text = label
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(dp(8, density), dp(8, density), dp(8, density), dp(8, density))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (endMargin > 0) marginEnd = dp(endMargin, density)
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun applyCatalogFilter(index: Int, density: Float) {
+        catalogFilter = index
+        val activeBg = makeRoundedBg(Color.parseColor("#1E293B"), colorGold, 10f, density)
+        val inactiveBg = makeRoundedBg(colorCard, colorCardBorder, 10f, density)
+
+        val buttons = listOf(filterTodayBtn, filterMaterialsBtn, filterWoodsBtn)
+        buttons.forEachIndexed { idx, btn ->
+            val selected = idx == index
+            btn.background = if (selected) activeBg else inactiveBg
+            btn.setTextColor(if (selected) colorGold else colorTextMuted)
+        }
+        updateCatalogList()
+    }
+
+    private fun updateCatalogList() {
+        val source = when (catalogFilter) {
+            0 -> CatalogRepository.getTodayDomains(this)
+            1 -> CatalogRepository.getMaterials(this)
+            else -> CatalogRepository.getWoods(this)
+        }
+        val filtered = if (catalogSearchQuery.isBlank()) {
+            source
+        } else {
+            val q = catalogSearchQuery.lowercase()
+            source.filter { item ->
+                item.nameVi.lowercase().contains(q) ||
+                    item.nameEn.lowercase().contains(q) ||
+                    item.regions.any { it.lowercase().contains(q) }
+            }
+        }
+        catalogAdapter.submitList(filtered)
+        catalogCountText.text = "${filtered.size} mục"
+    }
+
+    private fun showItemDetailDialog(item: CatalogItem, density: Float) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundColor(colorCard)
+            setPadding(dp(20, density), dp(20, density), dp(20, density), dp(16, density))
+        }
+
+        val iconView = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(72, density), dp(72, density)).apply {
+                bottomMargin = dp(12, density)
+            }
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            background = makeRoundedBg(Color.parseColor("#0F172A"), colorCardBorder, 14f, density)
+            setPadding(dp(8, density), dp(8, density), dp(8, density), dp(8, density))
+        }
+        CatalogRepository.loadIcon(this, item.iconLocal)?.let { iconView.setImageBitmap(it) }
+        box.addView(iconView)
+
+        box.addView(TextView(this).apply {
+            text = item.displayName
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(colorGold)
+            gravity = Gravity.CENTER
+        })
+
+        if (item.nameVi.isNotBlank() && item.nameEn.isNotBlank() && item.nameVi != item.nameEn) {
+            box.addView(TextView(this).apply {
+                text = item.nameEn
+                textSize = 13f
+                setTextColor(colorTextMuted)
+                gravity = Gravity.CENTER
+                setPadding(0, dp(2, density), 0, dp(10, density))
+            })
+        }
+
+        val regionsStr = item.regions.joinToString(", ").ifBlank { "Chưa phân vùng" }
+        val info = buildString {
+            append("Khu vực: $regionsStr\n")
+            append("Phân loại: ${formatSubcategory(item.subcategory)}")
+            if (item.tags.isNotEmpty()) {
+                append("\nTag: ${item.tags.joinToString(", ")}")
+            }
+        }
+        box.addView(TextView(this).apply {
+            text = info
+            textSize = 13f
+            setTextColor(colorTextPrimary)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8, density) }
+        })
+
+        AlertDialog.Builder(this)
+            .setView(box)
+            .setPositiveButton("Đóng", null)
+            .show()
+    }
+
+    private fun formatSubcategory(raw: String): String = when (raw) {
+        "wood" -> "Gỗ"
+        "local_specialty" -> "Đặc sản khu vực"
+        "talent_book" -> "Sách Thiên Phú"
+        "weapon_ascension" -> "Nguyên liệu Vũ khí"
+        "character_enemy_drop" -> "Nguyên liệu Quái"
+        "boss_material" -> "Nguyên liệu Boss"
+        "weekly_boss" -> "Boss Tuần"
+        else -> raw.replace('_', ' ').ifBlank { "Khác" }
+    }
+
+    private inner class CatalogAdapter(private val density: Float) : BaseAdapter() {
+        private var items: List<CatalogItem> = emptyList()
+
+        fun submitList(newItems: List<CatalogItem>) {
+            items = newItems
+            notifyDataSetChanged()
+        }
+
+        override fun getCount(): Int = items.size
+        override fun getItem(position: Int): CatalogItem = items[position]
+        override fun getItemId(position: Int): Long = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val holder: RowHolder
+            val rowView: LinearLayout
+
+            if (convertView == null) {
+                rowView = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(12, density), dp(10, density), dp(12, density), dp(10, density))
+                    background = makeRoundedBg(colorCard, colorCardBorder, 12f, density)
+                }
+
+                val icon = ImageView(this@MainActivity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(44, density), dp(44, density)).apply {
+                        marginEnd = dp(12, density)
+                    }
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    background = makeRoundedBg(Color.parseColor("#0F172A"), colorCardBorder, 10f, density)
+                    setPadding(dp(4, density), dp(4, density), dp(4, density), dp(4, density))
+                }
+
+                val textCol = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+
+                val titleTv = TextView(this@MainActivity).apply {
+                    textSize = 14f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(colorTextPrimary)
+                    maxLines = 1
+                }
+
+                val subTv = TextView(this@MainActivity).apply {
+                    textSize = 12f
+                    setTextColor(colorTextMuted)
+                    maxLines = 1
+                }
+
+                textCol.addView(titleTv)
+                textCol.addView(subTv)
+                rowView.addView(icon)
+                rowView.addView(textCol)
+
+                holder = RowHolder(icon, titleTv, subTv)
+                rowView.tag = holder
+            } else {
+                rowView = convertView as LinearLayout
+                holder = rowView.tag as RowHolder
+            }
+
+            val item = items[position]
+            holder.title.text = item.displayName
+            val regionLabel = item.regions.joinToString(", ")
+            val subLabel = formatSubcategory(item.subcategory)
+            holder.sub.text = if (regionLabel.isNotBlank()) "$regionLabel  •  $subLabel" else subLabel
+
+            holder.icon.tag = item.iconLocal
+            holder.icon.setImageDrawable(null)
+            if (item.iconLocal.isNotBlank() && !iconExecutor.isShutdown) {
+                val path = item.iconLocal
+                iconExecutor.execute {
+                    val bmp = CatalogRepository.loadIcon(this@MainActivity, path)
+                    if (bmp != null) {
+                        uiHandler.post {
+                            if (holder.icon.tag == path) {
+                                holder.icon.setImageBitmap(bmp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            return rowView
+        }
+    }
+
+    private class RowHolder(
+        val icon: ImageView,
+        val title: TextView,
+        val sub: TextView
+    )
+
+    // ==================== TAB 3: CÀI ĐẶT ====================
     private fun buildSettingsTab(density: Float): ScrollView {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
@@ -322,7 +665,6 @@ class MainActivity : AppCompatActivity() {
         }
         content.addView(title)
 
-        // Thẻ Quyền hệ thống
         val permCard = createCard(density)
         permCard.addView(createSectionTitle("QUYỀN HỆ THỐNG", density))
 
@@ -355,7 +697,6 @@ class MainActivity : AppCompatActivity() {
         })
         content.addView(permCard)
 
-        // Thẻ Dữ liệu & Ảnh
         val dataCard = createCard(density)
         dataCard.addView(createSectionTitle("DỮ LIỆU & HÌNH ẢNH", density))
 
@@ -427,7 +768,6 @@ class MainActivity : AppCompatActivity() {
         })
         content.addView(dataCard)
 
-        // Thẻ Góp ý & Liên hệ (lưới 2x2)
         val contactCard = createCard(density)
         contactCard.addView(createSectionTitle("GÓP Ý & LIÊN HỆ", density))
 
@@ -445,7 +785,6 @@ class MainActivity : AppCompatActivity() {
         }
         contactCard.addView(contactDesc)
 
-        // Hàng 1: Discord | Facebook
         val row1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -461,7 +800,6 @@ class MainActivity : AppCompatActivity() {
         })
         contactCard.addView(row1)
 
-        // Hàng 2: TikTok | Email (Gmail)
         val row2 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -508,54 +846,58 @@ class MainActivity : AppCompatActivity() {
 
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(16, density), dp(10, density), dp(16, density), dp(12, density))
+            setPadding(dp(12, density), dp(10, density), dp(12, density), dp(12, density))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
 
-        navHomeBtn = TextView(this).apply {
-            text = "Trang chủ"
-            textSize = 13.5f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setPadding(0, dp(10, density), 0, dp(10, density))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(8, density)
-            }
-            setOnClickListener { switchTab(0, density) }
-        }
-
-        navSettingsBtn = TextView(this).apply {
-            text = "Cài đặt"
-            textSize = 13.5f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setPadding(0, dp(10, density), 0, dp(10, density))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { switchTab(1, density) }
-        }
+        navHomeBtn = createNavButton("Trang chủ", density, endMargin = 6) { switchTab(0, density) }
+        navCatalogBtn = createNavButton("Tra cứu", density, endMargin = 6) { switchTab(1, density) }
+        navSettingsBtn = createNavButton("Cài đặt", density) { switchTab(2, density) }
 
         bar.addView(navHomeBtn)
+        bar.addView(navCatalogBtn)
         bar.addView(navSettingsBtn)
         wrapper.addView(bar)
         return wrapper
     }
 
+    private fun createNavButton(
+        label: String,
+        density: Float,
+        endMargin: Int = 0,
+        onClick: () -> Unit
+    ): TextView {
+        return TextView(this).apply {
+            text = label
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10, density), 0, dp(10, density))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (endMargin > 0) marginEnd = dp(endMargin, density)
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
     private fun switchTab(index: Int, density: Float) {
         currentTab = index
         homeTabView.visibility = if (index == 0) View.VISIBLE else View.GONE
-        settingsTabView.visibility = if (index == 1) View.VISIBLE else View.GONE
+        catalogTabView.visibility = if (index == 1) View.VISIBLE else View.GONE
+        settingsTabView.visibility = if (index == 2) View.VISIBLE else View.GONE
 
         val activeBg = makeRoundedBg(Color.parseColor("#1E293B"), colorGold, 12f, density)
         val inactiveBg = makeRoundedBg(Color.TRANSPARENT, Color.TRANSPARENT, 12f, density)
 
-        navHomeBtn.background = if (index == 0) activeBg else inactiveBg
-        navHomeBtn.setTextColor(if (index == 0) colorGold else colorTextMuted)
-
-        navSettingsBtn.background = if (index == 1) activeBg else inactiveBg
-        navSettingsBtn.setTextColor(if (index == 1) colorGold else colorTextMuted)
+        val navButtons = listOf(navHomeBtn, navCatalogBtn, navSettingsBtn)
+        navButtons.forEachIndexed { idx, btn ->
+            val selected = idx == index
+            btn.background = if (selected) activeBg else inactiveBg
+            btn.setTextColor(if (selected) colorGold else colorTextMuted)
+        }
     }
 
     // ==================== HELPER TẠO GIAO DIỆN ====================
@@ -827,6 +1169,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         uiHandler.removeCallbacksAndMessages(null)
+        iconExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -836,19 +1179,6 @@ class MainActivity : AppCompatActivity() {
         val trees = prefs.getStringSet(KEY_TREE_IMAGES, emptySet())?.size ?: 0
         catalogSummaryText.text = "Catalog JSON: $materialCatalogCount nguyên liệu  •  $woodCatalogCount loại gỗ"
         assetsSummaryText.text = "Ảnh đã lưu: $mats nguyên liệu  •  $trees cây"
-    }
-
-    private fun countCatalogItems(candidates: List<String>): Int {
-        for (fileName in candidates) {
-            try {
-                val raw = assets.open(fileName).bufferedReader().use { it.readText() }.trim()
-                if (raw.startsWith("[")) return JSONArray(raw).length()
-                val arr = JSONObject(raw).optJSONArray("items")
-                if (arr != null) return arr.length()
-            } catch (_: Exception) {
-            }
-        }
-        return 0
     }
 
     private fun hasOverlayPermission(): Boolean {
