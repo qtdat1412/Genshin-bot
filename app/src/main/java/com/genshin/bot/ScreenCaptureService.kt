@@ -1,0 +1,282 @@
+package com.genshin.bot
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.Image
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Looper
+import android.util.DisplayMetrics
+import android.view.Display
+import android.view.Surface
+import android.view.WindowManager
+
+class ScreenCaptureService : Service() {
+
+    private var mediaProjection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
+    private var captureThread: HandlerThread? = null
+    private var captureHandler: Handler? = null
+
+    private val frameLock = Any()
+    private var latestImage: Image? = null
+    private var captureWidth = 0
+    private var captureHeight = 0
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId != Display.DEFAULT_DISPLAY || mediaProjection == null) return
+            val (w, h, dpi) = getCurrentDisplaySpec()
+            if (w != captureWidth || h != captureHeight) {
+                createOrResizeCapture(w, h, dpi)
+            }
+        }
+    }
+
+    private val projectionCallback = object : MediaProjection.Callback() {
+        override fun onStop() {
+            releaseAll()
+            stopForegroundCompat()
+            stopSelf()
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        (getSystemService(DISPLAY_SERVICE) as? DisplayManager)
+            ?.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            releaseAll()
+            stopForegroundCompat()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (intent?.action == ACTION_START) {
+            val notif = buildNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIF_ID,
+                    notif,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                )
+            } else {
+                startForeground(NOTIF_ID, notif)
+            }
+
+            val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+            val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(EXTRA_RESULT_DATA)
+            }
+
+            if (resultData == null || resultCode != Activity.RESULT_OK) {
+                stopForegroundCompat()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+
+            releaseAll()
+
+            val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            val projection = mgr.getMediaProjection(resultCode, resultData)
+            if (projection == null) {
+                stopForegroundCompat()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            mediaProjection = projection
+
+            val thread = HandlerThread("GenshinCaptureThread").apply { start() }
+            captureThread = thread
+            captureHandler = Handler(thread.looper)
+
+            projection.registerCallback(projectionCallback, captureHandler)
+
+            val (w, h, dpi) = getCurrentDisplaySpec()
+            createOrResizeCapture(w, h, dpi)
+        }
+
+        return START_NOT_STICKY
+    }
+
+    private fun createOrResizeCapture(width: Int, height: Int, dpi: Int) {
+        val projection = mediaProjection ?: return
+        val handler = captureHandler ?: return
+
+        val newReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
+        newReader.setOnImageAvailableListener({ reader ->
+            val img = runCatching { reader.acquireLatestImage() }.getOrNull()
+                ?: return@setOnImageAvailableListener
+            synchronized(frameLock) {
+                if (reader !== imageReader) {
+                    img.close()
+                    return@setOnImageAvailableListener
+                }
+                latestImage?.close()
+                latestImage = img
+            }
+        }, handler)
+
+        val oldReader: ImageReader?
+        synchronized(frameLock) {
+            oldReader = imageReader
+            latestImage?.close()
+            latestImage = null
+            imageReader = newReader
+            captureWidth = width
+            captureHeight = height
+        }
+
+        if (virtualDisplay == null) {
+            virtualDisplay = projection.createVirtualDisplay(
+                "GenshinColorCapture",
+                width,
+                height,
+                dpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                newReader.surface,
+                null,
+                handler
+            )
+        } else {
+            virtualDisplay?.resize(width, height, dpi)
+            virtualDisplay?.surface = newReader.surface
+        }
+
+        runCatching { oldReader?.close() }
+    }
+
+    fun inspectBurst(qBtnX: Float, qBtnY: Float): BurstCheckResult? {
+        val (w, h, dpi) = getCurrentDisplaySpec()
+        if (w != captureWidth || h != captureHeight) {
+            createOrResizeCapture(w, h, dpi)
+            return null
+        }
+        synchronized(frameLock) {
+            val img = latestImage ?: return null
+            return PixelColorSampler.checkBurstReady(img, qBtnX, qBtnY)
+        }
+    }
+
+    fun isBurstReady(qBtnX: Float, qBtnY: Float): Boolean {
+        return inspectBurst(qBtnX, qBtnY)?.ready == true
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getCurrentDisplaySpec(): Triple<Int, Int, Int> {
+        val dm = getSystemService(DISPLAY_SERVICE) as? DisplayManager
+        val display = dm?.getDisplay(Display.DEFAULT_DISPLAY)
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val (rawW, rawH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val b = wm.maximumWindowMetrics.bounds
+            b.width() to b.height()
+        } else {
+            val metrics = DisplayMetrics()
+            wm.defaultDisplay.getRealMetrics(metrics)
+            metrics.widthPixels to metrics.heightPixels
+        }
+        val rot = display?.rotation ?: Surface.ROTATION_0
+        val isLandscape = (rot == Surface.ROTATION_90 || rot == Surface.ROTATION_270)
+        val maxDim = maxOf(rawW, rawH)
+        val minDim = minOf(rawW, rawH)
+        val w = if (isLandscape) maxDim else minDim
+        val h = if (isLandscape) minDim else maxDim
+        val dpi = resources.displayMetrics.densityDpi
+        return Triple(w, h, dpi)
+    }
+
+    private fun buildNotification(): Notification {
+        val mgr = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "GenshinBot Soi Màu",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            mgr.createNotificationChannel(channel)
+            return Notification.Builder(this, CHANNEL_ID)
+                .setContentTitle("GenshinBot đang soi trạng thái nút Q")
+                .setSmallIcon(applicationInfo.icon)
+                .setOngoing(true)
+                .build()
+        }
+        @Suppress("DEPRECATION")
+        return Notification.Builder(this)
+            .setContentTitle("GenshinBot đang soi trạng thái nút Q")
+            .setSmallIcon(applicationInfo.icon)
+            .build()
+    }
+
+    private fun stopForegroundCompat() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+    }
+
+    private fun releaseAll() {
+        synchronized(frameLock) {
+            latestImage?.close()
+            latestImage = null
+            runCatching { imageReader?.close() }
+            imageReader = null
+        }
+        runCatching { virtualDisplay?.release() }
+        virtualDisplay = null
+        runCatching { mediaProjection?.unregisterCallback(projectionCallback) }
+        runCatching { mediaProjection?.stop() }
+        mediaProjection = null
+        captureThread?.quitSafely()
+        captureThread = null
+        captureHandler = null
+        captureWidth = 0
+        captureHeight = 0
+    }
+
+    override fun onDestroy() {
+        (getSystemService(DISPLAY_SERVICE) as? DisplayManager)?.unregisterDisplayListener(displayListener)
+        releaseAll()
+        stopForegroundCompat()
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        const val ACTION_START = "com.genshin.bot.CAPTURE_START"
+        const val ACTION_STOP = "com.genshin.bot.CAPTURE_STOP"
+        const val EXTRA_RESULT_CODE = "result_code"
+        const val EXTRA_RESULT_DATA = "result_data"
+        private const val CHANNEL_ID = "genshin_bot_capture"
+        private const val NOTIF_ID = 7201
+
+        @Volatile
+        var instance: ScreenCaptureService? = null
+    }
+}

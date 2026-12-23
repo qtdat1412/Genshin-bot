@@ -277,6 +277,30 @@ class FloatingOverlayService : Service() {
         Toast.makeText(this, "Đã về ảnh nền mặc định", Toast.LENGTH_SHORT).show()
     }
 
+    private fun startColorCapturePermission() {
+        collapsePanel()
+        val intent = Intent(this, ScreenCapturePermissionActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { startActivity(intent) }
+            .onFailure {
+                Toast.makeText(this, "Không mở được xin quyền chụp màn hình", Toast.LENGTH_SHORT).show()
+                expandPanel()
+            }
+    }
+
+    private fun testBurstColor() {
+        val qBtnX = 0.68f
+        val qBtnY = 0.86f
+        val res = ScreenCaptureService.instance?.inspectBurst(qBtnX, qBtnY)
+        if (res == null) {
+            Toast.makeText(this, "Chưa bật Soi Q hoặc chưa có khung hình", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val msg = "ready=${res.ready} | S=${"%.2f".format(res.avgRingSat)} V=${"%.2f".format(res.avgRingVal)}"
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+    }
+
     private fun startPanelAnimation() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             (panelBgDrawable as? AnimatedImageDrawable)?.start()
@@ -318,7 +342,7 @@ class FloatingOverlayService : Service() {
 
         panelParams = WindowManager.LayoutParams(
             (460 * density).toInt(),
-            (295 * density).toInt(),
+            (325 * density).toInt(),
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
@@ -610,6 +634,49 @@ class FloatingOverlayService : Service() {
         bgActionRow.addView(btnPickBg)
         bgActionRow.addView(btnResetBg)
         rightCol.addView(bgActionRow)
+
+        val qActionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, (2 * density).toInt(), 0, (2 * density).toInt())
+        }
+        val btnStartCapture = TextView(this).apply {
+            text = "Bật soi Q"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding((10 * density).toInt(), (5 * density).toInt(), (10 * density).toInt(), (5 * density).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 7 * density
+                setColor(Color.parseColor("#1E3A8A"))
+                setStroke((1 * density).toInt(), Color.parseColor("#60A5FA"))
+            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = (6 * density).toInt()
+            }
+            setOnClickListener { startColorCapturePermission() }
+        }
+        val btnTestQ = TextView(this).apply {
+            text = "Test màu Q"
+            textSize = 11f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            gravity = Gravity.CENTER
+            setPadding((10 * density).toInt(), (5 * density).toInt(), (10 * density).toInt(), (5 * density).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 7 * density
+                setColor(Color.parseColor("#1E293B"))
+                setStroke((1 * density).toInt(), Color.parseColor("#475569"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setOnClickListener { testBurstColor() }
+        }
+        qActionRow.addView(btnStartCapture)
+        qActionRow.addView(btnTestQ)
+        rightCol.addView(qActionRow)
 
         val opacityRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
