@@ -34,7 +34,7 @@ object ResinDomainConfig {
     fun getNoticeForTeam(team: ResinTeam): String {
         val hint = when (team) {
             ResinTeam.FLINS -> "\nĐội hình chuẩn: #1 Flins (đứng sân sẵn) • #2 Ineffa • #3 Sucrose • #4 Aino."
-            ResinTeam.MAVUIKA -> "\nĐứng sẵn nhân vật ô #1 trước khi bấm Bắt đầu."
+            ResinTeam.MAVUIKA -> "\nĐội hình chuẩn: #1 Mavuika (đứng sân sẵn) • #2 Xilonen • #3 Citlali • #4 Bennett."
         }
         return NOTICE_MESSAGE + hint
     }
@@ -48,18 +48,34 @@ object ResinDomainConfig {
     const val LOOP_COOLDOWN_MS = 380L
 
     fun getCombo(team: ResinTeam): List<ResinAction> = when (team) {
-        // Khung tạm chờ video Mavuika
+        // Thứ tự đội: #1 Mavuika (đứng sân sẵn) -> #2 Xilonen -> #4 Bennett -> #3 Citlali -> #1 Mavuika
         ResinTeam.MAVUIKA -> listOf(
-            ResinAction("Slot 1", BotButton.SLOT_1, 350L),
-            ResinAction("E", BotButton.SKILL_E, 520L),
-            ResinAction("Q", BotButton.BURST_Q, 500L, type = ResinActionType.CHECK_BURST_Q, burstWaitMs = 1600L),
-            ResinAction("Slot 2", BotButton.SLOT_2, 350L),
-            ResinAction("E", BotButton.SKILL_E, 520L),
-            ResinAction("Q", BotButton.BURST_Q, 500L, type = ResinActionType.CHECK_BURST_Q, burstWaitMs = 1600L),
-            ResinAction("Slot 3", BotButton.SLOT_3, 350L),
-            ResinAction("E", BotButton.SKILL_E, 520L),
-            ResinAction("Q", BotButton.BURST_Q, 500L, type = ResinActionType.CHECK_BURST_Q, burstWaitMs = 1750L),
-            ResinAction("Trọng kích", BotButton.ATTACK, 350L, holdMs = 1800L, type = ResinActionType.HOLD)
+            // #1 Mavuika: E tạo vòng Hỏa
+            ResinAction("Mavuika E", BotButton.SKILL_E, 520L),
+
+            // #1 Mavuika -> S1 = #2 Xilonen: E + 3 nhát thường kích giảm kháng & Chiến Ý
+            ResinAction("Sang Xilonen", BotButton.SLOT_1, 380L),
+            ResinAction("Xilonen E", BotButton.SKILL_E, 550L),
+            ResinAction("Xilonen N1", BotButton.ATTACK, 320L),
+            ResinAction("Xilonen N2", BotButton.ATTACK, 340L),
+            ResinAction("Xilonen N3", BotButton.ATTACK, 360L),
+
+            // #2 Xilonen -> S3 = #4 Bennett: E + Q (bấm thẳng Q)
+            ResinAction("Sang Bennett", BotButton.SLOT_3, 380L),
+            ResinAction("Bennett E", BotButton.SKILL_E, 580L),
+            ResinAction("Bennett Q", BotButton.BURST_Q, 1550L),
+
+            // #4 Bennett -> S3 = #3 Citlali: E + Q (bấm thẳng Q lấy ấn Băng)
+            ResinAction("Sang Citlali", BotButton.SLOT_3, 380L),
+            ResinAction("Citlali E", BotButton.SKILL_E, 620L),
+            ResinAction("Citlali Q", BotButton.BURST_Q, 1750L),
+
+            // #3 Citlali -> S1 = quay về #1 Mavuika: Q + 3 nhịp giữ Trọng kích xoay xe (~7s)
+            ResinAction("Về Mavuika", BotButton.SLOT_1, 380L),
+            ResinAction("Mavuika Q", BotButton.BURST_Q, 1950L),
+            ResinAction("Mavuika Donut 1", BotButton.ATTACK, 200L, holdMs = 2600L, type = ResinActionType.HOLD),
+            ResinAction("Mavuika Donut 2", BotButton.ATTACK, 200L, holdMs = 2600L, type = ResinActionType.HOLD),
+            ResinAction("Mavuika Donut 3", BotButton.ATTACK, 300L, holdMs = 1800L, type = ResinActionType.HOLD)
         )
 
         // Thứ tự đội: #1 Flins (đứng sân sẵn) -> #2 Ineffa -> #4 Aino -> #3 Sucrose -> #1 Flins
