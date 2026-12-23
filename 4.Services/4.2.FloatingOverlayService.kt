@@ -14,12 +14,16 @@ import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.util.DisplayMetrics
+import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
@@ -44,9 +48,11 @@ class FloatingOverlayService : Service() {
     private lateinit var bubbleStatusDot: View
     private lateinit var bubbleCooldownText: TextView
     private lateinit var panelView: View
+    private lateinit var panelServiceBadge: TextView
     private lateinit var panelStatusText: TextView
     private lateinit var rightContentContainer: LinearLayout
     private var panelBgImageView: ImageView? = null
+    private var calibrationView: View? = null
 
     private val tabViews = mutableMapOf<MacroSection, TextView>()
     private val modeSwitches = mutableMapOf<MacroMode, Switch>()
@@ -57,6 +63,7 @@ class FloatingOverlayService : Service() {
     @Volatile
     private var runningResinMode = false
     private var expanded = false
+    private var calibrating = false
     private var runToken = 0
     private var loopCount = 0
     private var nextRunAtMs = 0L
@@ -114,7 +121,7 @@ class FloatingOverlayService : Service() {
                 scheduleLoop(token, 1000L)
                 return@postDelayed
             }
-            val steps = currentMode.steps
+            val steps = currentMode.resolveSteps(this)
             if (steps.isEmpty()) {
                 stopBot("Chế độ này chưa có bước bấm.")
                 return@postDelayed
@@ -208,10 +215,8 @@ class FloatingOverlayService : Service() {
             if (running && runningResinMode && token == runToken) {
                 handler.postDelayed({
                     if (!running || !runningResinMode || token != runToken) return@postDelayed
-                    service.tapPercent(
-                        ResinDomainConfig.INTERACT_X,
-                        ResinDomainConfig.INTERACT_Y
-                    ) {
+                    val (ix, iy) = ButtonCoordsStore.get(this, BotButton.INTERACT)
+                    service.tapPercent(ix, iy) {
                         if (!running || !runningResinMode || token != runToken) return@tapPercent
                         scheduleResinLoop(team, token, ResinDomainConfig.AFTER_KEY_TAP_WAIT_MS)
                     }
@@ -220,12 +225,13 @@ class FloatingOverlayService : Service() {
         }
 
         if (moveDuration > 0L) {
-            service.swipePercent(
+            service.dragAndHoldPercent(
                 ResinDomainConfig.JOYSTICK_X,
                 ResinDomainConfig.JOYSTICK_Y,
                 ResinDomainConfig.JOYSTICK_X,
                 ResinDomainConfig.JOYSTICK_UP_Y,
-                durationMs = moveDuration,
+                holdMs = moveDuration,
+                dragMs = 150L,
                 jitterPx = 6
             ) { afterMove() }
         } else {
@@ -272,6 +278,7 @@ class FloatingOverlayService : Service() {
             return
         }
         val step = steps[index]
+        val (xPct, yPct) = ButtonCoordsStore.get(this, step.button)
         val advance: (Long) -> Unit = { baseWait ->
             if (running && runningResinMode && token == runToken) {
                 val halfJitter = (step.jitterMs / 2L).coerceAtLeast(0L)
@@ -283,23 +290,30 @@ class FloatingOverlayService : Service() {
             }
         }
 
-        if (step.type == ResinActionType.CHECK_BURST_Q) {
-            val burstStatus = ScreenCaptureService.instance?.inspectBurst(step.xPct, step.yPct)
-            when {
-                burstStatus?.ready == true -> {
-                    service.tapPercent(step.xPct, step.yPct) { advance(step.burstWaitMs) }
+        when (step.type) {
+            ResinActionType.HOLD -> {
+                service.holdPercent(xPct, yPct, step.holdMs.coerceAtLeast(200L)) {
+                    advance(step.delayMs)
                 }
-                burstStatus == null -> {
-                    service.tapPercent(step.xPct, step.yPct) { advance(step.delayMs) }
-                }
-                else -> {
-                    service.tapPercent(step.fallbackAttackX, step.fallbackAttackY) {
-                        advance(step.fallbackWaitMs)
+            }
+            ResinActionType.CHECK_BURST_Q -> {
+                val burstStatus = ScreenCaptureService.instance?.inspectBurst(xPct, yPct)
+                when {
+                    burstStatus?.ready == true -> {
+                        service.tapPercent(xPct, yPct) { advance(step.burstWaitMs) }
+                    }
+                    burstStatus == null -> {
+                        service.tapPercent(xPct, yPct) { advance(step.delayMs) }
+                    }
+                    else -> {
+                        val (fx, fy) = ButtonCoordsStore.get(this, step.fallbackButton)
+                        service.tapPercent(fx, fy) { advance(step.fallbackWaitMs) }
                     }
                 }
             }
-        } else {
-            service.tapPercent(step.xPct, step.yPct) { advance(step.delayMs) }
+            ResinActionType.TAP -> {
+                service.tapPercent(xPct, yPct) { advance(step.delayMs) }
+            }
         }
     }
 
@@ -446,16 +460,266 @@ class FloatingOverlayService : Service() {
     }
 
     private fun testBurstColor() {
-        val res = ScreenCaptureService.instance?.inspectBurst(
-            ResinDomainConfig.BURST_Q_X,
-            ResinDomainConfig.BURST_Q_Y
-        )
+        val (qx, qy) = ButtonCoordsStore.get(this, BotButton.BURST_Q)
+        val res = ScreenCaptureService.instance?.inspectBurst(qx, qy)
         if (res == null) {
             Toast.makeText(this, "Chưa bật Soi Q hoặc chưa có khung hình", Toast.LENGTH_SHORT).show()
             return
         }
-        val msg = "ready=${res.ready} | S=${"%.2f".format(res.avgRingSat)} V=${"%.2f".format(res.avgRingVal)}"
+        val msg = "Q(${"%.2f".format(qx)},${"%.2f".format(qy)}) ready=${res.ready} | S=${"%.2f".format(res.avgRingSat)} V=${"%.2f".format(res.avgRingVal)}"
         Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getRealScreenSize(): Pair<Int, Int> {
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val (rawW, rawH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = wm.maximumWindowMetrics.bounds
+            bounds.width() to bounds.height()
+        } else {
+            val metrics = DisplayMetrics()
+            wm.defaultDisplay.getRealMetrics(metrics)
+            metrics.widthPixels to metrics.heightPixels
+        }
+        val dm = getSystemService(DISPLAY_SERVICE) as? DisplayManager
+        val rot = dm?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+        val isLandscape = (rot == Surface.ROTATION_90 || rot == Surface.ROTATION_270)
+        val maxDim = maxOf(rawW, rawH)
+        val minDim = minOf(rawW, rawH)
+        return if (isLandscape) (maxDim to minDim) else (minDim to maxDim)
+    }
+
+    private fun openCalibrationMode() {
+        if (calibrating) return
+        if (running) stopBot("Đã dừng để chỉnh vị trí nút")
+
+        if (expanded) {
+            stopPanelAnimation()
+            runCatching { windowManager.removeView(panelView) }
+            expanded = false
+        } else {
+            runCatching { windowManager.removeView(bubbleContainer) }
+        }
+
+        val density = resources.displayMetrics.density
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        val calParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(70, 0, 0, 0))
+        }
+
+        val draftCoords = mutableMapOf<BotButton, Pair<Float, Float>>()
+        val markerViews = mutableMapOf<BotButton, View>()
+        val markerSize = (38 * density).toInt()
+
+        val coordHintTv = TextView(this).apply {
+            text = "Kéo chấm tròn vào đúng tâm từng nút game"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding((8 * density).toInt(), 0, (10 * density).toInt(), 0)
+        }
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding((10 * density).toInt(), (6 * density).toInt(), (10 * density).toInt(), (6 * density).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 10 * density
+                setColor(Color.parseColor("#E60B1120"))
+                setStroke((1.2f * density).toInt(), Color.parseColor("#60A5FA"))
+            }
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                topMargin = (12 * density).toInt()
+            }
+        }
+
+        fun makeCalButton(label: String, bgHex: String, strokeHex: String, onClick: () -> Unit): TextView {
+            return TextView(this).apply {
+                text = label
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                setPadding((10 * density).toInt(), (5 * density).toInt(), (10 * density).toInt(), (5 * density).toInt())
+                background = GradientDrawable().apply {
+                    cornerRadius = 7 * density
+                    setColor(Color.parseColor(bgHex))
+                    setStroke((1 * density).toInt(), Color.parseColor(strokeHex))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    marginStart = (6 * density).toInt()
+                }
+                setOnClickListener { onClick() }
+            }
+        }
+
+        fun placeMarkers() {
+            val (rw, rh) = getRealScreenSize()
+            val rootLoc = IntArray(2)
+            root.getLocationOnScreen(rootLoc)
+            markerViews.forEach { (btn, v) ->
+                val (px, py) = draftCoords[btn] ?: (btn.defaultX to btn.defaultY)
+                v.x = (px * rw) - rootLoc[0] - markerSize / 2f
+                v.y = (py * rh) - rootLoc[1] - markerSize / 2f
+            }
+        }
+
+        topBar.addView(coordHintTv)
+        topBar.addView(makeCalButton("Lưu", "#166534", "#4ADE80") {
+            ButtonCoordsStore.saveAll(this, draftCoords)
+            Toast.makeText(this, "Đã lưu tọa độ các nút!", Toast.LENGTH_SHORT).show()
+            closeCalibrationMode(reopenPanel = true)
+        })
+        topBar.addView(makeCalButton("Mặc định", "#334155", "#64748B") {
+            ButtonCoordsStore.resetAll(this)
+            BotButton.entries.forEach { btn ->
+                draftCoords[btn] = btn.defaultX to btn.defaultY
+            }
+            placeMarkers()
+            coordHintTv.text = "Đã về tọa độ mặc định"
+        })
+        topBar.addView(makeCalButton("Hủy", "#991B1B", "#FCA5A5") {
+            closeCalibrationMode(reopenPanel = true)
+        })
+        root.addView(topBar)
+
+        BotButton.entries.forEach { btn ->
+            draftCoords[btn] = ButtonCoordsStore.get(this, btn)
+            val baseColor = Color.parseColor(btn.badgeColorHex)
+            val fillColor = Color.argb(175, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
+
+            val marker = FrameLayout(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(fillColor)
+                    setStroke((1.8f * density).toInt(), Color.WHITE)
+                }
+                layoutParams = FrameLayout.LayoutParams(markerSize, markerSize)
+            }
+
+            val labelTv = TextView(this).apply {
+                text = btn.shortLabel
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+            marker.addView(labelTv)
+
+            val centerDot = View(this).apply {
+                val dotPx = (3.5f * density).toInt().coerceAtLeast(3)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.WHITE)
+                }
+                layoutParams = FrameLayout.LayoutParams(dotPx, dotPx, Gravity.CENTER)
+            }
+            marker.addView(centerDot)
+
+            var grabDx = 0f
+            var grabDy = 0f
+            val rootLoc = IntArray(2)
+            marker.setOnTouchListener { v, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        root.getLocationOnScreen(rootLoc)
+                        grabDx = event.rawX - (v.x + rootLoc[0])
+                        grabDy = event.rawY - (v.y + rootLoc[1])
+                        v.bringToFront()
+                        topBar.bringToFront()
+                        val cur = draftCoords[btn] ?: (btn.defaultX to btn.defaultY)
+                        coordHintTv.text = "${btn.shortLabel}: (${"%.3f".format(cur.first)}, ${"%.3f".format(cur.second)})"
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val (rw, rh) = getRealScreenSize()
+                        val newX = (event.rawX - rootLoc[0] - grabDx)
+                            .coerceIn(-markerSize / 2f, (root.width - markerSize / 2f).coerceAtLeast(0f))
+                        val newY = (event.rawY - rootLoc[1] - grabDy)
+                            .coerceIn(-markerSize / 2f, (root.height - markerSize / 2f).coerceAtLeast(0f))
+                        v.x = newX
+                        v.y = newY
+                        val centerRawX = newX + rootLoc[0] + markerSize / 2f
+                        val centerRawY = newY + rootLoc[1] + markerSize / 2f
+                        val px = (centerRawX / rw).coerceIn(0.01f, 0.99f)
+                        val py = (centerRawY / rh).coerceIn(0.01f, 0.99f)
+                        draftCoords[btn] = px to py
+                        coordHintTv.text = "${btn.shortLabel}: (${"%.3f".format(px)}, ${"%.3f".format(py)})"
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> true
+                    else -> false
+                }
+            }
+
+            markerViews[btn] = marker
+            root.addView(marker)
+        }
+
+        calibrationView = root
+        calibrating = true
+        runCatching { windowManager.addView(root, calParams) }
+        root.post {
+            placeMarkers()
+            topBar.bringToFront()
+        }
+    }
+
+    private fun closeCalibrationMode(reopenPanel: Boolean) {
+        if (!calibrating) return
+        calibrationView?.let { v ->
+            runCatching { windowManager.removeView(v) }
+        }
+        calibrationView = null
+        calibrating = false
+
+        if (reopenPanel) {
+            if (selectedSection == MacroSection.RESIN_FARM) {
+                rebuildRightContent(resources.displayMetrics.density)
+            }
+            refreshPanelInfo()
+            runCatching {
+                windowManager.addView(panelView, panelParams)
+                expanded = true
+                startPanelAnimation()
+            }
+        } else {
+            runCatching { windowManager.addView(bubbleContainer, bubbleParams) }
+            refreshPanelInfo()
+        }
     }
 
     private fun startPanelAnimation() {
@@ -498,10 +762,10 @@ class FloatingOverlayService : Service() {
         attachDragAndClick(bubbleContainer, bubbleParams) { expandPanel() }
 
         val minScreenSide = minOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
-        val safePanelHeight = minOf((325 * density).toInt(), (minScreenSide * 0.88f).toInt())
+        val safePanelHeight = minOf((335 * density).toInt(), (minScreenSide * 0.90f).toInt())
 
         panelParams = WindowManager.LayoutParams(
-            (460 * density).toInt(),
+            (465 * density).toInt(),
             safePanelHeight,
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
@@ -509,7 +773,7 @@ class FloatingOverlayService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = (48 * density).toInt()
-            y = (32 * density).toInt()
+            y = (28 * density).toInt()
         }
 
         panelView = buildPanelView(density)
@@ -715,7 +979,7 @@ class FloatingOverlayService : Service() {
         val headerBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, (2 * density).toInt(), 0, (4 * density).toInt())
+            setPadding(0, (2 * density).toInt(), 0, (2 * density).toInt())
         }
         val titleTv = TextView(this).apply {
             text = "GenshinBot V1"
@@ -733,6 +997,13 @@ class FloatingOverlayService : Service() {
         headerBar.addView(killHintTv)
         attachDragAndClick(headerBar, panelParams, null)
         rightCol.addView(headerBar)
+
+        panelServiceBadge = TextView(this).apply {
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 0, 0, (2 * density).toInt())
+        }
+        rightCol.addView(panelServiceBadge)
 
         panelStatusText = TextView(this).apply {
             textSize = 11f
@@ -802,27 +1073,27 @@ class FloatingOverlayService : Service() {
         }
         val btnStartCapture = TextView(this).apply {
             text = "Bật soi Q"
-            textSize = 11f
+            textSize = 10.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding((10 * density).toInt(), (5 * density).toInt(), (10 * density).toInt(), (5 * density).toInt())
+            setPadding((8 * density).toInt(), (5 * density).toInt(), (8 * density).toInt(), (5 * density).toInt())
             background = GradientDrawable().apply {
                 cornerRadius = 7 * density
                 setColor(Color.parseColor("#1E3A8A"))
                 setStroke((1 * density).toInt(), Color.parseColor("#60A5FA"))
             }
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = (6 * density).toInt()
+                marginEnd = (5 * density).toInt()
             }
             setOnClickListener { startColorCapturePermission() }
         }
         val btnTestQ = TextView(this).apply {
-            text = "Test màu Q"
-            textSize = 11f
+            text = "Test Q"
+            textSize = 10.5f
             setTextColor(Color.parseColor("#CBD5E1"))
             gravity = Gravity.CENTER
-            setPadding((10 * density).toInt(), (5 * density).toInt(), (10 * density).toInt(), (5 * density).toInt())
+            setPadding((8 * density).toInt(), (5 * density).toInt(), (8 * density).toInt(), (5 * density).toInt())
             background = GradientDrawable().apply {
                 cornerRadius = 7 * density
                 setColor(Color.parseColor("#1E293B"))
@@ -831,11 +1102,32 @@ class FloatingOverlayService : Service() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            )
+            ).apply {
+                marginEnd = (5 * density).toInt()
+            }
             setOnClickListener { testBurstColor() }
+        }
+        val btnCalibrate = TextView(this).apply {
+            text = "Chỉnh nút"
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#FDE68A"))
+            gravity = Gravity.CENTER
+            setPadding((8 * density).toInt(), (5 * density).toInt(), (8 * density).toInt(), (5 * density).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 7 * density
+                setColor(Color.parseColor("#422006"))
+                setStroke((1 * density).toInt(), Color.parseColor("#EAB308"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setOnClickListener { openCalibrationMode() }
         }
         qActionRow.addView(btnStartCapture)
         qActionRow.addView(btnTestQ)
+        qActionRow.addView(btnCalibrate)
         rightCol.addView(qActionRow)
 
         val opacityRow = LinearLayout(this).apply {
@@ -1017,7 +1309,6 @@ class FloatingOverlayService : Service() {
             return
         }
 
-        // Bước 1 (chỉ hiện lần gạt đầu tiên): Hướng dẫn vào bí cảnh + nút Bỏ qua
         if (!resinFirstGuideDismissed) {
             val guideBox = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -1081,7 +1372,6 @@ class FloatingOverlayService : Service() {
             return
         }
 
-        // Bước 2: Chọn combo team (Team Mavuika / Team Flins)
         val chooseTitle = TextView(this).apply {
             text = "Chọn combo team:"
             textSize = 11.5f
@@ -1132,7 +1422,6 @@ class FloatingOverlayService : Service() {
 
         val chosen = selectedResinTeam ?: return
 
-        // Bước 3: Hiện thông báo tự xả nhựa & bản thử nghiệm
         val noticeBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((10 * density).toInt(), (8 * density).toInt(), (10 * density).toInt(), (8 * density).toInt())
@@ -1164,7 +1453,6 @@ class FloatingOverlayService : Service() {
         noticeBox.addView(noticeBody)
         rightContentContainer.addView(noticeBox)
 
-        // Bước 4: Nút gạt Mới vào + Bắt đầu + Đổi team
         val swDoor = createStyledSwitch("Mới vào (chạy từ cửa tới chìa)").apply {
             textSize = 11f
             isChecked = resinFirstEntryFromDoor
@@ -1311,7 +1599,7 @@ class FloatingOverlayService : Service() {
     }
 
     private fun expandPanel() {
-        if (expanded) return
+        if (expanded || calibrating) return
         if (selectedSection == MacroSection.RESIN_FARM) {
             rebuildRightContent(resources.displayMetrics.density)
         }
@@ -1393,6 +1681,16 @@ class FloatingOverlayService : Service() {
 
     private fun refreshPanelInfo(warning: String? = null) {
         val density = resources.displayMetrics.density
+        if (::panelServiceBadge.isInitialized) {
+            val accOk = BotAccessibilityService.instance != null
+            val capOk = ScreenCaptureService.instance != null
+            val accLabel = if (accOk) "Trợ năng: OK" else "Trợ năng: TẮT"
+            val capLabel = if (capOk) "Soi Q: Bật" else "Soi Q: Tắt"
+            panelServiceBadge.text = "$accLabel  •  $capLabel"
+            panelServiceBadge.setTextColor(
+                Color.parseColor(if (accOk) "#4ADE80" else "#FCA5A5")
+            )
+        }
         if (::panelStatusText.isInitialized) {
             panelStatusText.text = warning
                 ?: if (running) "Đang chạy: ${activeRunLabel()} • #$loopCount" else "Trạng thái: ĐANG DỪNG"
@@ -1427,7 +1725,11 @@ class FloatingOverlayService : Service() {
         runToken++
         handler.removeCallbacksAndMessages(null)
         stopPanelAnimation()
-        if (expanded && ::panelView.isInitialized) {
+        if (calibrating && calibrationView != null) {
+            runCatching { windowManager.removeView(calibrationView) }
+            calibrationView = null
+            calibrating = false
+        } else if (expanded && ::panelView.isInitialized) {
             runCatching { windowManager.removeView(panelView) }
             expanded = false
         } else if (::bubbleContainer.isInitialized) {

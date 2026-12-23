@@ -1,5 +1,7 @@
 package com.genshin.bot
 
+import android.content.Context
+
 enum class MacroSection(val title: String) {
     DIALOG_AND_COLLECT("Hội thoại & Nhặt"),
     WOODCUTTING("Chặt gỗ"),
@@ -45,5 +47,23 @@ enum class MacroMode(
         subGroup = "Kiểu chặt gỗ",
         loopDelayMs = 15_500L,
         steps = WoodcuttingConfig(useGadgetInstead = true).toSteps()
-    )
+    );
+
+    fun resolveSteps(context: Context): List<TapStep> {
+        return when (this) {
+            COLLECT_TAP -> {
+                val (ix, iy) = ButtonCoordsStore.get(context, BotButton.INTERACT)
+                listOf(TapStep(ix, iy, 260L, 110L))
+            }
+            WOOD_HIT_3 -> {
+                val (ax, ay) = ButtonCoordsStore.get(context, BotButton.ATTACK)
+                WoodcuttingConfig(attackBtnX = ax, attackBtnY = ay, useGadgetInstead = false).toSteps()
+            }
+            WOOD_GADGET -> {
+                val (gx, gy) = ButtonCoordsStore.get(context, BotButton.GADGET)
+                WoodcuttingConfig(gadgetBtnX = gx, gadgetBtnY = gy, useGadgetInstead = true).toSteps()
+            }
+            else -> steps
+        }
+    }
 }
