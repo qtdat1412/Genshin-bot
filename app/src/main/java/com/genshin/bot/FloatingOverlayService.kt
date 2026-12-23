@@ -31,6 +31,7 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import java.io.File
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.random.Random
@@ -45,6 +46,7 @@ class FloatingOverlayService : Service() {
     private lateinit var panelView: View
     private lateinit var panelStatusText: TextView
     private lateinit var rightContentContainer: LinearLayout
+    private var panelBgImageView: ImageView? = null
 
     private val tabViews = mutableMapOf<MacroSection, TextView>()
     private val modeSwitches = mutableMapOf<MacroMode, Switch>()
@@ -169,6 +171,10 @@ class FloatingOverlayService : Service() {
             panelBgDrawable = loadPanelDrawable()
             initOverlays()
         }
+        if (intent?.action == ACTION_RELOAD_BG) {
+            reloadPanelBackground()
+            expandPanel()
+        }
         refreshPanelInfo()
         return START_STICKY
     }
@@ -190,6 +196,33 @@ class FloatingOverlayService : Service() {
     }
 
     private fun loadPanelDrawable(): Drawable? {
+        val customFile = File(filesDir, CUSTOM_PANEL_BG_FILE)
+        if (customFile.exists() && customFile.length() > 0L) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val source = ImageDecoder.createSource(customFile)
+                    return ImageDecoder.decodeDrawable(
+                        source,
+                        ImageDecoder.OnHeaderDecodedListener { decoder, info, _ ->
+                            val w = info.size.width
+                            val h = info.size.height
+                            val maxSide = 1280
+                            if (w > maxSide || h > maxSide) {
+                                val scale = maxSide.toFloat() / maxOf(w, h).toFloat()
+                                decoder.setTargetSize(
+                                    (w * scale).toInt().coerceAtLeast(1),
+                                    (h * scale).toInt().coerceAtLeast(1)
+                                )
+                            }
+                        }
+                    )
+                } else {
+                    val bmp = BitmapFactory.decodeFile(customFile.absolutePath)
+                    if (bmp != null) return BitmapDrawable(resources, bmp)
+                }
+            }
+        }
+
         val candidates = listOf(
             "overlaypanel_large.png",
             "panel_large.webp",
@@ -211,6 +244,37 @@ class FloatingOverlayService : Service() {
             }
         }
         return null
+    }
+
+    private fun reloadPanelBackground() {
+        stopPanelAnimation()
+        panelBgDrawable = loadPanelDrawable()
+        panelBgImageView?.let { iv ->
+            iv.setImageDrawable(panelBgDrawable)
+            iv.visibility = if (panelBgDrawable != null) View.VISIBLE else View.GONE
+        }
+        if (expanded) {
+            startPanelAnimation()
+        }
+    }
+
+    private fun openPanelBgPicker() {
+        collapsePanel()
+        val intent = Intent(this, PanelBgPickerActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { startActivity(intent) }
+            .onFailure {
+                Toast.makeText(this, "Không mở được bộ chọn ảnh", Toast.LENGTH_SHORT).show()
+                expandPanel()
+            }
+    }
+
+    private fun resetCustomPanelBg() {
+        val customFile = File(filesDir, CUSTOM_PANEL_BG_FILE)
+        if (customFile.exists()) customFile.delete()
+        reloadPanelBackground()
+        Toast.makeText(this, "Đã về ảnh nền mặc định", Toast.LENGTH_SHORT).show()
     }
 
     private fun startPanelAnimation() {
@@ -347,17 +411,17 @@ class FloatingOverlayService : Service() {
             clipToOutline = true
         }
 
-        if (panelBgDrawable != null) {
-            val bgImage = ImageView(this).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                setImageDrawable(panelBgDrawable)
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-            }
-            rootFrame.addView(bgImage)
+        val bgImage = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setImageDrawable(panelBgDrawable)
+            visibility = if (panelBgDrawable != null) View.VISIBLE else View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
         }
+        panelBgImageView = bgImage
+        rootFrame.addView(bgImage)
 
         val scrimView = View(this).apply {
             setBackgroundColor(Color.argb(120, 11, 17, 32))
@@ -504,10 +568,53 @@ class FloatingOverlayService : Service() {
         contentScroll.addView(rightContentContainer)
         rightCol.addView(contentScroll)
 
+        val bgActionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, (6 * density).toInt(), 0, (2 * density).toInt())
+        }
+        val btnPickBg = TextView(this).apply {
+            text = "Chọn ảnh nền"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding((10 * density).toInt(), (5 * density).toInt(), (10 * density).toInt(), (5 * density).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 7 * density
+                setColor(Color.parseColor("#334155"))
+                setStroke((1 * density).toInt(), Color.parseColor("#60A5FA"))
+            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = (6 * density).toInt()
+            }
+            setOnClickListener { openPanelBgPicker() }
+        }
+        val btnResetBg = TextView(this).apply {
+            text = "Mặc định"
+            textSize = 11f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            gravity = Gravity.CENTER
+            setPadding((10 * density).toInt(), (5 * density).toInt(), (10 * density).toInt(), (5 * density).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 7 * density
+                setColor(Color.parseColor("#1E293B"))
+                setStroke((1 * density).toInt(), Color.parseColor("#475569"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setOnClickListener { resetCustomPanelBg() }
+        }
+        bgActionRow.addView(btnPickBg)
+        bgActionRow.addView(btnResetBg)
+        rightCol.addView(bgActionRow)
+
         val opacityRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, (6 * density).toInt(), 0, 0)
+            setPadding(0, (4 * density).toInt(), 0, 0)
         }
         val opacityLabel = TextView(this).apply {
             text = "Độ trong suốt UI"
@@ -803,5 +910,7 @@ class FloatingOverlayService : Service() {
 
     companion object {
         const val EXTRA_MODE = "extra_mode"
+        const val ACTION_RELOAD_BG = "com.genshin.bot.ACTION_RELOAD_BG"
+        const val CUSTOM_PANEL_BG_FILE = "custom_panel_bg"
     }
 }

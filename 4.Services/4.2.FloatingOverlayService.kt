@@ -30,7 +30,10 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
+import java.io.File
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.random.Random
 
 class FloatingOverlayService : Service() {
@@ -39,21 +42,26 @@ class FloatingOverlayService : Service() {
     private lateinit var bubbleContainer: FrameLayout
     private lateinit var bubbleBorderView: View
     private lateinit var bubbleStatusDot: View
+    private lateinit var bubbleCooldownText: TextView
     private lateinit var panelView: View
     private lateinit var panelStatusText: TextView
     private lateinit var rightContentContainer: LinearLayout
+    private var panelBgImageView: ImageView? = null
 
     private val tabViews = mutableMapOf<MacroSection, TextView>()
     private val modeSwitches = mutableMapOf<MacroMode, Switch>()
 
     private val handler = Handler(Looper.getMainLooper())
+    @Volatile
     private var running = false
     private var expanded = false
     private var runToken = 0
+    private var loopCount = 0
+    private var nextRunAtMs = 0L
     private var suppressSwitchEvents = false
     private var currentMode = MacroMode.DIALOG_SKIP
     private var selectedSection = MacroSection.entries.first()
-    private var uiAlphaPercent = 95 // 25..100 (%)
+    private var uiAlphaPercent = 95
 
     private var bubbleBitmap: Bitmap? = null
     private var panelBgDrawable: Drawable? = null
@@ -61,9 +69,38 @@ class FloatingOverlayService : Service() {
     private lateinit var bubbleParams: WindowManager.LayoutParams
     private lateinit var panelParams: WindowManager.LayoutParams
 
+    private val countdownRunnable = object : Runnable {
+        override fun run() {
+            if (!running) {
+                updateCooldownUi(0)
+                return
+            }
+            val remainMs = nextRunAtMs - System.currentTimeMillis()
+            if (remainMs > 200L) {
+                val sec = ceil(remainMs / 1000.0).toInt()
+                updateCooldownUi(sec)
+                handler.postDelayed(this, 400L)
+            } else {
+                updateCooldownUi(0)
+            }
+        }
+    }
+
     private fun scheduleLoop(token: Int, delayMs: Long = 0L) {
+        if (delayMs >= 2000L) {
+            nextRunAtMs = System.currentTimeMillis() + delayMs
+            handler.removeCallbacks(countdownRunnable)
+            handler.post(countdownRunnable)
+        } else {
+            nextRunAtMs = 0L
+            updateCooldownUi(0)
+        }
+
         handler.postDelayed({
             if (!running || token != runToken) return@postDelayed
+            nextRunAtMs = 0L
+            updateCooldownUi(0)
+
             val service = BotAccessibilityService.instance
             if (service == null) {
                 refreshPanelInfo("Chưa bật Trợ năng (Accessibility)!")
@@ -72,10 +109,12 @@ class FloatingOverlayService : Service() {
             }
             val steps = currentMode.steps
             if (steps.isEmpty()) {
-                refreshPanelInfo("Chế độ này chưa có bước bấm.")
-                stopBot()
+                stopBot("Chế độ này chưa có bước bấm.")
                 return@postDelayed
             }
+            loopCount++
+            refreshPanelInfo()
+
             runSteps(service, steps, 0, token) {
                 if (running && token == runToken) {
                     val nextDelay = (currentMode.loopDelayMs + Random.nextLong(0L, 250L))
@@ -114,12 +153,27 @@ class FloatingOverlayService : Service() {
             currentMode = runCatching { MacroMode.valueOf(name) }.getOrDefault(MacroMode.DIALOG_SKIP)
             selectedSection = currentMode.section
         }
+        BotAccessibilityService.onEmergencyStop = {
+            if (!running) {
+                false
+            } else {
+                handler.post {
+                    stopBot("Đã dừng khẩn cấp (Phím Giảm âm lượng)")
+                    Toast.makeText(this, "GenshinBot: Đã dừng khẩn cấp", Toast.LENGTH_SHORT).show()
+                }
+                true
+            }
+        }
         if (!::bubbleContainer.isInitialized) {
             val prefs = getSharedPreferences("genshin_bot_assets", MODE_PRIVATE)
             uiAlphaPercent = prefs.getInt("panel_ui_alpha", 100).coerceIn(20, 100)
             bubbleBitmap = loadBubbleBitmap()
             panelBgDrawable = loadPanelDrawable()
             initOverlays()
+        }
+        if (intent?.action == ACTION_RELOAD_BG) {
+            reloadPanelBackground()
+            expandPanel()
         }
         refreshPanelInfo()
         return START_STICKY
@@ -142,6 +196,33 @@ class FloatingOverlayService : Service() {
     }
 
     private fun loadPanelDrawable(): Drawable? {
+        val customFile = File(filesDir, CUSTOM_PANEL_BG_FILE)
+        if (customFile.exists() && customFile.length() > 0L) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val source = ImageDecoder.createSource(customFile)
+                    return ImageDecoder.decodeDrawable(
+                        source,
+                        ImageDecoder.OnHeaderDecodedListener { decoder, info, _ ->
+                            val w = info.size.width
+                            val h = info.size.height
+                            val maxSide = 1280
+                            if (w > maxSide || h > maxSide) {
+                                val scale = maxSide.toFloat() / maxOf(w, h).toFloat()
+                                decoder.setTargetSize(
+                                    (w * scale).toInt().coerceAtLeast(1),
+                                    (h * scale).toInt().coerceAtLeast(1)
+                                )
+                            }
+                        }
+                    )
+                } else {
+                    val bmp = BitmapFactory.decodeFile(customFile.absolutePath)
+                    if (bmp != null) return BitmapDrawable(resources, bmp)
+                }
+            }
+        }
+
         val candidates = listOf(
             "overlaypanel_large.png",
             "panel_large.webp",
@@ -163,6 +244,37 @@ class FloatingOverlayService : Service() {
             }
         }
         return null
+    }
+
+    private fun reloadPanelBackground() {
+        stopPanelAnimation()
+        panelBgDrawable = loadPanelDrawable()
+        panelBgImageView?.let { iv ->
+            iv.setImageDrawable(panelBgDrawable)
+            iv.visibility = if (panelBgDrawable != null) View.VISIBLE else View.GONE
+        }
+        if (expanded) {
+            startPanelAnimation()
+        }
+    }
+
+    private fun openPanelBgPicker() {
+        collapsePanel()
+        val intent = Intent(this, PanelBgPickerActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { startActivity(intent) }
+            .onFailure {
+                Toast.makeText(this, "Không mở được bộ chọn ảnh", Toast.LENGTH_SHORT).show()
+                expandPanel()
+            }
+    }
+
+    private fun resetCustomPanelBg() {
+        val customFile = File(filesDir, CUSTOM_PANEL_BG_FILE)
+        if (customFile.exists()) customFile.delete()
+        reloadPanelBackground()
+        Toast.makeText(this, "Đã về ảnh nền mặc định", Toast.LENGTH_SHORT).show()
     }
 
     private fun startPanelAnimation() {
@@ -204,7 +316,6 @@ class FloatingOverlayService : Service() {
         bubbleContainer = buildBubbleView(density, bubbleSize)
         attachDragAndClick(bubbleContainer, bubbleParams) { expandPanel() }
 
-        // Khung ngang 2 cột kiểu mod menu
         panelParams = WindowManager.LayoutParams(
             (460 * density).toInt(),
             (295 * density).toInt(),
@@ -247,6 +358,26 @@ class FloatingOverlayService : Service() {
         }
         root.addView(bubbleBorderView)
 
+        bubbleCooldownText = TextView(this).apply {
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#E6C687"))
+            gravity = Gravity.CENTER
+            setPadding((5 * density).toInt(), (1 * density).toInt(), (5 * density).toInt(), (1 * density).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 8 * density
+                setColor(Color.parseColor("#CC0B1120"))
+                setStroke((1 * density).toInt(), Color.parseColor("#E6C687"))
+            }
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+        }
+        root.addView(bubbleCooldownText)
+
         val dotSize = (13 * density).toInt()
         bubbleStatusDot = View(this).apply {
             background = GradientDrawable().apply {
@@ -280,19 +411,18 @@ class FloatingOverlayService : Service() {
             clipToOutline = true
         }
 
-        if (panelBgDrawable != null) {
-            val bgImage = ImageView(this).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                setImageDrawable(panelBgDrawable)
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-            }
-            rootFrame.addView(bgImage)
+        val bgImage = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setImageDrawable(panelBgDrawable)
+            visibility = if (panelBgDrawable != null) View.VISIBLE else View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
         }
+        panelBgImageView = bgImage
+        rootFrame.addView(bgImage)
 
-        // Lớp phủ mờ nhẹ giúp chữ dễ đọc nhưng vẫn hiện rõ ảnh nền menu
         val scrimView = View(this).apply {
             setBackgroundColor(Color.argb(120, 11, 17, 32))
             layoutParams = FrameLayout.LayoutParams(
@@ -310,7 +440,6 @@ class FloatingOverlayService : Service() {
             )
         }
 
-        // === CỘT TRÁI (Sidebar) ===
         val sidebar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((8 * density).toInt(), (8 * density).toInt(), (8 * density).toInt(), (8 * density).toInt())
@@ -321,7 +450,6 @@ class FloatingOverlayService : Service() {
             )
         }
 
-        // Nút X vuông xanh góc trên trái (thu nhỏ về bong bóng)
         val btnMinimize = TextView(this).apply {
             text = "X"
             textSize = 15f
@@ -339,7 +467,6 @@ class FloatingOverlayService : Service() {
         }
         sidebar.addView(btnMinimize)
 
-        // Danh sách Tab chức năng
         val tabScroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -372,7 +499,6 @@ class FloatingOverlayService : Service() {
         tabScroll.addView(tabList)
         sidebar.addView(tabScroll)
 
-        // Nút Tắt hẳn ở góc dưới trái
         val btnExit = TextView(this).apply {
             text = "Tắt Bot"
             textSize = 11.5f
@@ -396,14 +522,12 @@ class FloatingOverlayService : Service() {
 
         mainRow.addView(sidebar)
 
-        // === CỘT PHẢI (Nội dung + Công tắc) ===
         val rightCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((12 * density).toInt(), (8 * density).toInt(), (12 * density).toInt(), (8 * density).toInt())
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
         }
 
-        // Thanh tiêu đề (kéo thả bảng menu)
         val headerBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -416,7 +540,13 @@ class FloatingOverlayService : Service() {
             setTextColor(Color.parseColor("#93C5FD"))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
+        val killHintTv = TextView(this).apply {
+            text = "Vol- : Dừng"
+            textSize = 10.5f
+            setTextColor(Color.parseColor("#94A3B8"))
+        }
         headerBar.addView(titleTv)
+        headerBar.addView(killHintTv)
         attachDragAndClick(headerBar, panelParams, null)
         rightCol.addView(headerBar)
 
@@ -427,7 +557,6 @@ class FloatingOverlayService : Service() {
         }
         rightCol.addView(panelStatusText)
 
-        // Khu vực cuộn chứa các mục con + công tắc 2 cột
         val contentScroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -439,11 +568,53 @@ class FloatingOverlayService : Service() {
         contentScroll.addView(rightContentContainer)
         rightCol.addView(contentScroll)
 
-        // Thanh chỉnh độ trong suốt toàn bộ UI menu (25% -> 100%)
+        val bgActionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, (6 * density).toInt(), 0, (2 * density).toInt())
+        }
+        val btnPickBg = TextView(this).apply {
+            text = "Chọn ảnh nền"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding((10 * density).toInt(), (5 * density).toInt(), (10 * density).toInt(), (5 * density).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 7 * density
+                setColor(Color.parseColor("#334155"))
+                setStroke((1 * density).toInt(), Color.parseColor("#60A5FA"))
+            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = (6 * density).toInt()
+            }
+            setOnClickListener { openPanelBgPicker() }
+        }
+        val btnResetBg = TextView(this).apply {
+            text = "Mặc định"
+            textSize = 11f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            gravity = Gravity.CENTER
+            setPadding((10 * density).toInt(), (5 * density).toInt(), (10 * density).toInt(), (5 * density).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 7 * density
+                setColor(Color.parseColor("#1E293B"))
+                setStroke((1 * density).toInt(), Color.parseColor("#475569"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setOnClickListener { resetCustomPanelBg() }
+        }
+        bgActionRow.addView(btnPickBg)
+        bgActionRow.addView(btnResetBg)
+        rightCol.addView(bgActionRow)
+
         val opacityRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, (6 * density).toInt(), 0, 0)
+            setPadding(0, (4 * density).toInt(), 0, 0)
         }
         val opacityLabel = TextView(this).apply {
             text = "Độ trong suốt UI"
@@ -488,7 +659,6 @@ class FloatingOverlayService : Service() {
         val grouped = modesInSection.groupBy { it.subGroup }
 
         grouped.forEach { (subTitle, modes) ->
-            // Đường kẻ ngăn cách nhẹ giữa các mục con
             val divider = View(this).apply {
                 setBackgroundColor(Color.parseColor("#334155"))
                 layoutParams = LinearLayout.LayoutParams(
@@ -501,7 +671,6 @@ class FloatingOverlayService : Service() {
             }
             rightContentContainer.addView(divider)
 
-            // Tiêu đề mục con màu xanh
             val subHeader = TextView(this).apply {
                 text = subTitle
                 textSize = 12.5f
@@ -511,7 +680,6 @@ class FloatingOverlayService : Service() {
             }
             rightContentContainer.addView(subHeader)
 
-            // Xếp công tắc 2 cột song song mỗi hàng
             modes.chunked(2).forEach { pair ->
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -550,7 +718,6 @@ class FloatingOverlayService : Service() {
                     row.addView(sw)
                 }
 
-                // Nếu hàng chỉ có 1 nút thì thêm ô trống bên phải để giữ đều 2 cột
                 if (pair.size == 1) {
                     row.addView(View(this).apply {
                         layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
@@ -659,6 +826,8 @@ class FloatingOverlayService : Service() {
             return
         }
         running = true
+        loopCount = 0
+        nextRunAtMs = 0L
         runToken++
         handler.removeCallbacksAndMessages(null)
         collapsePanel()
@@ -666,21 +835,37 @@ class FloatingOverlayService : Service() {
         refreshPanelInfo()
     }
 
-    private fun stopBot() {
+    private fun stopBot(reason: String? = null) {
         running = false
+        nextRunAtMs = 0L
         runToken++
         handler.removeCallbacksAndMessages(null)
-        refreshPanelInfo()
+        updateCooldownUi(0)
+        refreshPanelInfo(reason)
+    }
+
+    private fun updateCooldownUi(remainSec: Int) {
+        if (::bubbleCooldownText.isInitialized) {
+            if (running && remainSec > 0) {
+                bubbleCooldownText.text = "${remainSec}s"
+                bubbleCooldownText.visibility = View.VISIBLE
+            } else {
+                bubbleCooldownText.visibility = View.GONE
+            }
+        }
+        if (running && ::panelStatusText.isInitialized) {
+            val cdPart = if (remainSec > 0) " • Hồi chiêu ${remainSec}s" else ""
+            panelStatusText.text = "Đang chạy: ${currentMode.label} • #$loopCount$cdPart"
+        }
     }
 
     private fun refreshPanelInfo(warning: String? = null) {
         val density = resources.displayMetrics.density
         if (::panelStatusText.isInitialized) {
             panelStatusText.text = warning
-                ?: if (running) "Đang chạy: ${currentMode.label}" else "Trạng thái: ĐANG DỪNG"
+                ?: if (running) "Đang chạy: ${currentMode.label} • #$loopCount" else "Trạng thái: ĐANG DỪNG"
         }
 
-        // Đồng bộ trạng thái bật/tắt của các công tắc chức năng
         suppressSwitchEvents = true
         modeSwitches.forEach { (mode, sw) ->
             val shouldBeChecked = running && (mode == currentMode)
@@ -703,7 +888,9 @@ class FloatingOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        BotAccessibilityService.onEmergencyStop = null
         running = false
+        nextRunAtMs = 0L
         runToken++
         handler.removeCallbacksAndMessages(null)
         stopPanelAnimation()
@@ -723,5 +910,7 @@ class FloatingOverlayService : Service() {
 
     companion object {
         const val EXTRA_MODE = "extra_mode"
+        const val ACTION_RELOAD_BG = "com.genshin.bot.ACTION_RELOAD_BG"
+        const val CUSTOM_PANEL_BG_FILE = "custom_panel_bg"
     }
 }
