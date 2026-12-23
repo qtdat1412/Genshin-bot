@@ -218,24 +218,49 @@ class FloatingOverlayService : Service() {
                     val (ix, iy) = ButtonCoordsStore.get(this, BotButton.INTERACT)
                     service.tapPercent(ix, iy) {
                         if (!running || !runningResinMode || token != runToken) return@tapPercent
-                        scheduleResinLoop(team, token, ResinDomainConfig.AFTER_KEY_TAP_WAIT_MS)
+                        handler.postDelayed({
+                            if (!running || !runningResinMode || token != runToken) return@postDelayed
+                            service.tapPercent(ix, iy) {
+                                if (!running || !runningResinMode || token != runToken) return@tapPercent
+                                scheduleResinLoop(team, token, ResinDomainConfig.AFTER_KEY_TAP_WAIT_MS)
+                            }
+                        }, 260L)
                     }
-                }, 250L)
+                }, 220L)
             }
         }
 
-        if (moveDuration > 0L) {
-            service.dragAndHoldPercent(
-                ResinDomainConfig.JOYSTICK_X,
-                ResinDomainConfig.JOYSTICK_Y,
-                ResinDomainConfig.JOYSTICK_X,
-                ResinDomainConfig.JOYSTICK_UP_Y,
-                holdMs = moveDuration,
-                dragMs = 150L,
-                jitterPx = 6
-            ) { afterMove() }
+        val doMove: () -> Unit = {
+            if (running && runningResinMode && token == runToken) {
+                if (moveDuration > 0L) {
+                    val (jx, jy) = ButtonCoordsStore.get(this, BotButton.JOYSTICK)
+                    val endY = (jy - ResinDomainConfig.JOYSTICK_DRAG_UP_PCT).coerceAtLeast(0.15f)
+                    service.dragAndHoldPercent(
+                        jx,
+                        jy,
+                        jx,
+                        endY,
+                        holdMs = moveDuration,
+                        dragMs = 140L,
+                        jitterPx = 0
+                    ) { afterMove() }
+                } else {
+                    afterMove()
+                }
+            }
+        }
+
+        if (moveDuration >= ResinDomainConfig.DOOR_TO_KEY_MS) {
+            service.tapPercent(
+                ResinDomainConfig.DISMISS_POPUP_X,
+                ResinDomainConfig.DISMISS_POPUP_Y,
+                jitterPx = 4
+            ) {
+                if (!running || !runningResinMode || token != runToken) return@tapPercent
+                handler.postDelayed({ doMove() }, 320L)
+            }
         } else {
-            afterMove()
+            doMove()
         }
     }
 
@@ -1444,7 +1469,7 @@ class FloatingOverlayService : Service() {
             setTextColor(Color.parseColor("#93C5FD"))
         }
         val noticeBody = TextView(this).apply {
-            text = ResinDomainConfig.NOTICE_MESSAGE
+            text = ResinDomainConfig.getNoticeForTeam(chosen)
             textSize = 11f
             setTextColor(Color.parseColor("#FDE68A"))
             setPadding(0, (3 * density).toInt(), 0, 0)

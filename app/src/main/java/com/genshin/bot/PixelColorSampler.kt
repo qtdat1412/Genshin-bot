@@ -56,11 +56,11 @@ object PixelColorSampler {
         image: Image,
         qCenterXPct: Float,
         qCenterYPct: Float,
-        ringRadiusXPct: Float = 0.022f,
-        ringRadiusYPct: Float = 0.048f,
-        minSat: Float = 0.35f,
-        minVal: Float = 0.58f,
-        minBrightGlowVal: Float = 0.85f
+        ringRadiusXPct: Float = 0.012f,
+        ringRadiusYPct: Float = 0.026f,
+        minSat: Float = 0.28f,
+        minVal: Float = 0.48f,
+        minBrightGlowVal: Float = 0.82f
     ): BurstCheckResult? {
         val centerColor = sampleAverageRgb(image, qCenterXPct, qCenterYPct, radiusPx = 2) ?: return null
         val centerHsv = FloatArray(3)
@@ -84,8 +84,10 @@ object PixelColorSampler {
         val avgRingSat = if (ringCount > 0) ringSatSum / ringCount else centerHsv[1]
         val avgRingVal = if (ringCount > 0) ringValSum / ringCount else centerHsv[2]
 
-        val isColoredReady = avgRingSat >= minSat && avgRingVal >= minVal
-        val isBrightGlow = avgRingVal >= minBrightGlowVal && centerHsv[2] >= 0.75f
+        val bestSat = maxOf(centerHsv[1], avgRingSat)
+        val bestVal = maxOf(centerHsv[2], avgRingVal)
+        val isColoredReady = bestSat >= minSat && bestVal >= minVal
+        val isBrightGlow = bestVal >= minBrightGlowVal && (centerHsv[2] >= 0.72f || avgRingVal >= 0.72f)
         val ready = isColoredReady || isBrightGlow
 
         return BurstCheckResult(

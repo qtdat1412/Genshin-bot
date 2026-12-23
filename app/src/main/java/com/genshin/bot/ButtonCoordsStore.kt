@@ -9,8 +9,9 @@ enum class BotButton(
     val defaultY: Float,
     val badgeColorHex: String
 ) {
+    JOYSTICK("btn_joystick", "Cần đi", 0.182f, 0.75f, "#EC4899"),
     ATTACK("btn_attack", "Đánh", 0.795f, 0.77f, "#EF4444"),
-    SKILL_E("btn_skill_e", "E", 0.725f, 0.87f, "#3B82F6"),
+    SKILL_E("btn_skill_e", "E", 0.725f, 0.86f, "#3B82F6"),
     BURST_Q("btn_burst_q", "Q", 0.655f, 0.86f, "#F59E0B"),
     INTERACT("btn_interact", "T.Tác", 0.73f, 0.52f, "#10B981"),
     GADGET("btn_gadget", "Đ.Cụ", 0.33f, 0.895f, "#A855F7"),
