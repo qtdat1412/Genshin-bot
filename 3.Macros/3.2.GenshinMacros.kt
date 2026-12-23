@@ -2,7 +2,8 @@ package com.genshin.bot
 
 enum class MacroSection(val title: String) {
     DIALOG_AND_COLLECT("Hội thoại & Nhặt"),
-    WOODCUTTING("Chặt gỗ")
+    WOODCUTTING("Chặt gỗ"),
+    RESIN_FARM("Xả nhựa")
 }
 
 enum class MacroMode(

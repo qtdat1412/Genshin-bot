@@ -54,6 +54,8 @@ class FloatingOverlayService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     @Volatile
     private var running = false
+    @Volatile
+    private var runningResinMode = false
     private var expanded = false
     private var runToken = 0
     private var loopCount = 0
@@ -62,6 +64,11 @@ class FloatingOverlayService : Service() {
     private var currentMode = MacroMode.DIALOG_SKIP
     private var selectedSection = MacroSection.entries.first()
     private var uiAlphaPercent = 95
+
+    private var resinEnabled = false
+    private var selectedResinTeam: ResinTeam? = null
+    private var resinFirstEntryFromDoor = true
+    private var resinFirstGuideDismissed = false
 
     private var bubbleBitmap: Bitmap? = null
     private var panelBgDrawable: Drawable? = null
@@ -97,7 +104,7 @@ class FloatingOverlayService : Service() {
         }
 
         handler.postDelayed({
-            if (!running || token != runToken) return@postDelayed
+            if (!running || runningResinMode || token != runToken) return@postDelayed
             nextRunAtMs = 0L
             updateCooldownUi(0)
 
@@ -116,7 +123,7 @@ class FloatingOverlayService : Service() {
             refreshPanelInfo()
 
             runSteps(service, steps, 0, token) {
-                if (running && token == runToken) {
+                if (running && !runningResinMode && token == runToken) {
                     val nextDelay = (currentMode.loopDelayMs + Random.nextLong(0L, 250L))
                         .coerceAtLeast(100L)
                     scheduleLoop(token, nextDelay)
@@ -132,19 +139,167 @@ class FloatingOverlayService : Service() {
         token: Int,
         onFinished: () -> Unit
     ) {
-        if (!running || token != runToken || index >= steps.size) {
+        if (!running || runningResinMode || token != runToken || index >= steps.size) {
             onFinished()
             return
         }
         val step = steps[index]
         service.tapPercent(step.xPct, step.yPct) {
-            if (!running || token != runToken) return@tapPercent
+            if (!running || runningResinMode || token != runToken) return@tapPercent
             val halfJitter = (step.jitterMs / 2L).coerceAtLeast(0L)
             val jitter = if (halfJitter > 0L) Random.nextLong(-halfJitter, halfJitter + 1L) else 0L
             val wait = (step.delayMs + jitter).coerceAtLeast(80L)
             handler.postDelayed({
                 runSteps(service, steps, index + 1, token, onFinished)
             }, wait)
+        }
+    }
+
+    private fun startResinBot(team: ResinTeam) {
+        if (BotAccessibilityService.instance == null) {
+            running = false
+            runningResinMode = false
+            refreshPanelInfo("Chưa bật Trợ năng — quay lại app bật bước 2!")
+            return
+        }
+
+        running = true
+        runningResinMode = true
+        selectedResinTeam = team
+        loopCount = 0
+        nextRunAtMs = 0L
+        runToken++
+        val token = runToken
+        handler.removeCallbacksAndMessages(null)
+
+        suppressSwitchEvents = true
+        modeSwitches.values.forEach { it.isChecked = false }
+        suppressSwitchEvents = false
+
+        val moveDuration = if (resinFirstEntryFromDoor) {
+            resinFirstEntryFromDoor = false
+            ResinDomainConfig.DOOR_TO_KEY_MS
+        } else {
+            ResinDomainConfig.RETRY_TO_KEY_MS
+        }
+
+        collapsePanel()
+        refreshPanelInfo()
+
+        handler.postDelayed({
+            if (!running || !runningResinMode || token != runToken) return@postDelayed
+            val service = BotAccessibilityService.instance
+            if (service == null) {
+                stopBot("Chưa bật Trợ năng (Accessibility)!")
+                return@postDelayed
+            }
+            runOpenKeyThenCombo(service, team, moveDuration, token)
+        }, 400L)
+    }
+
+    private fun runOpenKeyThenCombo(
+        service: BotAccessibilityService,
+        team: ResinTeam,
+        moveDuration: Long,
+        token: Int
+    ) {
+        if (!running || !runningResinMode || token != runToken) return
+        val afterMove: () -> Unit = {
+            if (running && runningResinMode && token == runToken) {
+                handler.postDelayed({
+                    if (!running || !runningResinMode || token != runToken) return@postDelayed
+                    service.tapPercent(
+                        ResinDomainConfig.INTERACT_X,
+                        ResinDomainConfig.INTERACT_Y
+                    ) {
+                        if (!running || !runningResinMode || token != runToken) return@tapPercent
+                        scheduleResinLoop(team, token, ResinDomainConfig.AFTER_KEY_TAP_WAIT_MS)
+                    }
+                }, 250L)
+            }
+        }
+
+        if (moveDuration > 0L) {
+            service.swipePercent(
+                ResinDomainConfig.JOYSTICK_X,
+                ResinDomainConfig.JOYSTICK_Y,
+                ResinDomainConfig.JOYSTICK_X,
+                ResinDomainConfig.JOYSTICK_UP_Y,
+                durationMs = moveDuration,
+                jitterPx = 6
+            ) { afterMove() }
+        } else {
+            afterMove()
+        }
+    }
+
+    private fun scheduleResinLoop(team: ResinTeam, token: Int, delayMs: Long = 0L) {
+        handler.postDelayed({
+            if (!running || !runningResinMode || token != runToken) return@postDelayed
+            val service = BotAccessibilityService.instance
+            if (service == null) {
+                refreshPanelInfo("Chưa bật Trợ năng (Accessibility)!")
+                scheduleResinLoop(team, token, 1000L)
+                return@postDelayed
+            }
+            val steps = ResinDomainConfig.getCombo(team)
+            if (steps.isEmpty()) {
+                stopBot("Combo team ${team.displayName} chưa có bước bấm.")
+                return@postDelayed
+            }
+            loopCount++
+            refreshPanelInfo()
+
+            runResinSteps(service, steps, 0, token) {
+                if (running && runningResinMode && token == runToken) {
+                    val nextDelay = (ResinDomainConfig.LOOP_COOLDOWN_MS + Random.nextLong(0L, 180L))
+                        .coerceAtLeast(150L)
+                    scheduleResinLoop(team, token, nextDelay)
+                }
+            }
+        }, delayMs)
+    }
+
+    private fun runResinSteps(
+        service: BotAccessibilityService,
+        steps: List<ResinAction>,
+        index: Int,
+        token: Int,
+        onFinished: () -> Unit
+    ) {
+        if (!running || !runningResinMode || token != runToken || index >= steps.size) {
+            onFinished()
+            return
+        }
+        val step = steps[index]
+        val advance: (Long) -> Unit = { baseWait ->
+            if (running && runningResinMode && token == runToken) {
+                val halfJitter = (step.jitterMs / 2L).coerceAtLeast(0L)
+                val jitter = if (halfJitter > 0L) Random.nextLong(-halfJitter, halfJitter + 1L) else 0L
+                val wait = (baseWait + jitter).coerceAtLeast(80L)
+                handler.postDelayed({
+                    runResinSteps(service, steps, index + 1, token, onFinished)
+                }, wait)
+            }
+        }
+
+        if (step.type == ResinActionType.CHECK_BURST_Q) {
+            val burstStatus = ScreenCaptureService.instance?.inspectBurst(step.xPct, step.yPct)
+            when {
+                burstStatus?.ready == true -> {
+                    service.tapPercent(step.xPct, step.yPct) { advance(step.burstWaitMs) }
+                }
+                burstStatus == null -> {
+                    service.tapPercent(step.xPct, step.yPct) { advance(step.delayMs) }
+                }
+                else -> {
+                    service.tapPercent(step.fallbackAttackX, step.fallbackAttackY) {
+                        advance(step.fallbackWaitMs)
+                    }
+                }
+            }
+        } else {
+            service.tapPercent(step.xPct, step.yPct) { advance(step.delayMs) }
         }
     }
 
@@ -167,6 +322,7 @@ class FloatingOverlayService : Service() {
         if (!::bubbleContainer.isInitialized) {
             val prefs = getSharedPreferences("genshin_bot_assets", MODE_PRIVATE)
             uiAlphaPercent = prefs.getInt("panel_ui_alpha", 100).coerceIn(20, 100)
+            resinFirstGuideDismissed = prefs.getBoolean("resin_first_guide_dismissed", false)
             bubbleBitmap = loadBubbleBitmap()
             panelBgDrawable = loadPanelDrawable()
             initOverlays()
@@ -290,9 +446,10 @@ class FloatingOverlayService : Service() {
     }
 
     private fun testBurstColor() {
-        val qBtnX = 0.68f
-        val qBtnY = 0.86f
-        val res = ScreenCaptureService.instance?.inspectBurst(qBtnX, qBtnY)
+        val res = ScreenCaptureService.instance?.inspectBurst(
+            ResinDomainConfig.BURST_Q_X,
+            ResinDomainConfig.BURST_Q_Y
+        )
         if (res == null) {
             Toast.makeText(this, "Chưa bật Soi Q hoặc chưa có khung hình", Toast.LENGTH_SHORT).show()
             return
@@ -340,16 +497,19 @@ class FloatingOverlayService : Service() {
         bubbleContainer = buildBubbleView(density, bubbleSize)
         attachDragAndClick(bubbleContainer, bubbleParams) { expandPanel() }
 
+        val minScreenSide = minOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
+        val safePanelHeight = minOf((325 * density).toInt(), (minScreenSide * 0.88f).toInt())
+
         panelParams = WindowManager.LayoutParams(
             (460 * density).toInt(),
-            (325 * density).toInt(),
+            safePanelHeight,
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = (48 * density).toInt()
-            y = (52 * density).toInt()
+            y = (32 * density).toInt()
         }
 
         panelView = buildPanelView(density)
@@ -722,6 +882,11 @@ class FloatingOverlayService : Service() {
         rightContentContainer.removeAllViews()
         modeSwitches.clear()
 
+        if (selectedSection == MacroSection.RESIN_FARM) {
+            buildResinSection(density)
+            return
+        }
+
         val modesInSection = MacroMode.entries.filter { it.section == selectedSection }
         val grouped = modesInSection.groupBy { it.subGroup }
 
@@ -758,7 +923,7 @@ class FloatingOverlayService : Service() {
 
                 pair.forEachIndexed { colIdx, mode ->
                     val sw = createStyledSwitch(mode.label).apply {
-                        isChecked = (running && mode == currentMode)
+                        isChecked = (running && !runningResinMode && mode == currentMode)
                         layoutParams = LinearLayout.LayoutParams(
                             0,
                             LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -776,7 +941,7 @@ class FloatingOverlayService : Service() {
                                 }
                                 suppressSwitchEvents = false
                                 startBot()
-                            } else if (mode == currentMode && running) {
+                            } else if (mode == currentMode && running && !runningResinMode) {
                                 stopBot()
                             }
                         }
@@ -794,6 +959,287 @@ class FloatingOverlayService : Service() {
                 rightContentContainer.addView(row)
             }
         }
+    }
+
+    private fun buildResinSection(density: Float) {
+        val divider = View(this).apply {
+            setBackgroundColor(Color.parseColor("#334155"))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (1 * density).toInt()
+            ).apply {
+                topMargin = (6 * density).toInt()
+                bottomMargin = (6 * density).toInt()
+            }
+        }
+        rightContentContainer.addView(divider)
+
+        val subHeader = TextView(this).apply {
+            text = "Hỗ trợ xả nhựa (Bí cảnh)"
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#60A5FA"))
+            setPadding(0, (2 * density).toInt(), 0, (4 * density).toInt())
+        }
+        rightContentContainer.addView(subHeader)
+
+        val swResin = createStyledSwitch("Bật xả nhựa").apply {
+            isChecked = resinEnabled
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setOnCheckedChangeListener { _, isChecked ->
+                if (isChecked) {
+                    if (running && !runningResinMode) {
+                        stopBot()
+                    }
+                    resinEnabled = true
+                    selectedResinTeam = null
+                } else {
+                    resinEnabled = false
+                    selectedResinTeam = null
+                    if (runningResinMode) stopBot()
+                }
+                rightContentContainer.post { rebuildRightContent(density) }
+            }
+        }
+        rightContentContainer.addView(swResin)
+
+        if (!resinEnabled) {
+            val hint = TextView(this).apply {
+                text = "Gạt bật công tắc để chọn combo team (Mavuika / Flins)."
+                textSize = 11f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(0, (6 * density).toInt(), 0, 0)
+            }
+            rightContentContainer.addView(hint)
+            return
+        }
+
+        // Bước 1 (chỉ hiện lần gạt đầu tiên): Hướng dẫn vào bí cảnh + nút Bỏ qua
+        if (!resinFirstGuideDismissed) {
+            val guideBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding((10 * density).toInt(), (8 * density).toInt(), (10 * density).toInt(), (8 * density).toInt())
+                background = GradientDrawable().apply {
+                    cornerRadius = 8 * density
+                    setColor(Color.parseColor("#CC1E293B"))
+                    setStroke((1 * density).toInt(), Color.parseColor("#60A5FA"))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = (8 * density).toInt()
+                }
+            }
+            val guideTitle = TextView(this).apply {
+                text = "Hướng dẫn lần đầu"
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#93C5FD"))
+            }
+            val guideBody = TextView(this).apply {
+                text = ResinDomainConfig.FIRST_GUIDE_MESSAGE
+                textSize = 11f
+                setTextColor(Color.parseColor("#E2E8F0"))
+                setPadding(0, (4 * density).toInt(), 0, 0)
+            }
+            guideBox.addView(guideTitle)
+            guideBox.addView(guideBody)
+            rightContentContainer.addView(guideBox)
+
+            val btnSkipGuide = TextView(this).apply {
+                text = "Bỏ qua"
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                setPadding((12 * density).toInt(), (7 * density).toInt(), (12 * density).toInt(), (7 * density).toInt())
+                background = GradientDrawable().apply {
+                    cornerRadius = 7 * density
+                    setColor(Color.parseColor("#2563EB"))
+                    setStroke((1 * density).toInt(), Color.parseColor("#93C5FD"))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = (8 * density).toInt()
+                }
+                setOnClickListener {
+                    resinFirstGuideDismissed = true
+                    getSharedPreferences("genshin_bot_assets", MODE_PRIVATE)
+                        .edit()
+                        .putBoolean("resin_first_guide_dismissed", true)
+                        .apply()
+                    rightContentContainer.post { rebuildRightContent(density) }
+                }
+            }
+            rightContentContainer.addView(btnSkipGuide)
+            return
+        }
+
+        // Bước 2: Chọn combo team (Team Mavuika / Team Flins)
+        val chooseTitle = TextView(this).apply {
+            text = "Chọn combo team:"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#E2E8F0"))
+            setPadding(0, (6 * density).toInt(), 0, (4 * density).toInt())
+        }
+        rightContentContainer.addView(chooseTitle)
+
+        val teamRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        ResinTeam.entries.forEachIndexed { idx, team ->
+            val isSelected = (selectedResinTeam == team)
+            val btn = TextView(this).apply {
+                text = "Team ${team.displayName}"
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                setPadding((8 * density).toInt(), (7 * density).toInt(), (8 * density).toInt(), (7 * density).toInt())
+                background = GradientDrawable().apply {
+                    cornerRadius = 7 * density
+                    setColor(Color.parseColor(if (isSelected) "#2563EB" else "#1E293B"))
+                    setStroke(
+                        (1.2f * density).toInt(),
+                        Color.parseColor(if (isSelected) "#93C5FD" else "#475569")
+                    )
+                }
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx == 0) marginEnd = (6 * density).toInt()
+                }
+                setOnClickListener {
+                    if (runningResinMode && selectedResinTeam != team) {
+                        stopBot()
+                    }
+                    selectedResinTeam = team
+                    rightContentContainer.post { rebuildRightContent(density) }
+                }
+            }
+            teamRow.addView(btn)
+        }
+        rightContentContainer.addView(teamRow)
+
+        val chosen = selectedResinTeam ?: return
+
+        // Bước 3: Hiện thông báo tự xả nhựa & bản thử nghiệm
+        val noticeBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((10 * density).toInt(), (8 * density).toInt(), (10 * density).toInt(), (8 * density).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 8 * density
+                setColor(Color.parseColor("#CC1E293B"))
+                setStroke((1 * density).toInt(), Color.parseColor("#EAB308"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (8 * density).toInt()
+            }
+        }
+        val noticeHeader = TextView(this).apply {
+            text = "Đã chọn: Team ${chosen.displayName}"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#93C5FD"))
+        }
+        val noticeBody = TextView(this).apply {
+            text = ResinDomainConfig.NOTICE_MESSAGE
+            textSize = 11f
+            setTextColor(Color.parseColor("#FDE68A"))
+            setPadding(0, (3 * density).toInt(), 0, 0)
+        }
+        noticeBox.addView(noticeHeader)
+        noticeBox.addView(noticeBody)
+        rightContentContainer.addView(noticeBox)
+
+        // Bước 4: Nút gạt Mới vào + Bắt đầu + Đổi team
+        val swDoor = createStyledSwitch("Mới vào (chạy từ cửa tới chìa)").apply {
+            textSize = 11f
+            isChecked = resinFirstEntryFromDoor
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (4 * density).toInt()
+            }
+            setOnCheckedChangeListener { _, isChecked ->
+                resinFirstEntryFromDoor = isChecked
+            }
+        }
+        rightContentContainer.addView(swDoor)
+
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (4 * density).toInt()
+            }
+        }
+        val isResinActive = running && runningResinMode
+        val btnStartOrStop = TextView(this).apply {
+            text = if (isResinActive) "Dừng" else "Bắt đầu (${chosen.displayName})"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding((10 * density).toInt(), (7 * density).toInt(), (10 * density).toInt(), (7 * density).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 7 * density
+                setColor(Color.parseColor(if (isResinActive) "#991B1B" else "#166534"))
+                setStroke(
+                    (1 * density).toInt(),
+                    Color.parseColor(if (isResinActive) "#FCA5A5" else "#4ADE80")
+                )
+            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = (6 * density).toInt()
+            }
+            setOnClickListener {
+                if (running && runningResinMode) {
+                    stopBot()
+                } else {
+                    startResinBot(chosen)
+                }
+            }
+        }
+        val btnChangeTeam = TextView(this).apply {
+            text = "Đổi team"
+            textSize = 11f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            gravity = Gravity.CENTER
+            setPadding((10 * density).toInt(), (7 * density).toInt(), (10 * density).toInt(), (7 * density).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 7 * density
+                setColor(Color.parseColor("#334155"))
+                setStroke((1 * density).toInt(), Color.parseColor("#64748B"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setOnClickListener {
+                if (runningResinMode) stopBot()
+                selectedResinTeam = null
+                rightContentContainer.post { rebuildRightContent(density) }
+            }
+        }
+        actionRow.addView(btnStartOrStop)
+        actionRow.addView(btnChangeTeam)
+        rightContentContainer.addView(actionRow)
     }
 
     private fun createStyledSwitch(label: String): Switch {
@@ -866,6 +1312,9 @@ class FloatingOverlayService : Service() {
 
     private fun expandPanel() {
         if (expanded) return
+        if (selectedSection == MacroSection.RESIN_FARM) {
+            rebuildRightContent(resources.displayMetrics.density)
+        }
         refreshPanelInfo()
         runCatching {
             windowManager.removeView(bubbleContainer)
@@ -889,10 +1338,14 @@ class FloatingOverlayService : Service() {
     private fun startBot() {
         if (BotAccessibilityService.instance == null) {
             running = false
+            runningResinMode = false
             refreshPanelInfo("Chưa bật Trợ năng — quay lại app bật bước 2!")
             return
         }
         running = true
+        runningResinMode = false
+        resinEnabled = false
+        selectedResinTeam = null
         loopCount = 0
         nextRunAtMs = 0L
         runToken++
@@ -904,11 +1357,23 @@ class FloatingOverlayService : Service() {
 
     private fun stopBot(reason: String? = null) {
         running = false
+        runningResinMode = false
         nextRunAtMs = 0L
         runToken++
         handler.removeCallbacksAndMessages(null)
         updateCooldownUi(0)
+        if (selectedSection == MacroSection.RESIN_FARM && ::rightContentContainer.isInitialized) {
+            rightContentContainer.post { rebuildRightContent(resources.displayMetrics.density) }
+        }
         refreshPanelInfo(reason)
+    }
+
+    private fun activeRunLabel(): String {
+        return if (runningResinMode && selectedResinTeam != null) {
+            "Xả nhựa (${selectedResinTeam!!.displayName})"
+        } else {
+            currentMode.label
+        }
     }
 
     private fun updateCooldownUi(remainSec: Int) {
@@ -922,7 +1387,7 @@ class FloatingOverlayService : Service() {
         }
         if (running && ::panelStatusText.isInitialized) {
             val cdPart = if (remainSec > 0) " • Hồi chiêu ${remainSec}s" else ""
-            panelStatusText.text = "Đang chạy: ${currentMode.label} • #$loopCount$cdPart"
+            panelStatusText.text = "Đang chạy: ${activeRunLabel()} • #$loopCount$cdPart"
         }
     }
 
@@ -930,12 +1395,12 @@ class FloatingOverlayService : Service() {
         val density = resources.displayMetrics.density
         if (::panelStatusText.isInitialized) {
             panelStatusText.text = warning
-                ?: if (running) "Đang chạy: ${currentMode.label} • #$loopCount" else "Trạng thái: ĐANG DỪNG"
+                ?: if (running) "Đang chạy: ${activeRunLabel()} • #$loopCount" else "Trạng thái: ĐANG DỪNG"
         }
 
         suppressSwitchEvents = true
         modeSwitches.forEach { (mode, sw) ->
-            val shouldBeChecked = running && (mode == currentMode)
+            val shouldBeChecked = running && !runningResinMode && (mode == currentMode)
             if (sw.isChecked != shouldBeChecked) {
                 sw.isChecked = shouldBeChecked
             }
@@ -957,6 +1422,7 @@ class FloatingOverlayService : Service() {
     override fun onDestroy() {
         BotAccessibilityService.onEmergencyStop = null
         running = false
+        runningResinMode = false
         nextRunAtMs = 0L
         runToken++
         handler.removeCallbacksAndMessages(null)
