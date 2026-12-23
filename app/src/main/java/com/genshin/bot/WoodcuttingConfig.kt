@@ -1,10 +1,10 @@
 package com.genshin.bot
 
 data class WoodcuttingConfig(
-    val attackBtnX: Float = 0.86f,
-    val attackBtnY: Float = 0.78f,
-    val gadgetBtnX: Float = 0.78f,
-    val gadgetBtnY: Float = 0.62f,
+    val attackBtnX: Float = 0.795f,
+    val attackBtnY: Float = 0.77f,
+    val gadgetBtnX: Float = 0.33f,
+    val gadgetBtnY: Float = 0.895f,
     val hitsPerTree: Int = 3,
     val hitDelayMs: Long = 520L,
     val jitterMs: Long = 140L,

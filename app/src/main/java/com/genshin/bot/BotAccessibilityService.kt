@@ -4,9 +4,12 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Path
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.util.DisplayMetrics
+import android.view.Display
 import android.view.KeyEvent
+import android.view.Surface
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import kotlin.random.Random
@@ -31,19 +34,19 @@ class BotAccessibilityService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        instance = null
+        if (instance === this) instance = null
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        instance = null
+        if (instance === this) instance = null
         super.onDestroy()
     }
 
     fun tapPercent(
         xPct: Float,
         yPct: Float,
-        jitterPx: Int = 14,
+        jitterPx: Int = 10,
         onDone: (() -> Unit)? = null
     ) {
         val (width, height) = getRealScreenSize()
@@ -54,7 +57,7 @@ class BotAccessibilityService : AccessibilityService() {
         val y = (height * yPct.coerceIn(0f, 1f) + dy).coerceIn(1f, (height - 2).coerceAtLeast(1).toFloat())
 
         val path = Path().apply { moveTo(x, y) }
-        val durationMs = Random.nextLong(50L, 85L)
+        val durationMs = Random.nextLong(55L, 90L)
         val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
 
@@ -113,14 +116,21 @@ class BotAccessibilityService : AccessibilityService() {
     @Suppress("DEPRECATION")
     private fun getRealScreenSize(): Pair<Int, Int> {
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val (rawW, rawH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val bounds = wm.maximumWindowMetrics.bounds
             bounds.width() to bounds.height()
         } else {
-            val dm = DisplayMetrics()
-            wm.defaultDisplay.getRealMetrics(dm)
-            dm.widthPixels to dm.heightPixels
+            val metrics = DisplayMetrics()
+            wm.defaultDisplay.getRealMetrics(metrics)
+            metrics.widthPixels to metrics.heightPixels
         }
+
+        val dm = getSystemService(DisplayManager::class.java)
+        val rot = dm?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+        val isLandscape = (rot == Surface.ROTATION_90 || rot == Surface.ROTATION_270)
+        val maxDim = maxOf(rawW, rawH)
+        val minDim = minOf(rawW, rawH)
+        return if (isLandscape) (maxDim to minDim) else (minDim to maxDim)
     }
 
     companion object {

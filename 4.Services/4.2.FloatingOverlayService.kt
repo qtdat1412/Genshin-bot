@@ -1,4 +1,4 @@
-﻿package com.genshin.bot
+package com.genshin.bot
 
 import android.app.Service
 import android.content.Intent
@@ -661,7 +661,8 @@ class FloatingOverlayService : Service() {
         running = true
         runToken++
         handler.removeCallbacksAndMessages(null)
-        scheduleLoop(runToken, 0L)
+        collapsePanel()
+        scheduleLoop(runToken, 400L)
         refreshPanelInfo()
     }
 
