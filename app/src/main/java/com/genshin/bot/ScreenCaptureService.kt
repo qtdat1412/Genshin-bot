@@ -21,7 +21,6 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
-import android.os.SystemClock
 import android.view.Display
 
 /**
@@ -45,7 +44,6 @@ class ScreenCaptureService : Service() {
 
     private val frameLock = Any()
     private var latestImage: Image? = null
-    private var latestFrameAtMs = 0L
 
     // Kích thước màn hình (không phải kích thước khung chụp) tại thời điểm tạo reader gần nhất.
     @Volatile
@@ -173,7 +171,6 @@ class ScreenCaptureService : Service() {
                 }
                 runCatching { latestImage?.close() }
                 latestImage = img
-                latestFrameAtMs = SystemClock.elapsedRealtime()
             }
         }, handler)
 
@@ -182,7 +179,6 @@ class ScreenCaptureService : Service() {
             oldReader = imageReader
             runCatching { latestImage?.close() }
             latestImage = null
-            latestFrameAtMs = 0L
             imageReader = newReader
             screenWidth = width
             screenHeight = height
@@ -213,7 +209,6 @@ class ScreenCaptureService : Service() {
                     if (imageReader === newReader) {
                         runCatching { latestImage?.close() }
                         latestImage = null
-                        latestFrameAtMs = 0L
                         imageReader = null
                         screenWidth = 0
                         screenHeight = 0
@@ -242,7 +237,6 @@ class ScreenCaptureService : Service() {
         }
         synchronized(frameLock) {
             val img = latestImage ?: return null
-            if (SystemClock.elapsedRealtime() - latestFrameAtMs > MAX_FRAME_AGE_MS) return null
             return runCatching {
                 PixelColorSampler.checkBurstReady(img, qBtnX, qBtnY, sampleRadiusPx = SAMPLE_RADIUS_PX)
             }.getOrNull()
@@ -321,7 +315,6 @@ class ScreenCaptureService : Service() {
         synchronized(frameLock) {
             runCatching { latestImage?.close() }
             latestImage = null
-            latestFrameAtMs = 0L
             runCatching { imageReader?.setOnImageAvailableListener(null, null) }
             runCatching { imageReader?.close() }
             imageReader = null
@@ -360,9 +353,9 @@ class ScreenCaptureService : Service() {
 
         private const val CAPTURE_SCALE = 0.5f
         const val MAX_CAPTURE_LONG_EDGE = 1280
-        private const val MAX_READER_IMAGES = 2
+        // 3 buffer (mỗi buffer ~2.5MB ở nửa độ phân giải) để acquireLatestImage luôn xả kịp khung cũ.
+        private const val MAX_READER_IMAGES = 3
         private const val SAMPLE_RADIUS_PX = 1
-        private const val MAX_FRAME_AGE_MS = 15_000L
 
         @Volatile
         var instance: ScreenCaptureService? = null

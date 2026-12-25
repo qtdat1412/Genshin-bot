@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.text.Editable
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
@@ -82,7 +83,7 @@ class MainActivity : AppCompatActivity() {
 
         val key = if (pickingForTree) KEY_TREE_IMAGES else KEY_MATERIAL_IMAGES
         val prefs = getSharedPreferences(PREFS_ASSETS, MODE_PRIVATE)
-        val current = prefs.getStringSet(key, emptySet())?.toMutableSet() ?: mutableSetOf()
+        val current = SafePrefs.getStringSetSafe(prefs, key)
         current.add(uri.toString())
         prefs.edit().putStringSet(key, current).apply()
         refreshAssetsSummary()
@@ -189,7 +190,12 @@ class MainActivity : AppCompatActivity() {
         overlayBadge = createStatusPill(density, marginEndDp = 6) { switchTab(2, density) }
         accBadge = createStatusPill(density, marginEndDp = 6) { switchTab(2, density) }
         captureBadge = createStatusPill(density, marginEndDp = 0) {
-            startActivity(Intent(this, ScreenCapturePermissionActivity::class.java))
+            runCatching {
+                startActivity(Intent(this, ScreenCapturePermissionActivity::class.java))
+            }.onFailure {
+                statusMessageText.text = "Không mở được màn hình cấp quyền soi Q."
+                statusMessageText.setTextColor(UiTheme.DANGER_TEXT)
+            }
         }
 
         badgeRow.addView(overlayBadge)
@@ -280,6 +286,8 @@ class MainActivity : AppCompatActivity() {
             textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             minHeight = dp(40, density)
             setPadding(dp(6, density), dp(8, density), dp(6, density), dp(8, density))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -306,7 +314,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(12, density) }
+            ).apply { bottomMargin = dp(if (isLandscape()) 6 else 12, density) }
         }
 
         val title = TextView(this).apply {
@@ -402,8 +410,10 @@ class MainActivity : AppCompatActivity() {
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
-            minHeight = dp(40, density)
-            setPadding(dp(8, density), dp(8, density), dp(8, density), dp(8, density))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            minHeight = dp(if (isLandscape()) 34 else 40, density)
+            setPadding(dp(8, density), dp(6, density), dp(8, density), dp(6, density))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 if (endMargin > 0) marginEnd = dp(endMargin, density)
             }
@@ -501,8 +511,13 @@ class MainActivity : AppCompatActivity() {
             ).apply { topMargin = dp(8, density) }
         })
 
+        val dialogScroll = ScrollView(this).apply {
+            setBackgroundColor(UiTheme.BG_SURFACE)
+            addView(box)
+        }
+
         AlertDialog.Builder(this)
-            .setView(box)
+            .setView(dialogScroll)
             .setPositiveButton("Đóng", null)
             .show()
     }
@@ -561,12 +576,14 @@ class MainActivity : AppCompatActivity() {
                     setTypeface(null, Typeface.BOLD)
                     setTextColor(UiTheme.TEXT_PRIMARY)
                     maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
                 }
 
                 val subTv = TextView(this@MainActivity).apply {
                     textSize = 12f
                     setTextColor(UiTheme.TEXT_SECONDARY)
                     maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
                 }
 
                 textCol.addView(titleTv)
@@ -653,9 +670,13 @@ class MainActivity : AppCompatActivity() {
         ).apply {
             setOnClickListener {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    startActivity(
-                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-                    )
+                    runCatching {
+                        startActivity(
+                            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                        )
+                    }.onFailure {
+                        statusMessageText.text = "Không mở được cài đặt quyền hiển thị nổi."
+                    }
                 }
             }
         })
@@ -669,7 +690,11 @@ class MainActivity : AppCompatActivity() {
             density = density
         ).apply {
             setOnClickListener {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }.onFailure {
+                    statusMessageText.text = "Không mở được cài đặt Trợ năng."
+                }
             }
         })
 
@@ -682,7 +707,11 @@ class MainActivity : AppCompatActivity() {
             density = density
         ).apply {
             setOnClickListener {
-                startActivity(Intent(this@MainActivity, ScreenCapturePermissionActivity::class.java))
+                runCatching {
+                    startActivity(Intent(this@MainActivity, ScreenCapturePermissionActivity::class.java))
+                }.onFailure {
+                    statusMessageText.text = "Không mở được màn hình cấp quyền soi Q."
+                }
             }
         })
         content.addView(permCard)
@@ -845,8 +874,11 @@ class MainActivity : AppCompatActivity() {
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
-            minHeight = dp(44, density)
-            setPadding(0, dp(10, density), 0, dp(10, density))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            minHeight = dp(if (isLandscape()) 38 else 44, density)
+            val vPad = dp(if (isLandscape()) 7 else 10, density)
+            setPadding(0, vPad, 0, vPad)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 if (endMargin > 0) marginEnd = dp(endMargin, density)
             }
@@ -1010,7 +1042,9 @@ class MainActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
         outState.putInt(STATE_TAB, currentTab)
         outState.putInt(STATE_FILTER, catalogFilter)
-        outState.putInt(STATE_MODE_ID, modeGroup.checkedRadioButtonId)
+        if (::modeGroup.isInitialized) {
+            outState.putInt(STATE_MODE_ID, modeGroup.checkedRadioButtonId)
+        }
     }
 
     override fun onDestroy() {
@@ -1021,8 +1055,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshAssetsSummary() {
         val prefs = getSharedPreferences(PREFS_ASSETS, MODE_PRIVATE)
-        val mats = prefs.getStringSet(KEY_MATERIAL_IMAGES, emptySet())?.size ?: 0
-        val trees = prefs.getStringSet(KEY_TREE_IMAGES, emptySet())?.size ?: 0
+        val mats = SafePrefs.getStringSetSafe(prefs, KEY_MATERIAL_IMAGES).size
+        val trees = SafePrefs.getStringSetSafe(prefs, KEY_TREE_IMAGES).size
         catalogSummaryText.text = "Catalog: $materialCatalogCount nguyên liệu • $woodCatalogCount gỗ"
         assetsSummaryText.text = "Ảnh đã chọn: $mats nguyên liệu • $trees cây"
     }

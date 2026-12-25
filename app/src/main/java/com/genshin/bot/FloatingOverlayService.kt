@@ -21,11 +21,10 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
-import android.util.DisplayMetrics
+import android.text.TextUtils
 import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.Surface
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
@@ -72,6 +71,17 @@ class FloatingOverlayService : Service() {
     private var resinResumeIndex = 0
     private var lastToggleAtMs = 0L
     private var sidebarView: View? = null
+    private var displayListenerRegistered = false
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId == Display.DEFAULT_DISPLAY) {
+                scheduleRelayoutForScreenChange()
+            }
+        }
+    }
 
     // Đồng hồ đơn điệu: không bị lệch khi giờ hệ thống đổi lúc treo máy qua đêm.
     private fun nowMs(): Long = SystemClock.elapsedRealtime()
@@ -210,6 +220,10 @@ class FloatingOverlayService : Service() {
     }
 
     private fun startResinBot(team: ResinTeam) {
+        val now = nowMs()
+        if (now - lastToggleAtMs < 250L) return
+        lastToggleAtMs = now
+
         if (BotAccessibilityService.instance == null) {
             logAndRefresh("Chưa bật Trợ năng — vào app bật bước 2")
             return
@@ -223,14 +237,14 @@ class FloatingOverlayService : Service() {
         val token = runToken
         resinResumeIndex = 0
         handler.removeCallbacksAndMessages(null)
-        session.start(nowMs(), "Bí cảnh (${team.displayName})")
+        session.start(now, "Bí cảnh (${team.displayName})")
 
         suppressSwitchEvents = true
         modeSwitches.values.forEach { it.isChecked = false }
         suppressSwitchEvents = false
 
-        val moveDuration = if (resinFirstEntryFromDoor) {
-            resinFirstEntryFromDoor = false
+        val fromDoor = resinFirstEntryFromDoor
+        val moveDuration = if (fromDoor) {
             ResinDomainConfig.DOOR_TO_KEY_MS
         } else {
             ResinDomainConfig.RETRY_TO_KEY_MS
@@ -247,6 +261,7 @@ class FloatingOverlayService : Service() {
                 stopBot("Mất kết nối Trợ năng")
                 return@postDelayed
             }
+            if (fromDoor) resinFirstEntryFromDoor = false
             runOpenKeyThenCombo(service, team, moveDuration, token)
         }, 400L)
     }
@@ -293,7 +308,12 @@ class FloatingOverlayService : Service() {
                         holdMs = moveDuration,
                         dragMs = 140L,
                         jitterPx = 0,
-                        shouldContinue = { session.isRunning && runningResinMode && token == runToken }
+                        shouldContinue = { resinAlive(token) },
+                        onCancelled = {
+                            if (resinAlive(token)) {
+                                logAndRefresh("Kéo cần đi bị hệ thống hủy — tiếp tục mở chìa")
+                            }
+                        }
                     ) { afterMove() }
                 } else {
                     afterMove()
@@ -406,7 +426,15 @@ class FloatingOverlayService : Service() {
         when (step.type) {
             ResinActionType.HOLD -> {
                 logAndRefresh("${step.name} (${step.holdMs}ms)")
-                service.holdPercent(xPct, yPct, step.holdMs.coerceAtLeast(200L), shouldContinue = alive) {
+                service.holdPercent(
+                    xPct,
+                    yPct,
+                    step.holdMs.coerceAtLeast(200L),
+                    shouldContinue = alive,
+                    onCancelled = {
+                        if (resinAlive(token)) logAndRefresh("${step.name}: bị hủy — sang bước kế")
+                    }
+                ) {
                     advance(step.delayMs)
                 }
             }
@@ -450,9 +478,12 @@ class FloatingOverlayService : Service() {
             if (!session.isActive) {
                 false
             } else {
-                handler.post {
-                    stopBot("Dừng khẩn cấp (Vol-)")
-                    Toast.makeText(this, "GenshinBot: Đã dừng khẩn cấp", Toast.LENGTH_SHORT).show()
+                // Đăng lên layoutHandler (không bị handler.removeCallbacksAndMessages(null) xóa nhầm).
+                layoutHandler.post {
+                    if (session.isActive) {
+                        stopBot("Dừng khẩn cấp (Vol-)")
+                        Toast.makeText(this, "GenshinBot: Đã dừng khẩn cấp", Toast.LENGTH_SHORT).show()
+                    }
                 }
                 true
             }
@@ -473,15 +504,11 @@ class FloatingOverlayService : Service() {
 
     private fun loadSavedPrefs() {
         val prefs = getSharedPreferences(PREFS_OVERLAY, MODE_PRIVATE)
-        uiAlphaPercent = prefs.getInt(KEY_PANEL_ALPHA, 95).coerceIn(25, 100)
-        resinFirstGuideDismissed = prefs.getBoolean(KEY_RESIN_GUIDE_DISMISSED, false)
-        val savedLoops = prefs.getInt(KEY_AUTO_STOP_LOOPS, 0).coerceAtLeast(0)
-        val savedMins = prefs.getInt(KEY_AUTO_STOP_MINUTES, 0).coerceAtLeast(0)
-        session.autoStopConfig = AutoStopConfig(savedLoops, savedMins)
-        val savedTeam = prefs.getString(KEY_RESIN_TEAM, null)
-        if (!savedTeam.isNullOrBlank()) {
-            selectedResinTeam = runCatching { ResinTeam.valueOf(savedTeam) }.getOrNull()
-        }
+        val state = OverlayPrefsStore.load(prefs)
+        uiAlphaPercent = state.panelAlpha
+        resinFirstGuideDismissed = state.resinGuideDismissed
+        session.autoStopConfig = state.autoStopConfig
+        selectedResinTeam = state.selectedResinTeam
     }
 
     private fun saveAutoStopPrefs() {
@@ -573,24 +600,54 @@ class FloatingOverlayService : Service() {
         for (name in candidates) {
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    return ImageDecoder.decodeDrawable(ImageDecoder.createSource(assets, name))
+                    return ImageDecoder.decodeDrawable(
+                        ImageDecoder.createSource(assets, name),
+                        ImageDecoder.OnHeaderDecodedListener { decoder, info, _ ->
+                            val w = info.size.width
+                            val h = info.size.height
+                            val maxSide = 1280
+                            if (w > maxSide || h > maxSide) {
+                                val scale = maxSide.toFloat() / maxOf(w, h).toFloat()
+                                decoder.setTargetSize(
+                                    (w * scale).toInt().coerceAtLeast(1),
+                                    (h * scale).toInt().coerceAtLeast(1)
+                                )
+                            }
+                        }
+                    )
                 } else {
-                    assets.open(name).use {
-                        val bmp = BitmapFactory.decodeStream(it)
-                        if (bmp != null) return BitmapDrawable(resources, bmp)
-                    }
+                    val bmp = decodeSampledAsset(name, 1280)
+                    if (bmp != null) return BitmapDrawable(resources, bmp)
                 }
             }
         }
         return null
     }
 
+    private fun releaseDrawable(old: Drawable?) {
+        if (old == null) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching { (old as? AnimatedImageDrawable)?.stop() }
+        }
+        if (old is BitmapDrawable) {
+            val bmp = old.bitmap
+            if (bmp != null && !bmp.isRecycled) {
+                runCatching { bmp.recycle() }
+            }
+        }
+    }
+
     private fun reloadPanelBackground() {
         stopPanelAnimation()
+        val oldDrawable = panelBgDrawable
+        panelBgImageView?.setImageDrawable(null)
         panelBgDrawable = loadPanelDrawable()
         panelBgImageView?.let { iv ->
             iv.setImageDrawable(panelBgDrawable)
             iv.visibility = if (panelBgDrawable != null) View.VISIBLE else View.GONE
+        }
+        if (oldDrawable !== panelBgDrawable) {
+            releaseDrawable(oldDrawable)
         }
         if (expanded) {
             startPanelAnimation()
@@ -645,6 +702,8 @@ class FloatingOverlayService : Service() {
 
     private fun getRealScreenSize(): Pair<Int, Int> = ScreenMetrics.realSize(this)
 
+    private fun getUsableScreenSize(): Pair<Int, Int> = ScreenMetrics.usableSize(this)
+
     private fun overlayWindowType(): Int {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -656,7 +715,9 @@ class FloatingOverlayService : Service() {
 
     // ==================== 9-POINT MARKER PREVIEW & CALIBRATION ====================
     private fun openMarkerOverlay(editable: Boolean) {
-        if (overlayMode != OverlayMode.NONE) closeMarkerOverlay(reopenPanel = false)
+        if (overlayMode != OverlayMode.NONE) {
+            closeMarkerOverlay(reopenPanel = false, restoreBubble = false)
+        }
         if (editable && session.isActive) {
             stopBot("Dừng để chỉnh tọa độ nút")
         }
@@ -758,6 +819,8 @@ class FloatingOverlayService : Service() {
             setTypeface(null, Typeface.BOLD)
             setTextColor(UiTheme.ACCENT)
             gravity = Gravity.CENTER
+            isClickable = false
+            isFocusable = false
             setPadding(UiTheme.dp(6, density), UiTheme.dp(2, density), UiTheme.dp(6, density), UiTheme.dp(2, density))
             background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.ACCENT, 6f, density)
             layoutParams = FrameLayout.LayoutParams(
@@ -883,8 +946,9 @@ class FloatingOverlayService : Service() {
                             v.y = newY
                             val centerRawX = newX + rootLoc[0] + markerSize / 2f
                             val centerRawY = newY + rootLoc[1] + markerSize / 2f
-                            val px = (centerRawX / rw).coerceIn(ButtonCoordsStore.MIN_PCT, ButtonCoordsStore.MAX_PCT)
-                            val py = (centerRawY / rh).coerceIn(ButtonCoordsStore.MIN_PCT, ButtonCoordsStore.MAX_PCT)
+                            val (px, py) = ButtonCoordsStore.fromScreenPixel(
+                                centerRawX, centerRawY, rw, rh, btn.defaultX, btn.defaultY
+                            )
                             draftCoords[btn] = px to py
                             if (btn == BotButton.JOYSTICK) {
                                 val (tx, ty) = ResinDomainConfig.computeJoystickDragTarget(px, py)
@@ -924,14 +988,20 @@ class FloatingOverlayService : Service() {
 
         markerOverlayView = root
         overlayMode = if (editable) OverlayMode.CALIBRATE else OverlayMode.PREVIEW
-        runCatching { windowManager.addView(root, overlayParams) }
+        val added = runCatching { windowManager.addView(root, overlayParams) }.isSuccess
+        if (!added) {
+            markerOverlayView = null
+            overlayMode = OverlayMode.NONE
+            clampAndAddBubble()
+            return
+        }
         root.post {
             placeMarkers()
             topBar.bringToFront()
         }
     }
 
-    private fun closeMarkerOverlay(reopenPanel: Boolean) {
+    private fun closeMarkerOverlay(reopenPanel: Boolean, restoreBubble: Boolean = true) {
         if (overlayMode == OverlayMode.NONE) return
         markerOverlayView?.let { v ->
             runCatching { windowManager.removeView(v) }
@@ -944,7 +1014,7 @@ class FloatingOverlayService : Service() {
                 rebuildRightContent(resources.displayMetrics.density)
             }
             expandPanel()
-        } else {
+        } else if (restoreBubble) {
             clampAndAddBubble()
             refreshPanelInfo()
         }
@@ -964,24 +1034,34 @@ class FloatingOverlayService : Service() {
 
     // ==================== OVERLAY INITIALIZATION ====================
     private fun computePanelDimensions(density: Float): Pair<Int, Int> {
-        val (screenW, screenH) = getRealScreenSize()
+        val (screenW, screenH) = getUsableScreenSize()
         return OverlayGeometry.panelSize(screenW, screenH, density)
     }
 
-    /** Đồng bộ sidebar và số dòng log theo kích thước panel hiện tại (dọc/ngang). */
+    /** Đồng bộ sidebar và mật độ dòng theo kích thước panel hiện tại (dọc/ngang). */
     private fun applyPanelSizing(density: Float) {
         sidebarView?.let { sb ->
             sb.layoutParams = sb.layoutParams.apply {
                 width = OverlayGeometry.sidebarWidth(panelParams.width, density)
             }
         }
+        val compact = OverlayGeometry.isCompactHeight(panelParams.height, density)
+        if (::panelStatsText.isInitialized) {
+            panelStatsText.maxLines = if (compact) 1 else 2
+        }
         if (::panelMiniLogText.isInitialized) {
+            panelMiniLogText.minLines = if (compact) 1 else 2
             panelMiniLogText.maxLines = OverlayGeometry.miniLogMaxLines(panelParams.height, density)
         }
     }
 
     private fun initOverlays() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        if (!displayListenerRegistered) {
+            (getSystemService(DISPLAY_SERVICE) as? DisplayManager)
+                ?.registerDisplayListener(displayListener, layoutHandler)
+            displayListenerRegistered = true
+        }
         val density = resources.displayMetrics.density
         val bubbleSize = UiTheme.dp(56, density)
 
@@ -1018,7 +1098,7 @@ class FloatingOverlayService : Service() {
     }
 
     private fun clampAndAddBubble() {
-        val (screenW, screenH) = getRealScreenSize()
+        val (screenW, screenH) = getUsableScreenSize()
         val (cx, cy) = BotSessionController.clampOverlayPosition(
             bubbleParams.x,
             bubbleParams.y,
@@ -1186,6 +1266,8 @@ class FloatingOverlayService : Service() {
                 text = section.title
                 textSize = 11.5f
                 setTypeface(null, Typeface.BOLD)
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
                 minHeight = UiTheme.dp(36, density)
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(UiTheme.dp(8, density), UiTheme.dp(7, density), UiTheme.dp(6, density), UiTheme.dp(7, density))
@@ -1265,7 +1347,11 @@ class FloatingOverlayService : Service() {
             textSize = 10.5f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.END
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = UiTheme.dp(6, density)
+            }
         }
         headerBar.addView(titleTv)
         headerBar.addView(panelServiceBadge)
@@ -1307,6 +1393,8 @@ class FloatingOverlayService : Service() {
             textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             minHeight = UiTheme.dp(34, density)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = UiTheme.dp(6, density)
@@ -1319,6 +1407,8 @@ class FloatingOverlayService : Service() {
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             minHeight = UiTheme.dp(34, density)
             background = UiTheme.interactiveButtonBg(
                 UiTheme.DANGER_FILL,
@@ -1378,7 +1468,7 @@ class FloatingOverlayService : Service() {
         }
         toolRow.addView(makeMiniBtn("Soi Q", density, endMarginDp = 4) { startColorCapturePermission() })
         toolRow.addView(makeMiniBtn("Test Q", density, endMarginDp = 4) { testBurstColor() })
-        toolRow.addView(makeMiniBtn("Xem 9 nút", density, endMarginDp = 4) { openMarkerOverlay(editable = false) })
+        toolRow.addView(makeMiniBtn("Xem nút", density, endMarginDp = 4) { openMarkerOverlay(editable = false) })
         toolRow.addView(makeMiniBtn("Chỉnh nút", density, endMarginDp = 0, accent = true) { openMarkerOverlay(editable = true) })
         rightCol.addView(toolRow)
 
@@ -1469,12 +1559,14 @@ class FloatingOverlayService : Service() {
     ): TextView {
         return TextView(this).apply {
             text = label
-            textSize = 10.5f
+            textSize = 10f
             setTypeface(null, Typeface.BOLD)
             setTextColor(if (accent) UiTheme.ACCENT else UiTheme.TEXT_PRIMARY)
             gravity = Gravity.CENTER
-            minHeight = UiTheme.dp(32, density)
-            setPadding(UiTheme.dp(4, density), UiTheme.dp(5, density), UiTheme.dp(4, density), UiTheme.dp(5, density))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            minHeight = UiTheme.dp(30, density)
+            setPadding(UiTheme.dp(3, density), UiTheme.dp(4, density), UiTheme.dp(3, density), UiTheme.dp(4, density))
             background = UiTheme.interactiveButtonBg(
                 if (accent) UiTheme.ACCENT_SUBTLE else UiTheme.BG_ELEVATED,
                 UiTheme.BORDER,
@@ -1631,12 +1723,14 @@ class FloatingOverlayService : Service() {
     ): TextView {
         return TextView(this).apply {
             text = label
-            textSize = 10.5f
+            textSize = 10f
             setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
             setTextColor(if (selected) UiTheme.ACCENT else UiTheme.TEXT_SECONDARY)
             gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             minHeight = UiTheme.dp(28, density)
-            setPadding(UiTheme.dp(4, density), UiTheme.dp(4, density), UiTheme.dp(4, density), UiTheme.dp(4, density))
+            setPadding(UiTheme.dp(2, density), UiTheme.dp(4, density), UiTheme.dp(2, density), UiTheme.dp(4, density))
             background = UiTheme.rounded(
                 if (selected) UiTheme.ACCENT_SUBTLE else UiTheme.BG_ELEVATED,
                 if (selected) UiTheme.ACCENT else UiTheme.BORDER,
@@ -1748,12 +1842,14 @@ class FloatingOverlayService : Service() {
                     if (idx == 0) marginEnd = UiTheme.dp(6, density)
                 }
                 setOnClickListener {
-                    if (runningResinMode && selectedResinTeam != team) {
-                        stopBot("Đổi sang team ${team.displayName}")
-                    }
+                    val switchingActive = runningResinMode && selectedResinTeam != team
                     selectedResinTeam = team
                     saveResinTeamPref(team)
-                    rightContentContainer.post { rebuildRightContent(density) }
+                    if (switchingActive) {
+                        stopBot("Đổi sang team ${team.displayName}")
+                    } else {
+                        rightContentContainer.post { rebuildRightContent(density) }
+                    }
                 }
             }
             teamRow.addView(btn)
@@ -1854,7 +1950,7 @@ class FloatingOverlayService : Service() {
         var moved = false
 
         targetView.setOnTouchListener { _, event ->
-            when (event.action) {
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = event.rawX
                     downY = event.rawY
@@ -1867,7 +1963,7 @@ class FloatingOverlayService : Service() {
                     val dx = (event.rawX - downX).toInt()
                     val dy = (event.rawY - downY).toInt()
                     if (abs(dx) > 12 || abs(dy) > 12) moved = true
-                    val (screenW, screenH) = getRealScreenSize()
+                    val (screenW, screenH) = getUsableScreenSize()
                     val (clampedX, clampedY) = BotSessionController.clampOverlayPosition(
                         initX + dx,
                         initY + dy,
@@ -1886,6 +1982,10 @@ class FloatingOverlayService : Service() {
                     if (!moved) onClick?.invoke()
                     true
                 }
+                MotionEvent.ACTION_CANCEL -> {
+                    moved = false
+                    true
+                }
                 else -> false
             }
         }
@@ -1897,7 +1997,7 @@ class FloatingOverlayService : Service() {
         val (panelW, panelH) = computePanelDimensions(density)
         panelParams.width = panelW
         panelParams.height = panelH
-        val (screenW, screenH) = getRealScreenSize()
+        val (screenW, screenH) = getUsableScreenSize()
         val (cx, cy) = BotSessionController.clampOverlayPosition(
             panelParams.x,
             panelParams.y,
@@ -1922,6 +2022,9 @@ class FloatingOverlayService : Service() {
                 windowManager.addView(panelView, panelParams)
                 expanded = true
                 startPanelAnimation()
+            }.onFailure {
+                expanded = false
+                clampAndAddBubble()
             }
         } else {
             expanded = true
@@ -1943,6 +2046,10 @@ class FloatingOverlayService : Service() {
 
     // ==================== START / PAUSE / RESUME / STOP ====================
     private fun startBot() {
+        val now = nowMs()
+        if (now - lastToggleAtMs < 250L) return
+        lastToggleAtMs = now
+
         if (BotAccessibilityService.instance == null) {
             logAndRefresh("Chưa bật Trợ năng — vào app bật bước 2")
             return
@@ -1952,7 +2059,7 @@ class FloatingOverlayService : Service() {
         nextRunAtMs = 0L
         runToken++
         handler.removeCallbacksAndMessages(null)
-        session.start(nowMs(), currentMode.label)
+        session.start(now, currentMode.label)
         collapsePanel()
         scheduleLoop(runToken, 400L)
         handler.post(uiTickRunnable)
@@ -2163,8 +2270,20 @@ class FloatingOverlayService : Service() {
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            CatalogRepository.clearIconCache()
+        }
+    }
+
     override fun onDestroy() {
         BotAccessibilityService.onEmergencyStop = null
+        if (displayListenerRegistered) {
+            (getSystemService(DISPLAY_SERVICE) as? DisplayManager)
+                ?.unregisterDisplayListener(displayListener)
+            displayListenerRegistered = false
+        }
         layoutHandler.removeCallbacksAndMessages(null)
         // Nhả MediaProjection cùng menu nổi để không để luồng chụp màn hình chạy mồ côi.
         ScreenCaptureService.instance?.shutdown()
@@ -2187,14 +2306,19 @@ class FloatingOverlayService : Service() {
         overlayMode = OverlayMode.NONE
         expanded = false
         panelBgImageView?.setImageDrawable(null)
-        bubbleBitmap?.recycle()
-        bubbleBitmap = null
+        releaseDrawable(panelBgDrawable)
         panelBgDrawable = null
+        bubbleBitmap?.let { if (!it.isRecycled) runCatching { it.recycle() } }
+        bubbleBitmap = null
         super.onDestroy()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        scheduleRelayoutForScreenChange()
+    }
+
+    private fun scheduleRelayoutForScreenChange() {
         if (!::windowManager.isInitialized) return
         layoutHandler.removeCallbacksAndMessages(null)
         layoutHandler.post { relayoutForScreenChange() }
@@ -2205,7 +2329,7 @@ class FloatingOverlayService : Service() {
     private fun relayoutForScreenChange() {
         if (!::windowManager.isInitialized || !::bubbleParams.isInitialized || !::panelParams.isInitialized) return
         val density = resources.displayMetrics.density
-        val (screenW, screenH) = getRealScreenSize()
+        val (screenW, screenH) = getUsableScreenSize()
 
         val (bx, by) = BotSessionController.clampOverlayPosition(
             bubbleParams.x, bubbleParams.y, bubbleParams.width, bubbleParams.height, screenW, screenH

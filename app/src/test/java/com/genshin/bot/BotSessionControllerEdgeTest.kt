@@ -202,4 +202,34 @@ class BotSessionControllerEdgeTest {
         // Xoay dọc -> ngang: bong bóng đang ở mép dưới của màn dọc phải được kéo vào trong màn ngang.
         assertEquals(960 to 1024, BotSessionController.clampOverlayPosition(960, 2280, 56, 56, 2400, 1080))
     }
+
+    @Test
+    fun rapidTeamSwitchAndPauseResumeCycles_keepCountersAndConfigConsistent() {
+        val ctrl = BotSessionController(maxLogLines = 3)
+        ctrl.autoStopConfig = AutoStopConfig(maxLoops = 2, maxMinutes = 10)
+
+        // Chạy team Mavuika, hoàn tất 1 lượt, tạm dừng rồi đổi team sang Flins
+        ctrl.start(0L, "Bí cảnh (Mavuika)")
+        ctrl.recordLoop()
+        assertTrue(ctrl.pause(2 * minute))
+        ctrl.stop(3 * minute, "Đổi sang team Flins")
+        assertEquals(BotRunState.IDLE, ctrl.state)
+        assertFalse(ctrl.resume(4 * minute))
+
+        // Bắt đầu team Flins: đếm lượt và đồng hồ reset sạch nhưng giữ cấu hình tự dừng
+        ctrl.start(5 * minute, "Bí cảnh (Flins)")
+        assertEquals(0, ctrl.loopCount)
+        assertEquals(0L, ctrl.elapsedMs(5 * minute))
+
+        // Lượt 1 xong sau 4 phút, tạm dừng 20 phút, tiếp tục rồi xong lượt 2 -> tự dừng đúng 2 lượt
+        ctrl.recordLoop()
+        assertNull(ctrl.checkAutoStop(9 * minute))
+        assertTrue(ctrl.pause(9 * minute))
+        assertTrue(ctrl.resume(29 * minute))
+        assertEquals(4 * minute, ctrl.elapsedMs(29 * minute))
+        ctrl.recordLoop()
+        val reason = ctrl.checkAutoStop(31 * minute)
+        assertNotNull(reason)
+        assertTrue(reason!!.contains("2"))
+    }
 }

@@ -45,6 +45,11 @@ object PixelColorSampler {
         7 * Math.PI / 4
     )
 
+    private fun sanitizeUnit(v: Float): Float = if (v.isFinite()) v.coerceIn(0f, 1f) else 0f
+
+    private fun sanitizeHue(v: Float): Float =
+        if (v.isFinite()) ((v % 360f) + 360f) % 360f else 0f
+
     fun rgbToHsv(r: Int, g: Int, b: Int): FloatArray {
         val rf = r.coerceIn(0, 255) / 255f
         val gf = g.coerceIn(0, 255) / 255f
@@ -65,30 +70,42 @@ object PixelColorSampler {
         return floatArrayOf(hue, sat, maxC)
     }
 
+    /**
+     * Đánh giá trạng thái nút Q từ mẫu tâm + vòng 8 điểm.
+     *
+     * Chống nhiễu tia lửa/hiệu ứng skill: thay vì lấy 1 điểm max đơn lẻ trên vòng viền, dùng
+     * điểm cao thứ 3 (tối thiểu 3/8 cung viền có màu nguyên tố) kết hợp độ sáng cùng nguồn
+     * (tâm hoặc vòng viền) để tránh báo nhầm trên nền sáng hoặc nền tối có 1-2 hạt sáng lướt qua.
+     */
     fun evaluateBurstHsv(
         centerHsv: FloatArray,
         ringHsvs: List<FloatArray>,
         thresholds: BurstThresholds = BurstThresholds.DEFAULT
     ): BurstCheckResult {
-        val cHue = centerHsv.getOrElse(0) { 0f }
-        val cSat = centerHsv.getOrElse(1) { 0f }
-        val cVal = centerHsv.getOrElse(2) { 0f }
+        val cHue = sanitizeHue(centerHsv.getOrElse(0) { 0f })
+        val cSat = sanitizeUnit(centerHsv.getOrElse(1) { 0f })
+        val cVal = sanitizeUnit(centerHsv.getOrElse(2) { 0f })
 
+        val count = ringHsvs.size
+        val ringSats = FloatArray(count)
+        val ringVals = FloatArray(count)
         var ringSatSum = 0f
         var ringValSum = 0f
         var maxRingSat = 0f
         var maxRingVal = 0f
 
-        for (hsv in ringHsvs) {
-            val s = hsv.getOrElse(1) { 0f }
-            val v = hsv.getOrElse(2) { 0f }
+        for (i in 0 until count) {
+            val hsv = ringHsvs[i]
+            val s = sanitizeUnit(hsv.getOrElse(1) { 0f })
+            val v = sanitizeUnit(hsv.getOrElse(2) { 0f })
+            ringSats[i] = s
+            ringVals[i] = v
             ringSatSum += s
             ringValSum += v
             if (s > maxRingSat) maxRingSat = s
             if (v > maxRingVal) maxRingVal = v
         }
 
-        val count = ringHsvs.size
         val avgRingSat = if (count > 0) ringSatSum / count else cSat
         val avgRingVal = if (count > 0) ringValSum / count else cVal
         if (count == 0) {
@@ -96,16 +113,37 @@ object PixelColorSampler {
             maxRingVal = cVal
         }
 
-        val bestSat = maxOf(cSat, avgRingSat, maxRingSat * 0.85f)
-        val bestVal = maxOf(cVal, avgRingVal)
+        // Bỏ 2 điểm dị biệt cao nhất (tia lửa skill) khi đủ mẫu vòng viền.
+        val robustRingSat = if (count >= 3) {
+            ringSats.sort()
+            ringSats[count - 3]
+        } else {
+            avgRingSat
+        }
+        val robustRingVal = if (count >= 3) {
+            ringVals.sort()
+            ringVals[count - 3]
+        } else {
+            avgRingVal
+        }
 
-        val isElementalColored = bestSat >= thresholds.minColoredSat && bestVal >= thresholds.minColoredVal
-        val isElementalGlow = bestSat >= thresholds.minGlowSat &&
-            bestVal >= thresholds.minGlowVal &&
-            (avgRingVal >= thresholds.minGlowRingVal || cVal >= thresholds.minGlowVal)
+        val ringEffectiveSat = maxOf(avgRingSat, robustRingSat * 0.85f)
+        val ringEffectiveVal = maxOf(avgRingVal, robustRingVal)
+
+        val centerColored = cSat >= thresholds.minColoredSat && cVal >= thresholds.minColoredVal
+        val ringColored = ringEffectiveSat >= thresholds.minColoredSat &&
+            ringEffectiveVal >= thresholds.minColoredVal
+        val isElementalColored = centerColored || ringColored
+
+        val centerGlow = cSat >= thresholds.minGlowSat && cVal >= thresholds.minGlowVal
+        val ringGlow = ringEffectiveSat >= thresholds.minGlowSat &&
+            avgRingVal >= thresholds.minGlowVal &&
+            avgRingVal >= thresholds.minGlowRingVal
+        val isElementalGlow = centerGlow || ringGlow
+
         val isBrightCoreGlow = cVal >= thresholds.minBrightCoreVal &&
             avgRingVal >= thresholds.minBrightRingVal &&
-            bestSat >= thresholds.minBrightMinSat
+            maxOf(cSat, ringEffectiveSat) >= thresholds.minBrightMinSat
 
         val (ready, reason) = when {
             isElementalColored -> true to "Màu nguyên tố"
@@ -134,10 +172,13 @@ object PixelColorSampler {
         val rowStride = plane.rowStride
         val width = image.width
         val height = image.height
-        if (width <= 0 || height <= 0) return null
+        if (width <= 0 || height <= 0 || pixelStride <= 0 || rowStride <= 0) return null
 
-        val cx = (width * xPct.coerceIn(0f, 1f)).toInt().coerceIn(0, width - 1)
-        val cy = (height * yPct.coerceIn(0f, 1f)).toInt().coerceIn(0, height - 1)
+        val safeXPct = if (xPct.isFinite()) xPct.coerceIn(0f, 1f) else 0.5f
+        val safeYPct = if (yPct.isFinite()) yPct.coerceIn(0f, 1f) else 0.5f
+        val cx = (width * safeXPct).toInt().coerceIn(0, width - 1)
+        val cy = (height * safeYPct).toInt().coerceIn(0, height - 1)
+        val r = radiusPx.coerceAtLeast(0)
         val limit = buffer.limit()
 
         var rSum = 0L
@@ -145,10 +186,10 @@ object PixelColorSampler {
         var bSum = 0L
         var count = 0
 
-        for (dy in -radiusPx..radiusPx) {
+        for (dy in -r..r) {
             val y = cy + dy
             if (y !in 0 until height) continue
-            for (dx in -radiusPx..radiusPx) {
+            for (dx in -r..r) {
                 val x = cx + dx
                 if (x !in 0 until width) continue
                 val offset = y * rowStride + x * pixelStride
@@ -169,10 +210,16 @@ object PixelColorSampler {
         centerYPct: Float,
         radiusXPct: Float,
         radiusYPct: Float
-    ): List<Pair<Float, Float>> = RING_ANGLES.map { ang ->
-        val sx = (centerXPct + cos(ang).toFloat() * radiusXPct).coerceIn(0f, 1f)
-        val sy = (centerYPct + sin(ang).toFloat() * radiusYPct).coerceIn(0f, 1f)
-        sx to sy
+    ): List<Pair<Float, Float>> {
+        val safeCx = if (centerXPct.isFinite()) centerXPct else 0.5f
+        val safeCy = if (centerYPct.isFinite()) centerYPct else 0.5f
+        val safeRx = if (radiusXPct.isFinite()) radiusXPct else 0f
+        val safeRy = if (radiusYPct.isFinite()) radiusYPct else 0f
+        return RING_ANGLES.map { ang ->
+            val sx = (safeCx + cos(ang).toFloat() * safeRx).coerceIn(0f, 1f)
+            val sy = (safeCy + sin(ang).toFloat() * safeRy).coerceIn(0f, 1f)
+            sx to sy
+        }
     }
 
     fun checkBurstReady(

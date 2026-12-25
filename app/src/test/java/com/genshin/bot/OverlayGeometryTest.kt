@@ -36,8 +36,14 @@ class OverlayGeometryTest {
 
     @Test
     fun sidebarWidth_shrinksOnNarrowPanels() {
-        assertEquals(200, OverlayGeometry.sidebarWidth(799, 2f))
+        assertEquals(192, OverlayGeometry.sidebarWidth(799, 2f))
         assertEquals(232, OverlayGeometry.sidebarWidth(800, 2f))
+    }
+
+    @Test
+    fun isCompactHeight_detectsShortLandscapePanels() {
+        assertTrue(OverlayGeometry.isCompactHeight(659, 2f))
+        assertTrue(!OverlayGeometry.isCompactHeight(660, 2f))
     }
 
     @Test

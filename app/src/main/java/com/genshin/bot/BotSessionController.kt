@@ -25,6 +25,7 @@ data class AutoStopConfig(
 class BotSessionController(
     private val maxLogLines: Int = 3
 ) {
+    @Volatile
     var state: BotRunState = BotRunState.IDLE
         private set
 

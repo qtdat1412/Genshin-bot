@@ -88,15 +88,15 @@ object ResinDomainConfig {
             ResinAction(
                 name = "Citlali Q",
                 button = BotButton.BURST_Q,
-                delayMs = 1750L,
+                delayMs = 1800L,
                 type = ResinActionType.CHECK_BURST_Q,
-                burstWaitMs = 1750L,
+                burstWaitMs = 1800L,
                 fallbackWaitMs = 280L
             ),
 
             // #3 Citlali -> S1 = quay về #1 Mavuika: Q + 3 nhịp giữ Trọng kích (~7s)
             ResinAction("Về Mavuika", BotButton.SLOT_1, 380L),
-            ResinAction("Mavuika Q", BotButton.BURST_Q, 1950L),
+            ResinAction("Mavuika Q", BotButton.BURST_Q, 2000L),
             ResinAction("Mavuika Trọng kích 1", BotButton.ATTACK, 200L, holdMs = 2600L, type = ResinActionType.HOLD),
             ResinAction("Mavuika Trọng kích 2", BotButton.ATTACK, 200L, holdMs = 2600L, type = ResinActionType.HOLD),
             ResinAction("Mavuika Trọng kích 3", BotButton.ATTACK, 300L, holdMs = 1800L, type = ResinActionType.HOLD)

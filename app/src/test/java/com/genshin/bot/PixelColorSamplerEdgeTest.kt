@@ -96,6 +96,56 @@ class PixelColorSamplerEdgeTest {
         assertEquals(0.9f, r.maxRingVal, 0f)
     }
 
+    @Test
+    fun oneOrTwoSkillSparksOnBrightOrMediumBackground_doNotFalseTrigger() {
+        // 1 tia lửa Hỏa lướt qua viền trên nền xám sáng (V=0.55)
+        val mediumBg1Spark = List(7) { hsv(0f, 0.05f, 0.55f) } + listOf(hsv(25f, 0.92f, 0.96f))
+        assertFalse(PixelColorSampler.evaluateBurstHsv(hsv(0f, 0.05f, 0.55f), mediumBg1Spark).ready)
+
+        // 2 tia lửa Lôi trên nền xám trung bình (V=0.55)
+        val mediumBg2Sparks = List(6) { hsv(0f, 0.05f, 0.55f) } + List(2) { hsv(275f, 0.88f, 0.95f) }
+        assertFalse(PixelColorSampler.evaluateBurstHsv(hsv(0f, 0.05f, 0.55f), mediumBg2Sparks).ready)
+
+        // 1 tia lửa trên bầu trời trắng sáng (V=0.95)
+        val skyBg1Spark = List(7) { hsv(0f, 0.02f, 0.95f) } + listOf(hsv(35f, 0.85f, 0.98f))
+        assertFalse(PixelColorSampler.evaluateBurstHsv(hsv(0f, 0.02f, 0.95f), skyBg1Spark).ready)
+    }
+
+    @Test
+    fun darkSaturatedRingWithBrightNeutralCenter_isNotReady() {
+        // Viền tối có màu (V=0.20) + tâm xám sáng (S=0.05, V=0.75) không được ghép chéo thành Q đầy.
+        assertFalse(eval(0.05f, 0.75f, 0.60f, 0.20f).ready)
+    }
+
+    @Test
+    fun partiallyOccludedRealBurst_withFourVibrantRingSamples_isReady() {
+        val mixedRing = List(4) { hsv(200f, 0.55f, 0.85f) } + List(4) { hsv(0f, 0.08f, 0.35f) }
+        assertTrue(PixelColorSampler.evaluateBurstHsv(hsv(0f, 0.10f, 0.40f), mixedRing).ready)
+    }
+
+    @Test
+    fun singleNanRingSample_doesNotPoisonValidBurst() {
+        val ringWithNan = List(7) { hsv(20f, 0.80f, 0.90f) } + listOf(hsv(Float.NaN, Float.NaN, Float.NaN))
+        assertTrue(PixelColorSampler.evaluateBurstHsv(hsv(20f, 0.75f, 0.88f), ringWithNan).ready)
+    }
+
+    @Test
+    fun allSevenElementsReadyColors_areDetected() {
+        val elementRgbs = listOf(
+            Triple(235, 95, 45),   // Pyro
+            Triple(55, 165, 245),  // Hydro
+            Triple(175, 95, 240),  // Electro
+            Triple(165, 225, 242), // Cryo
+            Triple(135, 215, 65),  // Dendro
+            Triple(85, 220, 185),  // Anemo
+            Triple(240, 195, 75)   // Geo
+        )
+        for ((r, g, b) in elementRgbs) {
+            val c = PixelColorSampler.rgbToHsv(r, g, b)
+            assertTrue("RGB($r,$g,$b) phải nhận là Q đầy", PixelColorSampler.evaluateBurstHsv(c, List(8) { c }).ready)
+        }
+    }
+
     // ---------- Dữ liệu méo ----------
 
     @Test

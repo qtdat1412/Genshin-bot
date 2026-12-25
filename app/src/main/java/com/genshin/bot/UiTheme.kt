@@ -13,8 +13,8 @@ object UiTheme {
     val BG_ELEVATED = Color.parseColor("#26262C")
     val BG_NAV = Color.parseColor("#161619")
     val BG_LOG = Color.parseColor("#141417")
-    val SCRIM_PANEL = Color.parseColor("#CC121214")
-    val SCRIM_SIDEBAR = Color.parseColor("#D9161619")
+    val SCRIM_PANEL = Color.parseColor("#D6121214")
+    val SCRIM_SIDEBAR = Color.parseColor("#E3161619")
 
     val BORDER = Color.parseColor("#2E2E35")
     val BORDER_STRONG = Color.parseColor("#3F3F48")

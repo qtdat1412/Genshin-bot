@@ -61,21 +61,20 @@ class BotAccessibilityService : AccessibilityService() {
         yPct: Float,
         jitterPx: Int = 10,
         shouldContinue: () -> Boolean = { true },
+        onCancelled: (() -> Unit)? = null,
         onDone: (() -> Unit)? = null
     ) {
         val (width, height) = ScreenMetrics.realSize(this)
         val dx = if (jitterPx > 0) Random.nextInt(-jitterPx, jitterPx + 1) else 0
         val dy = if (jitterPx > 0) Random.nextInt(-jitterPx, jitterPx + 1) else 0
-
-        val x = (width * safePct(xPct) + dx).coerceIn(1f, maxCoord(width))
-        val y = (height * safePct(yPct) + dy).coerceIn(1f, maxCoord(height))
+        val (x, y) = ButtonCoordsStore.toScreenPixel(xPct, yPct, width, height, dx, dy)
 
         val path = Path().apply { moveTo(x, y) }
         val durationMs = Random.nextLong(55L, 90L)
         val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
 
-        dispatchGuarded(gesture, durationMs, shouldContinue, onDone)
+        dispatchGuarded(gesture, durationMs, shouldContinue, onCancelled, onDone)
     }
 
     fun holdPercent(
@@ -84,21 +83,26 @@ class BotAccessibilityService : AccessibilityService() {
         holdMs: Long = 800L,
         jitterPx: Int = 8,
         shouldContinue: () -> Boolean = { true },
+        onCancelled: (() -> Unit)? = null,
         onDone: (() -> Unit)? = null
     ) {
         val (width, height) = ScreenMetrics.realSize(this)
         val dx = if (jitterPx > 0) Random.nextInt(-jitterPx, jitterPx + 1) else 0
         val dy = if (jitterPx > 0) Random.nextInt(-jitterPx, jitterPx + 1) else 0
+        val (x, y) = ButtonCoordsStore.toScreenPixel(xPct, yPct, width, height, dx, dy)
+        val actualDuration = (holdMs + Random.nextLong(-20L, 25L)).coerceIn(100L, MAX_STROKE_MS)
 
-        val x = (width * safePct(xPct) + dx).coerceIn(1f, maxCoord(width))
-        val y = (height * safePct(yPct) + dy).coerceIn(1f, maxCoord(height))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && actualDuration > HOLD_CHUNK_MS + 250L) {
+            // Chia nhỏ nhịp giữ dài (VD Trọng kích Mavuika 2.6s) bằng continueStroke để bấm Dừng/Vol- nhả tay trong ~0.65s.
+            val finish = guarded(actualDuration + 3 * RETRY_DELAY_MS, onDone)
+            dispatchChunkedHold(x, y, actualDuration, HOLD_CHUNK_MS, shouldContinue, onCancelled, finish)
+            return
+        }
 
         val path = Path().apply { moveTo(x, y) }
-        val actualDuration = (holdMs + Random.nextLong(-20L, 25L)).coerceIn(100L, MAX_STROKE_MS)
         val stroke = GestureDescription.StrokeDescription(path, 0L, actualDuration)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-
-        dispatchGuarded(gesture, actualDuration, shouldContinue, onDone)
+        dispatchGuarded(gesture, actualDuration, shouldContinue, onCancelled, onDone)
     }
 
     fun swipePercent(
@@ -109,17 +113,13 @@ class BotAccessibilityService : AccessibilityService() {
         durationMs: Long = 260L,
         jitterPx: Int = 8,
         shouldContinue: () -> Boolean = { true },
+        onCancelled: (() -> Unit)? = null,
         onDone: (() -> Unit)? = null
     ) {
         val (width, height) = ScreenMetrics.realSize(this)
-        val maxX = maxCoord(width)
-        val maxY = maxCoord(height)
         val j = { if (jitterPx > 0) Random.nextInt(-jitterPx, jitterPx + 1) else 0 }
-
-        val startX = (width * safePct(startXPct) + j()).coerceIn(1f, maxX)
-        val startY = (height * safePct(startYPct) + j()).coerceIn(1f, maxY)
-        val endX = (width * safePct(endXPct) + j()).coerceIn(1f, maxX)
-        val endY = (height * safePct(endYPct) + j()).coerceIn(1f, maxY)
+        val (startX, startY) = ButtonCoordsStore.toScreenPixel(startXPct, startYPct, width, height, j(), j())
+        val (endX, endY) = ButtonCoordsStore.toScreenPixel(endXPct, endYPct, width, height, j(), j())
 
         val path = Path().apply {
             moveTo(startX, startY)
@@ -129,12 +129,12 @@ class BotAccessibilityService : AccessibilityService() {
         val stroke = GestureDescription.StrokeDescription(path, 0L, actualDuration)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
 
-        dispatchGuarded(gesture, actualDuration, shouldContinue, onDone)
+        dispatchGuarded(gesture, actualDuration, shouldContinue, onCancelled, onDone)
     }
 
     /**
-     * Kéo rồi giữ (joystick). onDone luôn được gọi đúng một lần, kể cả khi gesture bị hệ thống huỷ,
-     * dispatch thất bại hoặc service bị ngắt giữa chừng (watchdog).
+     * Kéo rồi giữ (joystick). Chia giữ thành các đoạn continueStroke ~600ms để dừng khẩn cấp
+     * nhả joystick nhanh, và tự thử lại 1 lần nếu nhịp kéo đầu bị hệ thống huỷ đột ngột.
      */
     fun dragAndHoldPercent(
         startXPct: Float,
@@ -145,25 +145,48 @@ class BotAccessibilityService : AccessibilityService() {
         dragMs: Long = 160L,
         jitterPx: Int = 6,
         shouldContinue: () -> Boolean = { true },
+        onCancelled: (() -> Unit)? = null,
         onDone: (() -> Unit)? = null
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            swipePercent(startXPct, startYPct, endXPct, endYPct, dragMs + holdMs, jitterPx, shouldContinue, onDone)
+            swipePercent(startXPct, startYPct, endXPct, endYPct, dragMs + holdMs, jitterPx, shouldContinue, onCancelled, onDone)
             return
         }
         val (width, height) = ScreenMetrics.realSize(this)
-        val maxX = maxCoord(width)
-        val maxY = maxCoord(height)
         val j = { if (jitterPx > 0) Random.nextInt(-jitterPx, jitterPx + 1) else 0 }
-
-        val startX = (width * safePct(startXPct) + j()).coerceIn(1f, maxX)
-        val startY = (height * safePct(startYPct) + j()).coerceIn(1f, maxY)
-        val endX = (width * safePct(endXPct) + j()).coerceIn(1f, maxX)
-        val endY = (height * safePct(endYPct) + j()).coerceIn(1f, maxY)
+        val (startX, startY) = ButtonCoordsStore.toScreenPixel(startXPct, startYPct, width, height, j(), j())
+        val (endX, endY) = ButtonCoordsStore.toScreenPixel(endXPct, endYPct, width, height, j(), j())
 
         val dragDuration = dragMs.coerceIn(60L, MAX_STROKE_MS)
         val holdDuration = holdMs.coerceIn(100L, MAX_STROKE_MS)
+        val finish = guarded(dragDuration + holdDuration + 4 * RETRY_DELAY_MS, onDone)
 
+        dispatchDragThenChunks(
+            startX, startY, endX, endY,
+            dragDuration, holdDuration,
+            retriesLeft = MAX_RETRIES,
+            shouldContinue = shouldContinue,
+            onCancelled = onCancelled,
+            finish = finish
+        )
+    }
+
+    private fun dispatchDragThenChunks(
+        startX: Float,
+        startY: Float,
+        endX: Float,
+        endY: Float,
+        dragDuration: Long,
+        holdDuration: Long,
+        retriesLeft: Int,
+        shouldContinue: () -> Boolean,
+        onCancelled: (() -> Unit)?,
+        finish: () -> Unit
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            finish()
+            return
+        }
         val dragPath = Path().apply {
             moveTo(startX, startY)
             lineTo(endX, endY)
@@ -171,33 +194,191 @@ class BotAccessibilityService : AccessibilityService() {
         val firstStroke = GestureDescription.StrokeDescription(dragPath, 0L, dragDuration, true)
         val firstGesture = GestureDescription.Builder().addStroke(firstStroke).build()
 
-        val finish = guarded(dragDuration + holdDuration + 2 * RETRY_DELAY_MS, onDone)
+        val retryOrCancel: () -> Unit = {
+            if (retriesLeft > 0 && shouldContinue()) {
+                mainHandler.postDelayed({
+                    if (shouldContinue()) {
+                        dispatchDragThenChunks(
+                            startX, startY, endX, endY,
+                            dragDuration, holdDuration,
+                            retriesLeft - 1, shouldContinue, onCancelled, finish
+                        )
+                    } else {
+                        finish()
+                    }
+                }, RETRY_DELAY_MS)
+            } else {
+                onCancelled?.invoke()
+                finish()
+            }
+        }
 
         val dispatched = runCatching {
             dispatchGesture(
                 firstGesture,
                 object : GestureResultCallback() {
                     override fun onCompleted(gestureDescription: GestureDescription?) {
-                        val holdPath = Path().apply {
-                            moveTo(endX, endY)
-                            lineTo(endX, (endY - 1f).coerceAtLeast(1f))
+                        continueHoldChunks(
+                            prevStroke = firstStroke,
+                            x = endX,
+                            baseY = endY,
+                            atAltY = false,
+                            remainingMs = holdDuration,
+                            chunkMs = DRAG_HOLD_CHUNK_MS,
+                            shouldContinue = shouldContinue,
+                            onCancelled = onCancelled,
+                            finish = finish
+                        )
+                    }
+
+                    override fun onCancelled(gestureDescription: GestureDescription?) = retryOrCancel()
+                },
+                null
+            )
+        }.getOrDefault(false)
+        if (!dispatched) retryOrCancel()
+    }
+
+    private fun dispatchChunkedHold(
+        x: Float,
+        y: Float,
+        totalMs: Long,
+        chunkMs: Long,
+        shouldContinue: () -> Boolean,
+        onCancelled: (() -> Unit)?,
+        finish: () -> Unit
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            finish()
+            return
+        }
+        val firstMs = minOf(totalMs, chunkMs)
+        val remaining = (totalMs - firstMs).coerceAtLeast(0L)
+        val willContinue = remaining > 0L && shouldContinue()
+        val altY = (y - 1f).coerceAtLeast(1f)
+        val path = Path().apply {
+            moveTo(x, y)
+            lineTo(x, altY)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, firstMs, willContinue)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val dispatched = runCatching {
+            dispatchGesture(
+                gesture,
+                object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        if (willContinue) {
+                            continueHoldChunks(
+                                prevStroke = stroke,
+                                x = x,
+                                baseY = y,
+                                atAltY = true,
+                                remainingMs = remaining,
+                                chunkMs = chunkMs,
+                                shouldContinue = shouldContinue,
+                                onCancelled = onCancelled,
+                                finish = finish
+                            )
+                        } else {
+                            finish()
                         }
-                        // Dù đã bấm Dừng vẫn phải nhả tay (stroke ngắn) để joystick không bị kẹt.
-                        val actualHold = if (shouldContinue()) holdDuration else 20L
-                        val holdStroke = firstStroke.continueStroke(holdPath, 0L, actualHold, false)
-                        val holdGesture = GestureDescription.Builder().addStroke(holdStroke).build()
-                        dispatchRelease(holdGesture, 1, finish)
                     }
 
                     override fun onCancelled(gestureDescription: GestureDescription?) {
-                        // Hệ thống đã tự nhả tay; kết thúc để macro không treo.
+                        onCancelled?.invoke()
                         finish()
                     }
                 },
                 null
             )
         }.getOrDefault(false)
-        if (!dispatched) finish()
+        if (!dispatched) {
+            onCancelled?.invoke()
+            finish()
+        }
+    }
+
+    private fun continueHoldChunks(
+        prevStroke: GestureDescription.StrokeDescription,
+        x: Float,
+        baseY: Float,
+        atAltY: Boolean,
+        remainingMs: Long,
+        chunkMs: Long,
+        shouldContinue: () -> Boolean,
+        onCancelled: (() -> Unit)?,
+        finish: () -> Unit
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            finish()
+            return
+        }
+        val altY = (baseY - 1f).coerceAtLeast(1f)
+        val fromY = if (atAltY) altY else baseY
+        val toY = if (atAltY) baseY else altY
+        val path = Path().apply {
+            moveTo(x, fromY)
+            lineTo(x, toY)
+        }
+
+        val keepGoing = shouldContinue()
+        val stepMs: Long
+        val nextRemaining: Long
+        val willContinue: Boolean
+        if (!keepGoing) {
+            // Đã bấm Dừng/Tạm dừng: gửi đoạn ngắn 20ms với willContinue=false để nhả ngón tay sạch.
+            stepMs = 20L
+            nextRemaining = 0L
+            willContinue = false
+        } else {
+            stepMs = minOf(remainingMs, chunkMs).coerceAtLeast(20L)
+            nextRemaining = (remainingMs - stepMs).coerceAtLeast(0L)
+            willContinue = nextRemaining > 0L
+        }
+
+        val nextStroke = prevStroke.continueStroke(path, 0L, stepMs, willContinue)
+        val nextGesture = GestureDescription.Builder().addStroke(nextStroke).build()
+
+        val ok = runCatching {
+            dispatchGesture(
+                nextGesture,
+                object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        if (willContinue) {
+                            continueHoldChunks(
+                                prevStroke = nextStroke,
+                                x = x,
+                                baseY = baseY,
+                                atAltY = !atAltY,
+                                remainingMs = nextRemaining,
+                                chunkMs = chunkMs,
+                                shouldContinue = shouldContinue,
+                                onCancelled = onCancelled,
+                                finish = finish
+                            )
+                        } else {
+                            finish()
+                        }
+                    }
+
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        onCancelled?.invoke()
+                        finish()
+                    }
+                },
+                null
+            )
+        }.getOrDefault(false)
+
+        if (!ok) {
+            if (!willContinue) {
+                // Đoạn nhả cuối: thử lại 1 lần ngắn để hạn chế kẹt ngón tay.
+                dispatchRelease(nextGesture, 1, finish)
+            } else {
+                onCancelled?.invoke()
+                finish()
+            }
+        }
     }
 
     /** Gửi nốt đoạn nhả của gesture kéo-giữ; chỉ thử lại khi dispatch thất bại (không phải khi bị huỷ). */
@@ -222,35 +403,38 @@ class BotAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Gửi gesture đơn. Nếu bị huỷ/ dispatch lỗi thì thử lại tối đa [MAX_RETRIES] lần (khi macro còn
+     * Gửi gesture đơn. Nếu bị huỷ/dispatch lỗi thì thử lại tối đa [MAX_RETRIES] lần (khi macro còn
      * chạy) rồi mới báo xong, để một nhịp bấm bị mất không làm lệch cả combo.
      */
     private fun dispatchGuarded(
         gesture: GestureDescription,
         durationMs: Long,
         shouldContinue: () -> Boolean,
+        onCancelled: (() -> Unit)?,
         onDone: (() -> Unit)?
     ) {
         val finish = guarded((durationMs + RETRY_DELAY_MS) * (MAX_RETRIES + 1), onDone)
-        dispatchWithRetry(gesture, MAX_RETRIES, shouldContinue, finish)
+        dispatchWithRetry(gesture, MAX_RETRIES, shouldContinue, onCancelled, finish)
     }
 
     private fun dispatchWithRetry(
         gesture: GestureDescription,
         retriesLeft: Int,
         shouldContinue: () -> Boolean,
+        onCancelled: (() -> Unit)?,
         finish: () -> Unit
     ) {
         val retryOrFinish: () -> Unit = {
             if (retriesLeft > 0 && shouldContinue()) {
                 mainHandler.postDelayed({
                     if (shouldContinue()) {
-                        dispatchWithRetry(gesture, retriesLeft - 1, shouldContinue, finish)
+                        dispatchWithRetry(gesture, retriesLeft - 1, shouldContinue, onCancelled, finish)
                     } else {
                         finish()
                     }
                 }, RETRY_DELAY_MS)
             } else {
+                if (shouldContinue()) onCancelled?.invoke()
                 finish()
             }
         }
@@ -283,15 +467,13 @@ class BotAccessibilityService : AccessibilityService() {
         return finish
     }
 
-    private fun safePct(v: Float): Float = if (v.isNaN()) 0.5f else v.coerceIn(0f, 1f)
-
-    private fun maxCoord(size: Int): Float = (size - 2).coerceAtLeast(1).toFloat()
-
     companion object {
         private const val MAX_RETRIES = 1
         private const val RETRY_DELAY_MS = 90L
         private const val WATCHDOG_SLACK_MS = 2500L
         private const val MAX_STROKE_MS = 60_000L
+        private const val DRAG_HOLD_CHUNK_MS = 600L
+        private const val HOLD_CHUNK_MS = 650L
 
         @Volatile
         var instance: BotAccessibilityService? = null
