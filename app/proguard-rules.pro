@@ -1,0 +1,34 @@
+# GenshinBot Release ProGuard / R8 Rules
+# Keep Android components, enums serialized to SharedPreferences/JSON, and data models intact.
+
+-keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod
+
+# Android entry points declared in AndroidManifest.xml
+-keep public class com.genshin.bot.MainActivity
+-keep public class com.genshin.bot.PanelBgPickerActivity
+-keep public class com.genshin.bot.ScreenCapturePermissionActivity
+-keep public class com.genshin.bot.FloatingOverlayService
+-keep public class com.genshin.bot.BotAccessibilityService
+-keep public class com.genshin.bot.ScreenCaptureService
+
+# Keep all enum names & valueOf() used by SharedPreferences, Intent extras, and JSON backup
+-keepclassmembers enum com.genshin.bot.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+-keep enum com.genshin.bot.** { *; }
+
+# Keep configuration, backup, catalog, and runtime state models
+-keep class com.genshin.bot.AutoStopConfig { *; }
+-keep class com.genshin.bot.BurstThresholds { *; }
+-keep class com.genshin.bot.BurstCheckResult { *; }
+-keep class com.genshin.bot.BotConfigSnapshot { *; }
+-keep class com.genshin.bot.CatalogItem { *; }
+-keep class com.genshin.bot.OverlayPrefsState { *; }
+-keep class com.genshin.bot.OverlaySafeInsets { *; }
+-keep class com.genshin.bot.PreflightCheckItem { *; }
+-keep class com.genshin.bot.PreflightInput { *; }
+-keep class com.genshin.bot.PreflightReport { *; }
+-keep class com.genshin.bot.ResinAction { *; }
+-keep class com.genshin.bot.TapStep { *; }
+-keep class com.genshin.bot.WoodcuttingConfig { *; }

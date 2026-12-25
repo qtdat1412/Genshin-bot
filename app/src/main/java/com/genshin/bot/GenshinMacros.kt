@@ -16,7 +16,7 @@ enum class MacroMode(
     val steps: List<TapStep>
 ) {
     DIALOG_SKIP(
-        label = "Skip hội thoại",
+        label = "Bỏ qua hội thoại",
         section = MacroSection.DIALOG_AND_COLLECT,
         subGroup = "Hội thoại",
         loopDelayMs = 350L,
