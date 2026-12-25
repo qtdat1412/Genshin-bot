@@ -75,8 +75,9 @@ Tài liệu này hướng dẫn quy trình kiểm thử trực tiếp trên đi�
 1. Trong phần **`Tự dừng treo máy`**, chọn thử `5 lượt` hoặc `15p` và cho chạy thực tế để xác nhận bot tự dừng chuẩn xác (`Tự dừng: đạt ...`).
 2. Trước khi treo máy 6–8 tiếng qua đêm:
    - Chọn mốc `Tự dừng` mong muốn (hoặc `Tắt` nếu muốn chạy liên tục).
-   - Thu gọn panel về dạng bong bóng (khi thu gọn, bot tắt cập nhật text thống kê mỗi 500ms và chỉ dùng buffer soi Q đã thu gọn tối đa 1280px để tiết kiệm RAM/pin).
-   - Theo dõi sau 30–60 phút đầu: không bị văng app, không nóng máy bất thường, nhiệt độ và nhịp combo ổn định.
+   - Thu gọn panel về dạng bong bóng: khi thu gọn, bot tự chuyển nhịp kiểm tra UI sang **2 giây/lần** (giảm 75% wake-up CPU), **ngủ hẳn (0ms)** khi đang tạm dừng, dùng cache tọa độ 9 nút trên RAM và giữ khung soi Q tối đa `960px` (chỉ ~3.1–4.1 MB RAM cho 2 buffer RGBA).
+   - Nếu cần tắt nhanh Soi Q mà không mở menu, kéo thanh thông báo Android và bấm trực tiếp nút **`Tắt soi Q`**.
+   - Sau 30–60 phút hoặc khi kết thúc phiên, bấm nút **`Log 50`** (hoặc chạm vào khung Mini-Log) để copy toàn bộ báo cáo 50 dòng và kiểm tra chỉ số `Lag / Retry / Mất Trợ năng`.
 
 ---
 
@@ -115,6 +116,26 @@ Hộp Mini-Log luôn giữ đúng **3 dòng sự kiện mới nhất** (từ tr�
 | `Tạm dừng (#N)` | Đang tạm dừng ở lượt `#N`, thời gian chạy đã đóng băng | Bình thường | Bấm `Tiếp tục` để đánh tiếp hoặc `Dừng ngay` để kết thúc |
 | `Tự dừng: đạt X lượt` / `đạt Y phút` | Đã hoàn thành mốc hẹn giờ / số lượt tự dừng | Hoàn tất | Kiểm tra kết quả farm và nghỉ máy |
 | `Dừng khẩn cấp (Vol-)` | Người dùng bấm phím cứng Giảm âm lượng để ngắt ngay lập tức | Bình thường | An toàn, toàn bộ thao tác đã hủy sạch |
+| `Dọn bộ đệm RAM (trim=...)` / `Cảnh báo thiếu RAM — đã dọn cache` | Android báo thiếu bộ nhớ nền → bot tự giải phóng cache icon catalog để tránh bị LMK giết ngầm | Thông tin | Không cần thao tác; nếu xuất hiện dày đặc nên đóng bớt app nền khác |
+
+### C. Xuất & Đọc Báo Cáo Chẩn Đoán 50 Dòng (`Log 50`)
+Khi mini-log 3 dòng trôi quá nhanh trong lúc đánh quái hoặc cần kiểm tra lại sau nhiều giờ treo máy:
+1. Mở panel nổi → bấm nút **`Log 50`** ở góc dưới bên trái (hoặc **chạm trực tiếp vào khung Mini-Log 3 dòng**).
+2. Toàn bộ báo cáo chẩn đoán tự động copy vào Clipboard theo mẫu:
+   ```text
+   === GenshinBot Diagnostic (50/50 dòng) ===
+   Trạng thái: RUNNING | Chế độ: Bí cảnh (Mavuika)
+   Lượt: 42 | Thời gian: 00:21:14 | Tự dừng: 120 phút
+   Thống kê sự cố: Lag=2 | Retry=1 | Mất Trợ năng=0
+   --- Log gần nhất ---
+   [00:20:41] Bennett Q: Đầy (Màu nguyên tố, S=0.68)
+   [00:20:43] Sang Citlali
+   ...
+   ```
+3. Cách đọc nhanh 3 chỉ số đầu báo cáo:
+   - **`Lag` tăng liên tục (>5 lần/10 phút):** Máy đang quá nhiệt/tụt FPS → hạ đồ họa game xuống Thấp/30FPS.
+   - **`Retry` tăng liên tục:** Có popup/thông báo che màn hình hoặc cử chỉ bị hệ thống gián đoạn.
+   - **`Mất Trợ năng > 0`:** Hãng máy đang siết chạy nền → kiểm tra lại mục Pin = *Không hạn chế* và khóa app trong đa nhiệm.
 
 ---
 
