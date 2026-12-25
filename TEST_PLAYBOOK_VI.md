@@ -1,0 +1,133 @@
+# Sổ Tay Test Tay Trên Điện Thoại & Đọc Mini-Log 3 Dòng (`GenshinBot`)
+
+Tài liệu này hướng dẫn quy trình kiểm thử trực tiếp trên điện thoại Android trước khi treo máy dài (6–8 tiếng) và cách đọc nhanh hộp **Mini-Log 3 dòng** trong menu nổi để bắt lỗi ngay trong game.
+
+---
+
+## 1. Checklist Chuẩn Bị Trước Khi Vào Game
+
+1. **Cấp đủ 3 quyền trong tab `Cài đặt` của app GenshinBot:**
+   - **Overlay (`Hiển thị trên ứng dụng khác`)**: Bắt buộc để hiện bong bóng & menu nổi.
+   - **Trợ năng (`Accessibility -> GenshinBot`)**: Bắt buộc để tự động bấm/giữ/kéo cần di chuyển và nhận phím cứng `Vol-` dừng khẩn cấp.
+   - **Soi màu nút Q (`MediaProjection`)**: Khuyến nghị bật cho chế độ Bí cảnh. Trên **Android 14+**, hộp thoại hệ thống sẽ hỏi chia sẻ 1 ứng dụng hay toàn màn hình → **chọn "Toàn bộ màn hình"** để không bị mất khung hình khi xoay màn hình hoặc đổi cửa sổ.
+2. **Chống hệ thống giết ngầm khi treo 6–8 tiếng:**
+   - Vào *Cài đặt ứng dụng → GenshinBot → Pin*: chọn **Không hạn chế (Unrestricted)**.
+   - Khóa ứng dụng GenshinBot trên màn hình đa nhiệm (Recent Apps) nếu dùng Xiaomi (HyperOS/MIUI), Oppo/Realme (ColorOS), Vivo (OriginOS) hoặc Samsung (tắt *Put unused apps to sleep*).
+3. **Đặt đúng thứ tự đội hình trong game (chế độ Xả nhựa / Bí cảnh):**
+   - **Team Mavuika:** `#1 Mavuika` → `#2 Xilonen` → `#3 Citlali` → `#4 Bennett`.
+   - **Team Flins:** `#1 Flins` → `#2 Ineffa` → `#3 Sucrose` → `#4 Aino`.
+   - Luôn đứng ở nhân vật `#1` trước khi bấm **Bắt đầu**.
+
+---
+
+## 2. Quy Trình Test Tay Trên Điện Thoại (7 Bài Test Thực Chiến)
+
+### Bài 1: Căn chỉnh & kiểm tra kẹp biên 9 nút (16:9, 20:9, 21:9)
+1. Mở Genshin Impact, xoay ngang máy hoàn toàn, vào khu vực có đủ nút chiến đấu.
+2. Mở bong bóng nổi → bấm **`Xem 9 nút`** ở hàng công cụ dưới cùng.
+3. Kiểm tra vị trí 9 chấm tròn (`Cần đi`, `Đánh`, `E`, `Q`, `T.Tác`, `Đ.Cụ`, `S1`, `S2`, `S3`) và nhãn **`Đích kéo`** phía trên nút `Cần đi`.
+4. Nếu lệch (thường gặp trên máy 20:9 hoặc 21:9 có tai thỏ/đục lỗ), bấm **`Chỉnh nút`**, kéo từng chấm vào **đúng tâm** nút trong game rồi bấm **`Lưu`**.
+5. **Tiêu chí ĐẠT:**
+   - Không có nút nào bị trôi ra ngoài mép màn hình.
+   - Mini-log hiện `Đã lưu tọa độ 9 nút`.
+   - Bấm lại `Xem 9 nút` thấy 9 điểm nằm đúng tâm sau khi lưu.
+
+### Bài 2: Test nhận diện màu nút Q ở nhiều mức sáng
+1. Đảm bảo góc trên bên phải panel hiện `Trợ năng OK • Soi Q Bật`. Nếu `Soi Q Tắt`, bấm **`Soi Q`** để cấp quyền.
+2. **Trường hợp 1 (Q chưa đầy — nền tối & nền sáng):** Xả hết nộ nhân vật, xoay camera nhìn nền đá tối và nhìn lên trời sáng, mỗi lần bấm **`Test Q`**.
+   - **Tiêu chí ĐẠT:** Mini-log báo `Test Q: CHƯA (...)`, không báo nhầm `ĐẦY`.
+3. **Trường hợp 2 (Q đã đầy — sáng thường & giảm độ sáng màn hình xuống ~40%):** Nạp đầy nộ nhân vật (thử với nhân vật Hỏa/Lôi/Băng), bấm **`Test Q`**.
+   - **Tiêu chí ĐẠT:** Mini-log báo `Test Q: ĐẦY (Màu nguyên tố / Viền phát sáng / Lõi sáng mạnh) S=... V=...`.
+
+### Bài 3: Test chạy từ cửa bí cảnh & xoay combo Mavuika / Flins
+1. Vào bí cảnh, đứng ngay tại cửa sau khi load xong (nhân vật `#1` đứng sân).
+2. Mở panel → tab **`Xả nhựa`** → bật **`Bật chế độ Bí cảnh`** → chọn **Team Mavuika** (hoặc **Team Flins**).
+3. Bật công tắc **`Chạy từ cửa tới chìa`** → bấm **`Bắt đầu`**.
+4. Quan sát:
+   - Bot chạm đóng popup hướng dẫn (nếu có), kéo `Cần đi` thẳng lên `1850ms`, bấm `T.Tác` 2 lần để mở chìa.
+   - Đánh hết 1 lượt combo: nhân vật đổi đúng thứ tự (`#1 -> #2 -> #4 -> #3 -> #1`) và quay lại `#1` cuối lượt.
+   - Khi xong quái, bot **không** tự nhận thưởng bằng nhựa.
+
+### Bài 4: Test ngắt combo giữa chừng (`Tạm dừng` / `Tiếp tục` / `Dừng ngay` / `Vol-`)
+1. Khi combo Mavuika hoặc Flins đang chạy đến khoảng giữa (VD: đang ở Bennett hoặc Aino):
+   - Chạm bong bóng mở panel → bấm **`Tạm dừng`**.
+   - **Kiểm tra:** Bot ngừng bấm ngay lập tức; bong bóng chuyển viền vàng + hiện ký hiệu `||`; đồng hồ thời gian chạy đứng yên.
+2. Chờ 15 giây, bấm **`Tiếp tục`**.
+   - **Kiểm tra:** Mini-log hiện `Tiếp tục <Team> (bước X/Y)` đúng bước đang dở, **không** tăng nhầm số lượt và **không** nhảy về bước 1 làm lệch nhân vật.
+3. Khi bot đang chạy tiếp, bấm phím cứng **Giảm âm lượng (`Vol-`)** ở cạnh máy.
+   - **Kiểm tra:** Bot dừng hẳn về trạng thái `Đang dừng`, mini-log hiện `Dừng khẩn cấp (Vol-)`.
+
+### Bài 5: Test mất quyền Trợ năng giữa chừng
+1. Cho bot chạy ở chế độ `Skip hội thoại` hoặc `Bí cảnh`.
+2. Vuốt ra màn hình chính → vào *Cài đặt điện thoại → Trợ năng* → **tắt** dịch vụ `GenshinBot`.
+3. Quay lại mở panel nổi:
+   - **Tiêu chí ĐẠT:** Bot **tự động chuyển sang Tạm dừng** ngay tại bước bị ngắt (không bấm loạn ra màn hình Cài đặt), badge trên góc chuyển đỏ `Trợ năng Tắt`, mini-log hiện `Mất Trợ năng — tạm dừng (...)`.
+4. Bật lại Trợ năng cho `GenshinBot`, quay lại game:
+   - **Tiêu chí ĐẠT:** Badge đổi xanh `Trợ năng OK`, mini-log hiện `Trợ năng đã bật lại — bấm Tiếp tục`. Bấm **`Tiếp tục`** để chạy tiếp bình thường.
+
+### Bài 6: Test tụt khung hình (FPS drop / lag spike)
+1. Trong game, hạ cài đặt đồ họa hoặc vừa chạy bot vừa bật quay màn hình/nhiều hiệu ứng nổ để mô phỏng tụt FPS.
+2. Quan sát mini-log khi có khung hình khựng nhẹ:
+   - Nếu cảm ứng bị trễ, mini-log tự ghi `Lag +...ms — giãn nhịp +...ms` để chờ animation kịp chạy xong.
+   - Nếu cử chỉ bị hệ thống hủy giữa chừng, mini-log ghi `Thử lại <tên bước> (CANCELLED)` và bấm lại đúng bước đó 1 lần để giữ đúng nhịp đổi nhân vật.
+
+### Bài 7: Test tự dừng & độ ổn định treo máy dài (1–8 tiếng)
+1. Trong phần **`Tự dừng treo máy`**, chọn thử `5 lượt` hoặc `15p` và cho chạy thực tế để xác nhận bot tự dừng chuẩn xác (`Tự dừng: đạt ...`).
+2. Trước khi treo máy 6–8 tiếng qua đêm:
+   - Chọn mốc `Tự dừng` mong muốn (hoặc `Tắt` nếu muốn chạy liên tục).
+   - Thu gọn panel về dạng bong bóng (khi thu gọn, bot tắt cập nhật text thống kê mỗi 500ms và chỉ dùng buffer soi Q đã thu gọn tối đa 1280px để tiết kiệm RAM/pin).
+   - Theo dõi sau 30–60 phút đầu: không bị văng app, không nóng máy bất thường, nhiệt độ và nhịp combo ổn định.
+
+---
+
+## 3. Cách Đọc Nhanh Trạng Thái Bong Bóng & Mini-Log 3 Dòng
+
+### A. Tín hiệu nhanh trên Bong Bóng & Thanh Tiêu Đề
+| Vị trí | Hiển thị | Ý nghĩa |
+|---|---|---|
+| **Viền + chấm bong bóng** | **Xanh lá** | Bot đang chạy bình thường (`RUNNING`) |
+| **Viền + chấm bong bóng** | **Vàng** kèm chữ **`\|\|`** | Bot đang tạm dừng (`PAUSED`) — có thể do người dùng bấm hoặc tự tạm dừng khi mất Trợ năng / lỗi cảm ứng liên tiếp |
+| **Viền + chấm bong bóng** | **Cam vàng** (không có chữ) | Bot đang nghỉ (`IDLE`) |
+| **Chữ trên bong bóng** | **`12s`**, **`5s`**... | Đếm ngược tới lượt chạy tiếp theo (khi delay ≥ 1.5s, VD: Vương Thụ Chi Duệ) |
+| **Góc trên phải panel** | **`Trợ năng OK • Soi Q Bật`** | Đủ toàn bộ quyền để chạy tối ưu |
+| **Góc trên phải panel** | **`Trợ năng Tắt`** (chữ đỏ) | Dịch vụ Trợ năng chưa bật hoặc vừa bị hệ thống tắt |
+
+### B. Bảng Tra Cứu Mini-Log 3 Dòng (Bắt Lỗi Nhanh Trong Game)
+Hộp Mini-Log luôn giữ đúng **3 dòng sự kiện mới nhất** (từ trên xuống dưới, **dòng dưới cùng là mới nhất**):
+
+| Dòng hiển thị trên Mini-Log | Ý nghĩa | Mức độ | Hành động nhanh trong game |
+|---|---|---|---|
+| `Bắt đầu: <Chế độ / Bí cảnh>` | Phiên chạy mới vừa khởi động sạch từ bước 1 | Bình thường | Không cần làm gì |
+| `Combo <Team> • Lượt #N` | Bắt đầu vòng xoay combo thứ `N` | Bình thường | Theo dõi số lượt đã chạy |
+| `Tiếp tục <Team> (bước X/Y)` | Tiếp tục đúng bước đang dở sau khi `Tạm dừng` | Bình thường | Xác nhận đúng nhân vật đang đứng sân |
+| `Di chuyển tới chìa (1850ms)` / `Mở chìa bí cảnh` | Bot đang kéo cần đi tới chìa và bấm Tương tác mở khiêu chiến | Bình thường | Nếu chạy lệch chìa → vào `Chỉnh nút` chỉnh lại tâm `Cần đi` và `T.Tác` |
+| `<Tên> Q: Đầy (Màu nguyên tố / Viền phát sáng / Lõi sáng mạnh, S=...)` | Soi màu xác nhận nút Q đã đầy → bấm Q và chờ hết hoạt ảnh nộ | Bình thường | Không cần làm gì |
+| `<Tên> Q: Chưa đầy (S=... V=...)` | Nút Q chưa nạp đầy → bot bỏ qua Q, bấm đánh thường fallback rồi chuyển nhân vật | Bình thường | Nếu trong game thấy Q đã đầy mà vẫn báo `Chưa đầy` → mở `Chỉnh nút` kéo chấm `Q` vào đúng tâm nút Q |
+| `<Tên> Q: Bấm thẳng (Soi Q tắt)` | Chưa bật quyền `Soi Q` (hoặc màn hình vừa xoay chưa có frame mới) → bot bấm thẳng Q theo timer mặc định | Cảnh báo nhẹ | Bấm nút `Soi Q` nếu muốn soi trạng thái nộ chính xác |
+| `Test Q: Chưa bật Soi Q` | Bấm `Test Q` khi `ScreenCaptureService` chưa chạy | Cảnh báo nhẹ | Bấm `Soi Q` và chọn chia sẻ **Toàn bộ màn hình** |
+| `Lag +Xms — giãn nhịp +Yms` | Game/máy vừa tụt FPS khiến cử chỉ kéo dài hơn dự kiến `X` ms → bot tự nới nhịp thêm `Y` ms | Cảnh báo nhẹ | Nếu xuất hiện liên tục → hạ đồ họa game xuống Thấp/30FPS hoặc tháo ốp cho mát máy |
+| `Thử lại <Bước> (CANCELLED)` / `(TIMED_OUT)` / `(DISPATCH_FAILED)` | Một thao tác chạm/giữ bị game giật, hộp thoại hệ thống che hoặc chậm phản hồi → bot tự bấm lại bước đó 1 lần | Cảnh báo | Kiểm tra xem có thông báo pin yếu / tin nhắn nổi che màn hình không |
+| `Bỏ qua <Bước> (...)` | Bước đó lỗi cả ở lần thử lại → bot bỏ qua để không kẹt vòng lặp | Cảnh báo | Nếu hay xảy ra ở bước đổi nhân vật (`S1`/`S3`) → kiểm tra lại tọa độ 9 nút |
+| `Lỗi cảm ứng liên tiếp (4) — tự tạm dừng` | 4 cử chỉ liên tiếp thất bại hoặc quá thời gian chờ → bot tự tạm dừng an toàn | **Lỗi cần xử lý** | Đóng mọi popup hệ thống / kiểm tra Trợ năng có bị treo không → bấm `Tiếp tục` hoặc tắt/bật lại Trợ năng |
+| `Mất Trợ năng — tạm dừng (X/Y)` | Quyền Trợ năng bị tắt hoặc hệ thống kill ngầm giữa combo ở bước `X/Y` | **Lỗi cần xử lý** | Vào Cài đặt bật lại Trợ năng `GenshinBot` + tắt tối ưu pin, quay lại game bấm `Tiếp tục` |
+| `Trợ năng đã bật lại — bấm Tiếp tục` | Dịch vụ Trợ năng đã kết nối lại thành công sau khi mất kết nối | Sẵn sàng | Quay vào màn hình game rồi bấm `Tiếp tục` |
+| `Chưa bật Trợ năng — vào app bật bước 2` | Bấm chạy khi chưa cấp quyền Trợ năng | **Lỗi cần xử lý** | Mở app GenshinBot → tab `Cài đặt` → mục `2. Dịch vụ Trợ năng` |
+| `Tạm dừng (#N)` | Đang tạm dừng ở lượt `#N`, thời gian chạy đã đóng băng | Bình thường | Bấm `Tiếp tục` để đánh tiếp hoặc `Dừng ngay` để kết thúc |
+| `Tự dừng: đạt X lượt` / `đạt Y phút` | Đã hoàn thành mốc hẹn giờ / số lượt tự dừng | Hoàn tất | Kiểm tra kết quả farm và nghỉ máy |
+| `Dừng khẩn cấp (Vol-)` | Người dùng bấm phím cứng Giảm âm lượng để ngắt ngay lập tức | Bình thường | An toàn, toàn bộ thao tác đã hủy sạch |
+
+---
+
+## 4. Chẩn Đoán Nhanh 30 Giây Khi Gặp Sự Cố
+
+1. **Bot bấm lệch nút hoặc không đổi được nhân vật:**
+   - Mở `Xem 9 nút` ngay trong màn hình chiến đấu (khi máy đang xoay ngang).
+   - Chú ý trên máy **20:9 / 21:9**, vị trí nút `S1/S2/S3`, `Q`, `E`, `Đánh` bị đẩy vào trong do tai thỏ → dùng **`Chỉnh nút`** kéo lại đúng tâm rồi bấm **`Lưu`**.
+2. **Nút Q đầy nhưng mini-log cứ báo `Chưa đầy (S=0.05 V=0.40)`:**
+   - Giá trị `S` (độ bão hòa màu) quá thấp chứng tỏ chấm `Q` đang đặt lệch ra nền xám xung quanh nút Q → dùng `Chỉnh nút` chỉnh chấm `Q` vào chính giữa biểu tượng nguyên tố và kiểm tra lại bằng **`Test Q`**.
+3. **Combo đang chạy bỗng đứng im và bong bóng hiện `||`:**
+   - Mở panel đọc dòng cuối trong Mini-Log:
+     - Nếu là `Mất Trợ năng` → bật lại Trợ năng & khóa app đa nhiệm.
+     - Nếu là `Lỗi cảm ứng liên tiếp (4)` → kiểm tra xem máy có bị đơ khung hình, khóa màn hình, hoặc hiện thông báo pin yếu đè lên game không.
+4. **Muốn dừng ngay lập tức khi bot đang thao tác liên tục:**
+   - Bấm nút cứng **Giảm âm lượng (`Vol-`)** — không cần cố chạm vào bong bóng trên màn hình.

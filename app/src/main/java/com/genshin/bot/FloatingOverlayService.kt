@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.Gravity
@@ -65,17 +66,24 @@ class FloatingOverlayService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val session = BotSessionController(maxLogLines = 3)
+    private val comboEngine = ComboExecutionEngine(session)
+    private val macroFrameDropGuard = FrameDropGuard()
 
     @Volatile
     private var runningResinMode = false
+    @Volatile
+    private var isServiceDestroyed = false
     private var expanded = false
     private var overlayMode = OverlayMode.NONE
     private var runToken = 0
+    private var pausedMacroStepIndex = 0
+    private var pausedMacroByAccLoss = false
     private var nextRunAtMs = 0L
+    private var lastDisplayedCooldownLabel: String? = null
     private var suppressSwitchEvents = false
     private var currentMode = MacroMode.DIALOG_SKIP
     private var selectedSection = MacroSection.entries.first()
-    private var uiAlphaPercent = 95
+    private var uiAlphaPercent = OverlayPrefsState.DEFAULT_PANEL_ALPHA
 
     private var resinEnabled = false
     private var selectedResinTeam: ResinTeam? = null
@@ -88,6 +96,8 @@ class FloatingOverlayService : Service() {
     private lateinit var bubbleParams: WindowManager.LayoutParams
     private lateinit var panelParams: WindowManager.LayoutParams
 
+    private fun nowMs(): Long = SystemClock.elapsedRealtime()
+
     private enum class OverlayMode {
         NONE,
         PREVIEW,
@@ -96,11 +106,11 @@ class FloatingOverlayService : Service() {
 
     private val uiTickRunnable = object : Runnable {
         override fun run() {
-            if (!session.isActive) {
+            if (isServiceDestroyed || !session.isActive) {
                 updateCooldownUi(0)
                 return
             }
-            val now = System.currentTimeMillis()
+            val now = nowMs()
             if (session.isRunning) {
                 val autoStopReason = session.checkAutoStop(now)
                 if (autoStopReason != null) {
@@ -112,7 +122,9 @@ class FloatingOverlayService : Service() {
             val remainMs = if (session.isRunning) nextRunAtMs - now else 0L
             val sec = if (remainMs > 200L) ceil(remainMs / 1000.0).toInt() else 0
             updateCooldownUi(sec)
-            updateStatsUi()
+            if (expanded) {
+                updateStatsUi()
+            }
             handler.postDelayed(this, 500L)
         }
     }
@@ -120,18 +132,18 @@ class FloatingOverlayService : Service() {
     // ==================== MACRO EXECUTION ====================
     private fun scheduleLoop(token: Int, delayMs: Long = 0L) {
         if (delayMs >= 1500L) {
-            nextRunAtMs = System.currentTimeMillis() + delayMs
+            nextRunAtMs = nowMs() + delayMs
         } else {
             nextRunAtMs = 0L
             updateCooldownUi(0)
         }
 
         handler.postDelayed({
-            if (!session.isRunning || runningResinMode || token != runToken) return@postDelayed
+            if (isServiceDestroyed || !session.isRunning || runningResinMode || token != runToken) return@postDelayed
             nextRunAtMs = 0L
             updateCooldownUi(0)
 
-            val now = System.currentTimeMillis()
+            val now = nowMs()
             val stopReason = session.checkAutoStop(now)
             if (stopReason != null) {
                 stopBot(stopReason)
@@ -139,10 +151,8 @@ class FloatingOverlayService : Service() {
                 return@postDelayed
             }
 
-            val service = BotAccessibilityService.instance
-            if (service == null) {
-                logAndRefresh("Thiếu Trợ năng — đang chờ bật lại")
-                scheduleLoop(token, 1000L)
+            if (BotAccessibilityService.instance == null) {
+                pauseForAccessibilityLoss()
                 return@postDelayed
             }
 
@@ -152,45 +162,81 @@ class FloatingOverlayService : Service() {
                 return@postDelayed
             }
 
-            val count = session.recordLoop()
-            logAndRefresh("${currentMode.label} • Lượt #$count")
+            val startIndex = if (pausedMacroStepIndex in steps.indices) pausedMacroStepIndex else 0
+            if (startIndex == 0) {
+                val count = session.recordLoop()
+                logAndRefresh("${currentMode.label} • Lượt #$count")
+            } else {
+                logAndRefresh("Tiếp tục ${currentMode.label} (bước ${startIndex + 1}/${steps.size})")
+            }
 
-            runSteps(service, steps, 0, token) {
-                if (session.isRunning && !runningResinMode && token == runToken) {
-                    val afterStop = session.checkAutoStop(System.currentTimeMillis())
-                    if (afterStop != null) {
-                        stopBot(afterStop)
-                        Toast.makeText(this, afterStop, Toast.LENGTH_SHORT).show()
-                    } else {
-                        val nextDelay = (currentMode.loopDelayMs + Random.nextLong(0L, 220L))
-                            .coerceAtLeast(100L)
-                        scheduleLoop(token, nextDelay)
-                    }
+            runSteps(steps, startIndex, token) {
+                if (isServiceDestroyed || !session.isRunning || runningResinMode || token != runToken) return@runSteps
+                pausedMacroStepIndex = 0
+                val afterStop = session.checkAutoStop(nowMs())
+                if (afterStop != null) {
+                    stopBot(afterStop)
+                    Toast.makeText(this, afterStop, Toast.LENGTH_SHORT).show()
+                } else {
+                    val nextDelay = (currentMode.loopDelayMs + Random.nextLong(0L, 220L))
+                        .coerceAtLeast(100L)
+                    scheduleLoop(token, nextDelay)
                 }
             }
         }, delayMs)
     }
 
     private fun runSteps(
-        service: BotAccessibilityService,
         steps: List<TapStep>,
         index: Int,
         token: Int,
         onFinished: () -> Unit
     ) {
-        if (!session.isRunning || runningResinMode || token != runToken || index >= steps.size) {
+        if (isServiceDestroyed || !session.isRunning || runningResinMode || token != runToken) {
+            return
+        }
+        if (index >= steps.size) {
+            pausedMacroStepIndex = 0
             onFinished()
             return
         }
+        val service = BotAccessibilityService.instance
+        if (service == null) {
+            pausedMacroStepIndex = index
+            pauseForAccessibilityLoss()
+            return
+        }
+        pausedMacroStepIndex = index
         val step = steps[index]
-        service.tapPercent(step.xPct, step.yPct) {
-            if (!session.isRunning || runningResinMode || token != runToken) return@tapPercent
+        service.tapPercent(step.xPct, step.yPct) { outcome, elapsedMs ->
+            if (isServiceDestroyed || !session.isRunning || runningResinMode || token != runToken) return@tapPercent
             val halfJitter = (step.jitterMs / 2L).coerceAtLeast(0L)
             val jitter = if (halfJitter > 0L) Random.nextLong(-halfJitter, halfJitter + 1L) else 0L
-            val wait = (step.delayMs + jitter).coerceAtLeast(80L)
+            val baseWait = (step.delayMs + jitter).coerceAtLeast(80L)
+            val timing = macroFrameDropGuard.onGestureResult(
+                stepName = "${currentMode.label}#${index + 1}",
+                outcome = outcome,
+                expectedGestureMs = EXPECTED_TAP_MS,
+                actualElapsedMs = elapsedMs,
+                baseDelayMs = baseWait
+            )
+            if (timing.logMessage != null) {
+                logAndRefresh(timing.logMessage)
+            }
+            if (timing.pauseDueToFailures) {
+                runToken++
+                handler.removeCallbacksAndMessages(null)
+                nextRunAtMs = 0L
+                session.pause(nowMs())
+                updateCooldownUi(0)
+                refreshPanelInfo()
+                return@tapPercent
+            }
+            val nextIdx = if (timing.retrySameStep) index else index + 1
+            pausedMacroStepIndex = if (nextIdx < steps.size) nextIdx else 0
             handler.postDelayed({
-                runSteps(service, steps, index + 1, token, onFinished)
-            }, wait)
+                runSteps(steps, nextIdx, token, onFinished)
+            }, timing.nextDelayMs)
         }
     }
 
@@ -201,13 +247,14 @@ class FloatingOverlayService : Service() {
         }
 
         runningResinMode = true
+        pausedMacroByAccLoss = false
+        pausedMacroStepIndex = 0
         selectedResinTeam = team
         saveResinTeamPref(team)
         nextRunAtMs = 0L
-        runToken++
-        val token = runToken
         handler.removeCallbacksAndMessages(null)
-        session.start(System.currentTimeMillis(), "Bí cảnh (${team.displayName})")
+        val token = comboEngine.startCombo(team, nowMs())
+        runToken = token
 
         suppressSwitchEvents = true
         modeSwitches.values.forEach { it.isChecked = false }
@@ -225,36 +272,54 @@ class FloatingOverlayService : Service() {
         handler.post(uiTickRunnable)
 
         handler.postDelayed({
-            if (!session.isRunning || !runningResinMode || token != runToken) return@postDelayed
-            val service = BotAccessibilityService.instance
-            if (service == null) {
-                stopBot("Mất kết nối Trợ năng")
+            if (isServiceDestroyed || !session.isRunning || !runningResinMode || token != comboEngine.runToken) {
                 return@postDelayed
             }
-            runOpenKeyThenCombo(service, team, moveDuration, token)
+            if (BotAccessibilityService.instance == null) {
+                pauseForAccessibilityLoss()
+                return@postDelayed
+            }
+            runOpenKeyThenCombo(team, moveDuration, token)
         }, 400L)
     }
 
     private fun runOpenKeyThenCombo(
-        service: BotAccessibilityService,
         team: ResinTeam,
         moveDuration: Long,
         token: Int
     ) {
-        if (!session.isRunning || !runningResinMode || token != runToken) return
+        if (isServiceDestroyed || !session.isRunning || !runningResinMode || token != comboEngine.runToken) return
 
         val afterMove: () -> Unit = {
-            if (session.isRunning && runningResinMode && token == runToken) {
+            if (!isServiceDestroyed && session.isRunning && runningResinMode && token == comboEngine.runToken) {
                 logAndRefresh("Mở chìa bí cảnh")
                 handler.postDelayed({
-                    if (!session.isRunning || !runningResinMode || token != runToken) return@postDelayed
+                    if (isServiceDestroyed || !session.isRunning || !runningResinMode || token != comboEngine.runToken) {
+                        return@postDelayed
+                    }
+                    val svc1 = BotAccessibilityService.instance
+                    if (svc1 == null) {
+                        pauseForAccessibilityLoss()
+                        return@postDelayed
+                    }
                     val (ix, iy) = ButtonCoordsStore.get(this, BotButton.INTERACT)
-                    service.tapPercent(ix, iy) {
-                        if (!session.isRunning || !runningResinMode || token != runToken) return@tapPercent
+                    svc1.tapPercent(ix, iy) { _, _ ->
+                        if (isServiceDestroyed || !session.isRunning || !runningResinMode || token != comboEngine.runToken) {
+                            return@tapPercent
+                        }
                         handler.postDelayed({
-                            if (!session.isRunning || !runningResinMode || token != runToken) return@postDelayed
-                            service.tapPercent(ix, iy) {
-                                if (!session.isRunning || !runningResinMode || token != runToken) return@tapPercent
+                            if (isServiceDestroyed || !session.isRunning || !runningResinMode || token != comboEngine.runToken) {
+                                return@postDelayed
+                            }
+                            val svc2 = BotAccessibilityService.instance
+                            if (svc2 == null) {
+                                pauseForAccessibilityLoss()
+                                return@postDelayed
+                            }
+                            svc2.tapPercent(ix, iy) { _, _ ->
+                                if (isServiceDestroyed || !session.isRunning || !runningResinMode || token != comboEngine.runToken) {
+                                    return@tapPercent
+                                }
                                 scheduleResinLoop(team, token, ResinDomainConfig.AFTER_KEY_TAP_WAIT_MS)
                             }
                         }, 260L)
@@ -264,12 +329,15 @@ class FloatingOverlayService : Service() {
         }
 
         val doMove: () -> Unit = {
-            if (session.isRunning && runningResinMode && token == runToken) {
-                if (moveDuration > 0L) {
+            if (!isServiceDestroyed && session.isRunning && runningResinMode && token == comboEngine.runToken) {
+                val svc = BotAccessibilityService.instance
+                if (svc == null) {
+                    pauseForAccessibilityLoss()
+                } else if (moveDuration > 0L) {
                     val (jx, jy) = ButtonCoordsStore.get(this, BotButton.JOYSTICK)
                     val (endX, endY) = ResinDomainConfig.computeJoystickDragTarget(jx, jy)
                     logAndRefresh("Di chuyển tới chìa (${moveDuration}ms)")
-                    service.dragAndHoldPercent(
+                    svc.dragAndHoldPercent(
                         startXPct = jx,
                         startYPct = jy,
                         endXPct = endX,
@@ -277,8 +345,8 @@ class FloatingOverlayService : Service() {
                         holdMs = moveDuration,
                         dragMs = 140L,
                         jitterPx = 0,
-                        shouldContinue = { session.isRunning && runningResinMode && token == runToken }
-                    ) { afterMove() }
+                        shouldContinue = { !isServiceDestroyed && session.isRunning && runningResinMode && token == comboEngine.runToken }
+                    ) { _, _ -> afterMove() }
                 } else {
                     afterMove()
                 }
@@ -286,12 +354,19 @@ class FloatingOverlayService : Service() {
         }
 
         if (moveDuration >= ResinDomainConfig.DOOR_TO_KEY_MS) {
-            service.tapPercent(
+            val svc = BotAccessibilityService.instance
+            if (svc == null) {
+                pauseForAccessibilityLoss()
+                return
+            }
+            svc.tapPercent(
                 ResinDomainConfig.DISMISS_POPUP_X,
                 ResinDomainConfig.DISMISS_POPUP_Y,
                 jitterPx = 4
-            ) {
-                if (!session.isRunning || !runningResinMode || token != runToken) return@tapPercent
+            ) { _, _ ->
+                if (isServiceDestroyed || !session.isRunning || !runningResinMode || token != comboEngine.runToken) {
+                    return@tapPercent
+                }
                 handler.postDelayed({ doMove() }, 320L)
             }
         } else {
@@ -301,102 +376,170 @@ class FloatingOverlayService : Service() {
 
     private fun scheduleResinLoop(team: ResinTeam, token: Int, delayMs: Long = 0L) {
         handler.postDelayed({
-            if (!session.isRunning || !runningResinMode || token != runToken) return@postDelayed
-            val now = System.currentTimeMillis()
-            val stopReason = session.checkAutoStop(now)
-            if (stopReason != null) {
-                stopBot(stopReason)
-                Toast.makeText(this, stopReason, Toast.LENGTH_SHORT).show()
-                return@postDelayed
-            }
-
-            val service = BotAccessibilityService.instance
-            if (service == null) {
-                logAndRefresh("Thiếu Trợ năng — đang chờ bật lại")
-                scheduleResinLoop(team, token, 1000L)
-                return@postDelayed
-            }
-            val steps = ResinDomainConfig.getCombo(team)
-            if (steps.isEmpty()) {
-                stopBot("Combo team ${team.displayName} trống")
-                return@postDelayed
-            }
-            val count = session.recordLoop()
-            logAndRefresh("Combo ${team.displayName} • Lượt #$count")
-
-            runResinSteps(service, steps, 0, token) {
-                if (session.isRunning && runningResinMode && token == runToken) {
-                    val afterStop = session.checkAutoStop(System.currentTimeMillis())
-                    if (afterStop != null) {
-                        stopBot(afterStop)
-                        Toast.makeText(this, afterStop, Toast.LENGTH_SHORT).show()
+            if (isServiceDestroyed || !runningResinMode) return@postDelayed
+            when (val decision = comboEngine.beginLoop(token, nowMs(), BotAccessibilityService.instance != null)) {
+                is LoopStartDecision.Ignored -> return@postDelayed
+                is LoopStartDecision.AutoStopped -> {
+                    onComboEngineStopped(decision.reason, showToast = true)
+                    return@postDelayed
+                }
+                is LoopStartDecision.PausedForAccessibility -> {
+                    onEngineAutoPaused()
+                    return@postDelayed
+                }
+                is LoopStartDecision.Proceed -> {
+                    if (decision.isResumingMidLoop) {
+                        logAndRefresh("Tiếp tục ${team.displayName} (bước ${decision.stepIndex + 1}/${comboEngine.steps.size})")
                     } else {
-                        val nextDelay = (ResinDomainConfig.LOOP_COOLDOWN_MS + Random.nextLong(0L, 180L))
-                            .coerceAtLeast(150L)
-                        scheduleResinLoop(team, token, nextDelay)
+                        logAndRefresh("Combo ${team.displayName} • Lượt #${decision.loopNumber}")
                     }
+                    runResinSteps(team, token)
                 }
             }
         }, delayMs)
     }
 
-    private fun runResinSteps(
-        service: BotAccessibilityService,
-        steps: List<ResinAction>,
-        index: Int,
-        token: Int,
-        onFinished: () -> Unit
-    ) {
-        if (!session.isRunning || !runningResinMode || token != runToken || index >= steps.size) {
-            onFinished()
-            return
-        }
-        val step = steps[index]
-        val (xPct, yPct) = ButtonCoordsStore.get(this, step.button)
-        val advance: (Long) -> Unit = { baseWait ->
-            if (session.isRunning && runningResinMode && token == runToken) {
-                val halfJitter = (step.jitterMs / 2L).coerceAtLeast(0L)
-                val jitter = if (halfJitter > 0L) Random.nextLong(-halfJitter, halfJitter + 1L) else 0L
-                val wait = (baseWait + jitter).coerceAtLeast(80L)
-                handler.postDelayed({
-                    runResinSteps(service, steps, index + 1, token, onFinished)
-                }, wait)
+    private fun runResinSteps(team: ResinTeam, token: Int) {
+        if (isServiceDestroyed || !runningResinMode) return
+        val decision = comboEngine.nextAction(token, nowMs(), BotAccessibilityService.instance != null)
+        when (decision) {
+            is StepDispatchDecision.Ignored -> return
+            is StepDispatchDecision.PausedForAccessibility -> {
+                onEngineAutoPaused()
+                return
             }
-        }
+            is StepDispatchDecision.LoopCompleted -> {
+                val nextDelay = (ResinDomainConfig.LOOP_COOLDOWN_MS + Random.nextLong(0L, 180L))
+                    .coerceAtLeast(150L)
+                scheduleResinLoop(team, token, nextDelay)
+                return
+            }
+            is StepDispatchDecision.Execute -> {
+                val service = BotAccessibilityService.instance
+                if (service == null) {
+                    comboEngine.onAccessibilityLost(nowMs())
+                    onEngineAutoPaused()
+                    return
+                }
+                val step = decision.action
+                val (xPct, yPct) = ButtonCoordsStore.get(this, step.button)
+                val completeStep: (GestureOutcome, Long, Long, Long) -> Unit = { outcome, expectedMs, elapsedMs, baseWait ->
+                    if (!isServiceDestroyed && runningResinMode) {
+                        val halfJitter = (step.jitterMs / 2L).coerceAtLeast(0L)
+                        val jitter = if (halfJitter > 0L) Random.nextLong(-halfJitter, halfJitter + 1L) else 0L
+                        val waitWithJitter = (baseWait + jitter).coerceAtLeast(80L)
+                        val loopCooldown = (ResinDomainConfig.LOOP_COOLDOWN_MS + Random.nextLong(0L, 180L))
+                            .coerceAtLeast(150L)
+                        when (val adv = comboEngine.onStepFinished(
+                            token = token,
+                            outcome = outcome,
+                            expectedGestureMs = expectedMs,
+                            actualElapsedMs = elapsedMs,
+                            baseDelayMs = waitWithJitter,
+                            nowMs = nowMs(),
+                            loopCooldownMs = loopCooldown
+                        )) {
+                            is StepAdvanceDecision.Ignored -> Unit
+                            is StepAdvanceDecision.AutoPaused -> onEngineAutoPaused()
+                            is StepAdvanceDecision.AutoStopped -> onComboEngineStopped(adv.reason, showToast = true)
+                            is StepAdvanceDecision.WaitThenNextStep -> {
+                                refreshPanelInfo()
+                                handler.postDelayed({ runResinSteps(team, token) }, adv.delayMs)
+                            }
+                            is StepAdvanceDecision.WaitThenNextLoop -> {
+                                refreshPanelInfo()
+                                scheduleResinLoop(team, token, adv.delayMs)
+                            }
+                        }
+                    }
+                }
 
-        when (step.type) {
-            ResinActionType.HOLD -> {
-                logAndRefresh("${step.name} (${step.holdMs}ms)")
-                service.holdPercent(xPct, yPct, step.holdMs.coerceAtLeast(200L)) {
-                    advance(step.delayMs)
+                when (step.type) {
+                    ResinActionType.HOLD -> {
+                        val safeHoldMs = step.holdMs.coerceAtLeast(200L)
+                        logAndRefresh("${step.name} (${safeHoldMs}ms)")
+                        service.holdPercent(xPct, yPct, safeHoldMs) { outcome, elapsedMs ->
+                            completeStep(outcome, safeHoldMs, elapsedMs, step.delayMs)
+                        }
+                    }
+                    ResinActionType.CHECK_BURST_Q -> {
+                        val burstStatus = ScreenCaptureService.instance?.inspectBurst(xPct, yPct)
+                        when {
+                            burstStatus?.ready == true -> {
+                                logAndRefresh(
+                                    "${step.name}: Đầy (${burstStatus.reason}, S=${"%.2f".format(burstStatus.avgRingSat)})"
+                                )
+                                service.tapPercent(xPct, yPct) { outcome, elapsedMs ->
+                                    completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.burstWaitMs)
+                                }
+                            }
+                            burstStatus == null -> {
+                                logAndRefresh("${step.name}: Bấm thẳng (Soi Q tắt)")
+                                service.tapPercent(xPct, yPct) { outcome, elapsedMs ->
+                                    completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.delayMs)
+                                }
+                            }
+                            else -> {
+                                logAndRefresh(
+                                    "${step.name}: Chưa đầy (S=${"%.2f".format(burstStatus.avgRingSat)} V=${"%.2f".format(burstStatus.avgRingVal)})"
+                                )
+                                val (fx, fy) = ButtonCoordsStore.get(this, step.fallbackButton)
+                                service.tapPercent(fx, fy) { outcome, elapsedMs ->
+                                    completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.fallbackWaitMs)
+                                }
+                            }
+                        }
+                    }
+                    ResinActionType.TAP -> {
+                        logAndRefresh(step.name)
+                        service.tapPercent(xPct, yPct) { outcome, elapsedMs ->
+                            completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.delayMs)
+                        }
+                    }
                 }
             }
-            ResinActionType.CHECK_BURST_Q -> {
-                val burstStatus = ScreenCaptureService.instance?.inspectBurst(xPct, yPct)
-                when {
-                    burstStatus?.ready == true -> {
-                        logAndRefresh(
-                            "${step.name}: Đầy (${burstStatus.reason}, S=${"%.2f".format(burstStatus.avgRingSat)})"
-                        )
-                        service.tapPercent(xPct, yPct) { advance(step.burstWaitMs) }
-                    }
-                    burstStatus == null -> {
-                        logAndRefresh("${step.name}: Bấm thẳng (Soi Q tắt)")
-                        service.tapPercent(xPct, yPct) { advance(step.delayMs) }
-                    }
-                    else -> {
-                        logAndRefresh(
-                            "${step.name}: Chưa đầy (S=${"%.2f".format(burstStatus.avgRingSat)} V=${"%.2f".format(burstStatus.avgRingVal)})"
-                        )
-                        val (fx, fy) = ButtonCoordsStore.get(this, step.fallbackButton)
-                        service.tapPercent(fx, fy) { advance(step.fallbackWaitMs) }
-                    }
-                }
+        }
+    }
+
+    private fun pauseForAccessibilityLoss() {
+        handler.removeCallbacksAndMessages(null)
+        nextRunAtMs = 0L
+        if (runningResinMode) {
+            if (comboEngine.onAccessibilityLost(nowMs())) {
+                onEngineAutoPaused()
             }
-            ResinActionType.TAP -> {
-                logAndRefresh(step.name)
-                service.tapPercent(xPct, yPct) { advance(step.delayMs) }
+        } else if (session.isRunning) {
+            runToken++
+            pausedMacroByAccLoss = true
+            session.pause(nowMs())
+            session.appendLog("Mất Trợ năng — tạm dừng (bước ${pausedMacroStepIndex + 1})")
+            updateCooldownUi(0)
+            refreshPanelInfo()
+        }
+    }
+
+    private fun onEngineAutoPaused() {
+        handler.removeCallbacksAndMessages(null)
+        runToken = comboEngine.runToken
+        nextRunAtMs = 0L
+        updateCooldownUi(0)
+        refreshPanelInfo()
+    }
+
+    private fun onComboEngineStopped(reason: String, showToast: Boolean) {
+        runningResinMode = false
+        nextRunAtMs = 0L
+        runToken = comboEngine.runToken
+        handler.removeCallbacksAndMessages(null)
+        updateCooldownUi(0)
+        if (selectedSection == MacroSection.RESIN_FARM && ::rightContentContainer.isInitialized) {
+            rightContentContainer.post {
+                if (!isServiceDestroyed) rebuildRightContent(resources.displayMetrics.density)
             }
+        }
+        refreshPanelInfo()
+        if (showToast) {
+            Toast.makeText(this, reason, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -411,10 +554,36 @@ class FloatingOverlayService : Service() {
                 false
             } else {
                 handler.post {
-                    stopBot("Dừng khẩn cấp (Vol-)")
-                    Toast.makeText(this, "GenshinBot: Đã dừng khẩn cấp", Toast.LENGTH_SHORT).show()
+                    if (!isServiceDestroyed) {
+                        stopBot("Dừng khẩn cấp (Vol-)")
+                        Toast.makeText(this, "GenshinBot: Đã dừng khẩn cấp", Toast.LENGTH_SHORT).show()
+                    }
                 }
                 true
+            }
+        }
+        BotAccessibilityService.onServiceDisconnected = {
+            handler.post {
+                if (!isServiceDestroyed) {
+                    if (session.isRunning) {
+                        pauseForAccessibilityLoss()
+                    } else {
+                        refreshPanelInfo()
+                    }
+                }
+            }
+        }
+        BotAccessibilityService.onServiceReconnected = {
+            handler.post {
+                if (!isServiceDestroyed) {
+                    if (runningResinMode) {
+                        comboEngine.onAccessibilityRestored()
+                    } else if (session.isPaused && pausedMacroByAccLoss) {
+                        pausedMacroByAccLoss = false
+                        session.appendLog("Trợ năng đã bật lại — bấm Tiếp tục")
+                    }
+                    refreshPanelInfo()
+                }
             }
         }
         if (!::bubbleContainer.isInitialized) {
@@ -433,30 +602,64 @@ class FloatingOverlayService : Service() {
 
     private fun loadSavedPrefs() {
         val prefs = getSharedPreferences(PREFS_OVERLAY, MODE_PRIVATE)
-        uiAlphaPercent = prefs.getInt(KEY_PANEL_ALPHA, 95).coerceIn(25, 100)
-        resinFirstGuideDismissed = prefs.getBoolean(KEY_RESIN_GUIDE_DISMISSED, false)
-        val savedLoops = prefs.getInt(KEY_AUTO_STOP_LOOPS, 0).coerceAtLeast(0)
-        val savedMins = prefs.getInt(KEY_AUTO_STOP_MINUTES, 0).coerceAtLeast(0)
-        session.autoStopConfig = AutoStopConfig(savedLoops, savedMins)
-        val savedTeam = prefs.getString(KEY_RESIN_TEAM, null)
-        if (!savedTeam.isNullOrBlank()) {
-            selectedResinTeam = runCatching { ResinTeam.valueOf(savedTeam) }.getOrNull()
-        }
+        val loaded = OverlayPrefsStore.load(prefs)
+        uiAlphaPercent = loaded.panelAlpha
+        resinFirstGuideDismissed = loaded.resinGuideDismissed
+        session.autoStopConfig = loaded.autoStopConfig
+        selectedResinTeam = loaded.selectedResinTeam
     }
 
     private fun saveAutoStopPrefs() {
         getSharedPreferences(PREFS_OVERLAY, MODE_PRIVATE)
             .edit()
-            .putInt(KEY_AUTO_STOP_LOOPS, session.autoStopConfig.safeMaxLoops)
-            .putInt(KEY_AUTO_STOP_MINUTES, session.autoStopConfig.safeMaxMinutes)
+            .putInt(OverlayPrefsStore.KEY_AUTO_STOP_LOOPS, session.autoStopConfig.safeMaxLoops)
+            .putInt(OverlayPrefsStore.KEY_AUTO_STOP_MINUTES, session.autoStopConfig.safeMaxMinutes)
             .apply()
     }
 
     private fun saveResinTeamPref(team: ResinTeam?) {
         getSharedPreferences(PREFS_OVERLAY, MODE_PRIVATE)
             .edit()
-            .putString(KEY_RESIN_TEAM, team?.name ?: "")
+            .putString(OverlayPrefsStore.KEY_RESIN_TEAM, team?.name ?: "")
             .apply()
+    }
+
+    private fun computeInSampleSize(srcW: Int, srcH: Int, maxSide: Int): Int {
+        var sample = 1
+        val longEdge = maxOf(srcW, srcH)
+        while (longEdge / (sample * 2) >= maxSide) {
+            sample *= 2
+        }
+        return sample.coerceAtLeast(1)
+    }
+
+    private fun decodeDownsampledAsset(assetName: String, maxSide: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        assets.open(assetName).use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxSide)
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return assets.open(assetName).use { BitmapFactory.decodeStream(it, null, opts) }
+    }
+
+    private fun decodeDownsampledFile(file: File, maxSide: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxSide)
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeFile(file.absolutePath, opts)
+    }
+
+    private fun recycleDrawableIfBitmap(drawable: Drawable?) {
+        val bmp = (drawable as? BitmapDrawable)?.bitmap ?: return
+        if (!bmp.isRecycled) {
+            runCatching { bmp.recycle() }
+        }
     }
 
     private fun loadBubbleBitmap(): Bitmap? {
@@ -469,9 +672,8 @@ class FloatingOverlayService : Service() {
             "bubble_small.jpeg"
         )
         for (name in candidates) {
-            runCatching {
-                assets.open(name).use { return BitmapFactory.decodeStream(it) }
-            }
+            val bmp = runCatching { decodeDownsampledAsset(name, MAX_BUBBLE_BITMAP_PX) }.getOrNull()
+            if (bmp != null) return bmp
         }
         return null
     }
@@ -487,9 +689,8 @@ class FloatingOverlayService : Service() {
                         ImageDecoder.OnHeaderDecodedListener { decoder, info, _ ->
                             val w = info.size.width
                             val h = info.size.height
-                            val maxSide = 1280
-                            if (w > maxSide || h > maxSide) {
-                                val scale = maxSide.toFloat() / maxOf(w, h).toFloat()
+                            if (w > MAX_PANEL_BG_PX || h > MAX_PANEL_BG_PX) {
+                                val scale = MAX_PANEL_BG_PX.toFloat() / maxOf(w, h).toFloat()
                                 decoder.setTargetSize(
                                     (w * scale).toInt().coerceAtLeast(1),
                                     (h * scale).toInt().coerceAtLeast(1)
@@ -498,7 +699,7 @@ class FloatingOverlayService : Service() {
                         }
                     )
                 } else {
-                    val bmp = BitmapFactory.decodeFile(customFile.absolutePath)
+                    val bmp = decodeDownsampledFile(customFile, MAX_PANEL_BG_PX)
                     if (bmp != null) return BitmapDrawable(resources, bmp)
                 }
             }
@@ -516,12 +717,23 @@ class FloatingOverlayService : Service() {
         for (name in candidates) {
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    return ImageDecoder.decodeDrawable(ImageDecoder.createSource(assets, name))
+                    return ImageDecoder.decodeDrawable(
+                        ImageDecoder.createSource(assets, name),
+                        ImageDecoder.OnHeaderDecodedListener { decoder, info, _ ->
+                            val w = info.size.width
+                            val h = info.size.height
+                            if (w > MAX_PANEL_BG_PX || h > MAX_PANEL_BG_PX) {
+                                val scale = MAX_PANEL_BG_PX.toFloat() / maxOf(w, h).toFloat()
+                                decoder.setTargetSize(
+                                    (w * scale).toInt().coerceAtLeast(1),
+                                    (h * scale).toInt().coerceAtLeast(1)
+                                )
+                            }
+                        }
+                    )
                 } else {
-                    assets.open(name).use {
-                        val bmp = BitmapFactory.decodeStream(it)
-                        if (bmp != null) return BitmapDrawable(resources, bmp)
-                    }
+                    val bmp = decodeDownsampledAsset(name, MAX_PANEL_BG_PX)
+                    if (bmp != null) return BitmapDrawable(resources, bmp)
                 }
             }
         }
@@ -530,10 +742,15 @@ class FloatingOverlayService : Service() {
 
     private fun reloadPanelBackground() {
         stopPanelAnimation()
-        panelBgDrawable = loadPanelDrawable()
+        val oldDrawable = panelBgDrawable
+        val nextDrawable = loadPanelDrawable()
+        panelBgDrawable = nextDrawable
         panelBgImageView?.let { iv ->
-            iv.setImageDrawable(panelBgDrawable)
-            iv.visibility = if (panelBgDrawable != null) View.VISIBLE else View.GONE
+            iv.setImageDrawable(nextDrawable)
+            iv.visibility = if (nextDrawable != null) View.VISIBLE else View.GONE
+        }
+        if (oldDrawable !== nextDrawable) {
+            recycleDrawableIfBitmap(oldDrawable)
         }
         if (expanded) {
             startPanelAnimation()
@@ -841,8 +1058,14 @@ class FloatingOverlayService : Service() {
                             v.y = newY
                             val centerRawX = newX + rootLoc[0] + markerSize / 2f
                             val centerRawY = newY + rootLoc[1] + markerSize / 2f
-                            val px = (centerRawX / rw).coerceIn(ButtonCoordsStore.MIN_PCT, ButtonCoordsStore.MAX_PCT)
-                            val py = (centerRawY / rh).coerceIn(ButtonCoordsStore.MIN_PCT, ButtonCoordsStore.MAX_PCT)
+                            val (px, py) = ButtonCoordsStore.fromScreenPixel(
+                                centerRawX,
+                                centerRawY,
+                                rw,
+                                rh,
+                                btn.defaultX,
+                                btn.defaultY
+                            )
                             draftCoords[btn] = px to py
                             if (btn == BotButton.JOYSTICK) {
                                 val (tx, ty) = ResinDomainConfig.computeJoystickDragTarget(px, py)
@@ -1425,6 +1648,7 @@ class FloatingOverlayService : Service() {
 
     // ==================== RIGHT CONTENT & AUTO-STOP ====================
     private fun rebuildRightContent(density: Float) {
+        if (isServiceDestroyed) return
         rightContentContainer.removeAllViews()
         modeSwitches.clear()
 
@@ -1882,10 +2106,13 @@ class FloatingOverlayService : Service() {
         }
         runningResinMode = false
         resinEnabled = false
+        pausedMacroStepIndex = 0
+        pausedMacroByAccLoss = false
+        macroFrameDropGuard.reset()
         nextRunAtMs = 0L
         runToken++
         handler.removeCallbacksAndMessages(null)
-        session.start(System.currentTimeMillis(), currentMode.label)
+        session.start(nowMs(), currentMode.label)
         collapsePanel()
         scheduleLoop(runToken, 400L)
         handler.post(uiTickRunnable)
@@ -1893,38 +2120,54 @@ class FloatingOverlayService : Service() {
     }
 
     private fun togglePauseResume() {
-        val now = System.currentTimeMillis()
+        val now = nowMs()
         when (session.state) {
             BotRunState.RUNNING -> {
-                runToken++
                 handler.removeCallbacksAndMessages(null)
                 nextRunAtMs = 0L
-                session.pause(now)
+                if (runningResinMode) {
+                    comboEngine.pause(now)
+                    runToken = comboEngine.runToken
+                } else {
+                    runToken++
+                    session.pause(now)
+                }
                 updateCooldownUi(0)
                 refreshPanelInfo()
             }
             BotRunState.PAUSED -> {
-                if (BotAccessibilityService.instance == null) {
-                    logAndRefresh("Chưa bật Trợ năng để tiếp tục")
-                    return
-                }
-                session.resume(now)
-                runToken++
-                val token = runToken
-                handler.post(uiTickRunnable)
                 if (runningResinMode) {
-                    val team = selectedResinTeam
-                    if (team != null) {
-                        scheduleResinLoop(team, token, 350L)
-                    } else {
-                        stopBot("Chưa chọn team")
-                        return
+                    when (val res = comboEngine.resume(now, BotAccessibilityService.instance != null)) {
+                        is ResumeDecision.Resumed -> {
+                            runToken = res.token
+                            handler.post(uiTickRunnable)
+                            scheduleResinLoop(res.team, res.token, 350L)
+                            collapsePanel()
+                            refreshPanelInfo()
+                        }
+                        is ResumeDecision.BlockedNoAccessibility -> {
+                            refreshPanelInfo()
+                        }
+                        is ResumeDecision.NoActiveTeam -> {
+                            stopBot("Chưa chọn team")
+                        }
+                        is ResumeDecision.NotPaused -> Unit
                     }
                 } else {
+                    if (BotAccessibilityService.instance == null) {
+                        logAndRefresh("Chưa bật Trợ năng để tiếp tục")
+                        return
+                    }
+                    pausedMacroByAccLoss = false
+                    macroFrameDropGuard.reset()
+                    session.resume(now)
+                    runToken++
+                    val token = runToken
+                    handler.post(uiTickRunnable)
                     scheduleLoop(token, 350L)
+                    collapsePanel()
+                    refreshPanelInfo()
                 }
-                collapsePanel()
-                refreshPanelInfo()
             }
             BotRunState.IDLE -> {
                 if (selectedSection == MacroSection.RESIN_FARM) {
@@ -1945,14 +2188,25 @@ class FloatingOverlayService : Service() {
     }
 
     private fun stopBot(reason: String? = null) {
+        val wasResin = runningResinMode
         runningResinMode = false
+        pausedMacroStepIndex = 0
+        pausedMacroByAccLoss = false
+        macroFrameDropGuard.reset()
         nextRunAtMs = 0L
-        runToken++
         handler.removeCallbacksAndMessages(null)
-        session.stop(System.currentTimeMillis(), reason)
+        if (wasResin || comboEngine.activeTeam != null) {
+            comboEngine.stop(nowMs(), reason)
+            runToken = comboEngine.runToken
+        } else {
+            runToken++
+            session.stop(nowMs(), reason)
+        }
         updateCooldownUi(0)
         if (selectedSection == MacroSection.RESIN_FARM && ::rightContentContainer.isInitialized) {
-            rightContentContainer.post { rebuildRightContent(resources.displayMetrics.density) }
+            rightContentContainer.post {
+                if (!isServiceDestroyed) rebuildRightContent(resources.displayMetrics.density)
+            }
         }
         refreshPanelInfo()
     }
@@ -1971,22 +2225,25 @@ class FloatingOverlayService : Service() {
     }
 
     private fun updateCooldownUi(remainSec: Int) {
-        if (::bubbleCooldownText.isInitialized) {
-            if (session.isRunning && remainSec > 0) {
-                bubbleCooldownText.text = "${remainSec}s"
-                bubbleCooldownText.visibility = View.VISIBLE
-            } else if (session.isPaused) {
-                bubbleCooldownText.text = "||"
-                bubbleCooldownText.visibility = View.VISIBLE
-            } else {
-                bubbleCooldownText.visibility = View.GONE
-            }
+        if (!::bubbleCooldownText.isInitialized) return
+        val desiredLabel = when {
+            session.isRunning && remainSec > 0 -> "${remainSec}s"
+            session.isPaused -> "||"
+            else -> null
+        }
+        if (desiredLabel == lastDisplayedCooldownLabel) return
+        lastDisplayedCooldownLabel = desiredLabel
+        if (desiredLabel != null) {
+            bubbleCooldownText.text = desiredLabel
+            bubbleCooldownText.visibility = View.VISIBLE
+        } else {
+            bubbleCooldownText.visibility = View.GONE
         }
     }
 
     private fun updateStatsUi() {
         if (!::panelStatsText.isInitialized) return
-        val elapsedStr = BotSessionController.formatDuration(session.elapsedMs(System.currentTimeMillis()))
+        val elapsedStr = BotSessionController.formatDuration(session.elapsedMs(nowMs()))
         val stateLabel = when (session.state) {
             BotRunState.RUNNING -> "Đang chạy: ${activeRunLabel()}"
             BotRunState.PAUSED -> "Tạm dừng: ${activeRunLabel()}"
@@ -2092,13 +2349,28 @@ class FloatingOverlayService : Service() {
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_BACKGROUND) {
+            CatalogRepository.clearIconCache()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        CatalogRepository.clearIconCache()
+    }
+
     override fun onDestroy() {
+        isServiceDestroyed = true
         BotAccessibilityService.onEmergencyStop = null
+        BotAccessibilityService.onServiceDisconnected = null
+        BotAccessibilityService.onServiceReconnected = null
         runningResinMode = false
         nextRunAtMs = 0L
         runToken++
         handler.removeCallbacksAndMessages(null)
-        session.stop(System.currentTimeMillis())
+        comboEngine.stop(nowMs())
         stopPanelAnimation()
         if (overlayMode != OverlayMode.NONE && markerOverlayView != null) {
             runCatching { windowManager.removeView(markerOverlayView) }
@@ -2110,9 +2382,11 @@ class FloatingOverlayService : Service() {
         } else if (::bubbleContainer.isInitialized) {
             runCatching { windowManager.removeView(bubbleContainer) }
         }
-        bubbleBitmap?.recycle()
-        bubbleBitmap = null
+        panelBgImageView?.setImageDrawable(null)
+        recycleDrawableIfBitmap(panelBgDrawable)
         panelBgDrawable = null
+        bubbleBitmap?.let { if (!it.isRecycled) runCatching { it.recycle() } }
+        bubbleBitmap = null
         super.onDestroy()
     }
 
@@ -2124,10 +2398,10 @@ class FloatingOverlayService : Service() {
         const val CUSTOM_PANEL_BG_FILE = "custom_panel_bg"
 
         private const val PREFS_OVERLAY = "genshin_bot_assets"
-        private const val KEY_PANEL_ALPHA = "panel_ui_alpha"
-        private const val KEY_RESIN_GUIDE_DISMISSED = "resin_first_guide_dismissed"
-        private const val KEY_AUTO_STOP_LOOPS = "auto_stop_max_loops"
-        private const val KEY_AUTO_STOP_MINUTES = "auto_stop_max_minutes"
-        private const val KEY_RESIN_TEAM = "selected_resin_team"
+        private const val KEY_PANEL_ALPHA = OverlayPrefsStore.KEY_PANEL_ALPHA
+        private const val KEY_RESIN_GUIDE_DISMISSED = OverlayPrefsStore.KEY_RESIN_GUIDE_DISMISSED
+        private const val EXPECTED_TAP_MS = 75L
+        private const val MAX_BUBBLE_BITMAP_PX = 256
+        private const val MAX_PANEL_BG_PX = 1280
     }
 }

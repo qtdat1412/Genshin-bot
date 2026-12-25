@@ -45,6 +45,14 @@ object PixelColorSampler {
         7 * Math.PI / 4
     )
 
+    private fun safeUnit(v: Float): Float = if (v.isFinite()) v.coerceIn(0f, 1f) else 0f
+
+    private fun safeHue(h: Float): Float {
+        if (!h.isFinite()) return 0f
+        val mod = h % 360f
+        return if (mod < 0f) mod + 360f else mod
+    }
+
     fun rgbToHsv(r: Int, g: Int, b: Int): FloatArray {
         val rf = r.coerceIn(0, 255) / 255f
         val gf = g.coerceIn(0, 255) / 255f
@@ -70,21 +78,27 @@ object PixelColorSampler {
         ringHsvs: List<FloatArray>,
         thresholds: BurstThresholds = BurstThresholds.DEFAULT
     ): BurstCheckResult {
-        val cHue = centerHsv.getOrElse(0) { 0f }
-        val cSat = centerHsv.getOrElse(1) { 0f }
-        val cVal = centerHsv.getOrElse(2) { 0f }
+        val cHue = safeHue(centerHsv.getOrElse(0) { 0f })
+        val cSat = safeUnit(centerHsv.getOrElse(1) { 0f })
+        val cVal = safeUnit(centerHsv.getOrElse(2) { 0f })
 
         var ringSatSum = 0f
         var ringValSum = 0f
         var maxRingSat = 0f
+        var secondMaxRingSat = 0f
         var maxRingVal = 0f
 
         for (hsv in ringHsvs) {
-            val s = hsv.getOrElse(1) { 0f }
-            val v = hsv.getOrElse(2) { 0f }
+            val s = safeUnit(hsv.getOrElse(1) { 0f })
+            val v = safeUnit(hsv.getOrElse(2) { 0f })
             ringSatSum += s
             ringValSum += v
-            if (s > maxRingSat) maxRingSat = s
+            if (s >= maxRingSat) {
+                secondMaxRingSat = maxRingSat
+                maxRingSat = s
+            } else if (s > secondMaxRingSat) {
+                secondMaxRingSat = s
+            }
             if (v > maxRingVal) maxRingVal = v
         }
 
@@ -93,10 +107,15 @@ object PixelColorSampler {
         val avgRingVal = if (count > 0) ringValSum / count else cVal
         if (count == 0) {
             maxRingSat = cSat
+            secondMaxRingSat = cSat
             maxRingVal = cVal
+        } else if (count == 1) {
+            secondMaxRingSat = avgRingSat
         }
 
-        val bestSat = maxOf(cSat, avgRingSat, maxRingSat * 0.85f)
+        // Use second-highest ring saturation (instead of single-pixel max) to resist isolated VFX sparks.
+        val robustRingSat = secondMaxRingSat * 0.85f
+        val bestSat = maxOf(cSat, avgRingSat, robustRingSat)
         val bestVal = maxOf(cVal, avgRingVal)
 
         val isElementalColored = bestSat >= thresholds.minColoredSat && bestVal >= thresholds.minColoredVal
@@ -128,39 +147,45 @@ object PixelColorSampler {
     }
 
     fun sampleAverageRgb(image: Image, xPct: Float, yPct: Float, radiusPx: Int = 2): Int? {
-        val plane = image.planes.firstOrNull() ?: return null
-        val buffer = plane.buffer
-        val pixelStride = plane.pixelStride
-        val rowStride = plane.rowStride
-        val width = image.width
-        val height = image.height
-        if (width <= 0 || height <= 0) return null
-
-        val cx = (width * xPct.coerceIn(0f, 1f)).toInt().coerceIn(0, width - 1)
-        val cy = (height * yPct.coerceIn(0f, 1f)).toInt().coerceIn(0, height - 1)
-        val limit = buffer.limit()
-
-        var rSum = 0L
-        var gSum = 0L
-        var bSum = 0L
-        var count = 0
-
-        for (dy in -radiusPx..radiusPx) {
-            val y = cy + dy
-            if (y !in 0 until height) continue
-            for (dx in -radiusPx..radiusPx) {
-                val x = cx + dx
-                if (x !in 0 until width) continue
-                val offset = y * rowStride + x * pixelStride
-                if (offset < 0 || offset + 2 >= limit) continue
-                rSum += buffer.get(offset).toInt() and 0xFF
-                gSum += buffer.get(offset + 1).toInt() and 0xFF
-                bSum += buffer.get(offset + 2).toInt() and 0xFF
-                count++
+        if (!xPct.isFinite() || !yPct.isFinite()) return null
+        return runCatching {
+            val plane = image.planes.firstOrNull() ?: return null
+            val buffer = plane.buffer ?: return null
+            val pixelStride = plane.pixelStride
+            val rowStride = plane.rowStride
+            val width = image.width
+            val height = image.height
+            if (width <= 0 || height <= 0 || pixelStride < 3 || rowStride < width * pixelStride) {
+                return null
             }
-        }
-        if (count == 0) return null
-        return Color.rgb((rSum / count).toInt(), (gSum / count).toInt(), (bSum / count).toInt())
+
+            val cx = (width * xPct.coerceIn(0f, 1f)).toInt().coerceIn(0, width - 1)
+            val cy = (height * yPct.coerceIn(0f, 1f)).toInt().coerceIn(0, height - 1)
+            val limit = buffer.limit()
+            val rPx = radiusPx.coerceIn(0, 8)
+
+            var rSum = 0L
+            var gSum = 0L
+            var bSum = 0L
+            var count = 0
+
+            for (dy in -rPx..rPx) {
+                val y = cy + dy
+                if (y !in 0 until height) continue
+                for (dx in -rPx..rPx) {
+                    val x = cx + dx
+                    if (x !in 0 until width) continue
+                    val offset = y * rowStride + x * pixelStride
+                    if (offset < 0 || offset + 2 >= limit) continue
+                    rSum += buffer.get(offset).toInt() and 0xFF
+                    gSum += buffer.get(offset + 1).toInt() and 0xFF
+                    bSum += buffer.get(offset + 2).toInt() and 0xFF
+                    count++
+                }
+            }
+            if (count == 0) return null
+            Color.rgb((rSum / count).toInt(), (gSum / count).toInt(), (bSum / count).toInt())
+        }.getOrNull()
     }
 
     fun checkBurstReady(
@@ -171,6 +196,7 @@ object PixelColorSampler {
         ringRadiusYPct: Float = 0.028f,
         thresholds: BurstThresholds = BurstThresholds.DEFAULT
     ): BurstCheckResult? {
+        if (!qCenterXPct.isFinite() || !qCenterYPct.isFinite()) return null
         val centerColor = sampleAverageRgb(image, qCenterXPct, qCenterYPct, radiusPx = 2) ?: return null
         val centerHsv = rgbToHsv(
             Color.red(centerColor),

@@ -34,8 +34,14 @@ class ScreenCaptureService : Service() {
 
     private val frameLock = Any()
     private var latestImage: Image? = null
+    @Volatile
     private var captureWidth = 0
+    @Volatile
     private var captureHeight = 0
+    @Volatile
+    private var rawDisplayWidth = 0
+    @Volatile
+    private var rawDisplayHeight = 0
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = Unit
@@ -43,8 +49,8 @@ class ScreenCaptureService : Service() {
         override fun onDisplayChanged(displayId: Int) {
             if (displayId != Display.DEFAULT_DISPLAY || mediaProjection == null) return
             val (w, h, dpi) = getCurrentDisplaySpec()
-            if (w != captureWidth || h != captureHeight) {
-                createOrResizeCapture(w, h, dpi)
+            if (w > 1 && h > 1 && (w != rawDisplayWidth || h != rawDisplayHeight)) {
+                scheduleCaptureResize(w, h, dpi)
             }
         }
     }
@@ -73,17 +79,6 @@ class ScreenCaptureService : Service() {
         }
 
         if (intent?.action == ACTION_START) {
-            val notif = buildNotification()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIF_ID,
-                    notif,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                )
-            } else {
-                startForeground(NOTIF_ID, notif)
-            }
-
             val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
             val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
@@ -98,10 +93,30 @@ class ScreenCaptureService : Service() {
                 return START_NOT_STICKY
             }
 
+            val notif = buildNotification()
+            val foregroundOk = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIF_ID,
+                        notif,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    )
+                } else {
+                    startForeground(NOTIF_ID, notif)
+                }
+                true
+            }.getOrDefault(false)
+            if (!foregroundOk) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+
             releaseAll()
 
-            val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            val projection = mgr.getMediaProjection(resultCode, resultData)
+            val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+            val projection = runCatching {
+                mgr?.getMediaProjection(resultCode, resultData)
+            }.getOrNull()
             if (projection == null) {
                 stopForegroundCompat()
                 stopSelf()
@@ -111,31 +126,48 @@ class ScreenCaptureService : Service() {
 
             val thread = HandlerThread("GenshinCaptureThread").apply { start() }
             captureThread = thread
-            captureHandler = Handler(thread.looper)
+            val handler = Handler(thread.looper)
+            captureHandler = handler
 
-            projection.registerCallback(projectionCallback, captureHandler)
+            runCatching { projection.registerCallback(projectionCallback, handler) }
 
             val (w, h, dpi) = getCurrentDisplaySpec()
-            createOrResizeCapture(w, h, dpi)
+            if (w > 1 && h > 1) {
+                scheduleCaptureResize(w, h, dpi)
+            }
         }
 
         return START_NOT_STICKY
     }
 
-    private fun createOrResizeCapture(width: Int, height: Int, dpi: Int) {
+    private fun scheduleCaptureResize(rawW: Int, rawH: Int, dpi: Int) {
+        val handler = captureHandler ?: return
+        handler.post {
+            createOrResizeCapture(rawW, rawH, dpi)
+        }
+    }
+
+    private fun createOrResizeCapture(rawW: Int, rawH: Int, dpi: Int) {
         val projection = mediaProjection ?: return
         val handler = captureHandler ?: return
+        if (rawW <= 1 || rawH <= 1) return
 
-        val newReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
+        val (targetW, targetH) = computeCaptureDimensions(rawW, rawH, MAX_CAPTURE_LONG_EDGE)
+        if (targetW <= 1 || targetH <= 1) return
+
+        val newReader = runCatching {
+            ImageReader.newInstance(targetW, targetH, PixelFormat.RGBA_8888, MAX_READER_IMAGES)
+        }.getOrNull() ?: return
+
         newReader.setOnImageAvailableListener({ reader ->
             val img = runCatching { reader.acquireLatestImage() }.getOrNull()
                 ?: return@setOnImageAvailableListener
             synchronized(frameLock) {
                 if (reader !== imageReader) {
-                    img.close()
+                    runCatching { img.close() }
                     return@setOnImageAvailableListener
                 }
-                latestImage?.close()
+                runCatching { latestImage?.close() }
                 latestImage = img
             }
         }, handler)
@@ -143,41 +175,67 @@ class ScreenCaptureService : Service() {
         val oldReader: ImageReader?
         synchronized(frameLock) {
             oldReader = imageReader
-            latestImage?.close()
+            runCatching { latestImage?.close() }
             latestImage = null
             imageReader = newReader
-            captureWidth = width
-            captureHeight = height
+            captureWidth = targetW
+            captureHeight = targetH
+            rawDisplayWidth = rawW
+            rawDisplayHeight = rawH
         }
 
-        if (virtualDisplay == null) {
-            virtualDisplay = projection.createVirtualDisplay(
-                "GenshinColorCapture",
-                width,
-                height,
-                dpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                newReader.surface,
-                null,
-                handler
-            )
-        } else {
-            virtualDisplay?.resize(width, height, dpi)
-            virtualDisplay?.surface = newReader.surface
+        val attachedOk = runCatching {
+            val existing = virtualDisplay
+            if (existing == null) {
+                virtualDisplay = projection.createVirtualDisplay(
+                    "GenshinColorCapture",
+                    targetW,
+                    targetH,
+                    dpi,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                    newReader.surface,
+                    null,
+                    handler
+                )
+            } else {
+                existing.resize(targetW, targetH, dpi)
+                existing.surface = newReader.surface
+            }
+            true
+        }.getOrDefault(false)
+
+        if (!attachedOk) {
+            synchronized(frameLock) {
+                if (imageReader === newReader) {
+                    runCatching { latestImage?.close() }
+                    latestImage = null
+                    imageReader = null
+                    captureWidth = 0
+                    captureHeight = 0
+                }
+            }
+            runCatching { newReader.setOnImageAvailableListener(null, null) }
+            runCatching { newReader.close() }
         }
 
-        runCatching { oldReader?.close() }
+        if (oldReader != null && oldReader !== newReader) {
+            runCatching { oldReader.setOnImageAvailableListener(null, null) }
+            runCatching { oldReader.close() }
+        }
     }
 
     fun inspectBurst(qBtnX: Float, qBtnY: Float): BurstCheckResult? {
+        if (mediaProjection == null) return null
         val (w, h, dpi) = getCurrentDisplaySpec()
-        if (w != captureWidth || h != captureHeight) {
-            createOrResizeCapture(w, h, dpi)
+        if (w > 1 && h > 1 && (w != rawDisplayWidth || h != rawDisplayHeight)) {
+            scheduleCaptureResize(w, h, dpi)
             return null
         }
-        synchronized(frameLock) {
-            val img = latestImage ?: return null
-            return PixelColorSampler.checkBurstReady(img, qBtnX, qBtnY)
+        return synchronized(frameLock) {
+            val img = latestImage ?: return@synchronized null
+            runCatching {
+                PixelColorSampler.checkBurstReady(img, qBtnX, qBtnY)
+            }.getOrNull()
         }
     }
 
@@ -231,31 +289,42 @@ class ScreenCaptureService : Service() {
     }
 
     private fun stopForegroundCompat() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            @Suppress("DEPRECATION")
-            stopForeground(true)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
         }
     }
 
     private fun releaseAll() {
+        // Release VirtualDisplay BEFORE closing ImageReader to avoid abandoned BufferQueue native crashes.
+        runCatching { virtualDisplay?.surface = null }
+        runCatching { virtualDisplay?.release() }
+        virtualDisplay = null
+
         synchronized(frameLock) {
-            latestImage?.close()
+            runCatching { latestImage?.close() }
             latestImage = null
+            runCatching { imageReader?.setOnImageAvailableListener(null, null) }
             runCatching { imageReader?.close() }
             imageReader = null
         }
-        runCatching { virtualDisplay?.release() }
-        virtualDisplay = null
+
         runCatching { mediaProjection?.unregisterCallback(projectionCallback) }
         runCatching { mediaProjection?.stop() }
         mediaProjection = null
+
+        captureHandler?.removeCallbacksAndMessages(null)
         captureThread?.quitSafely()
         captureThread = null
         captureHandler = null
         captureWidth = 0
         captureHeight = 0
+        rawDisplayWidth = 0
+        rawDisplayHeight = 0
     }
 
     override fun onDestroy() {
@@ -275,8 +344,32 @@ class ScreenCaptureService : Service() {
         const val EXTRA_RESULT_DATA = "result_data"
         private const val CHANNEL_ID = "genshin_bot_capture"
         private const val NOTIF_ID = 7201
+        const val MAX_CAPTURE_LONG_EDGE = 1280
+        private const val MAX_READER_IMAGES = 2
 
         @Volatile
         var instance: ScreenCaptureService? = null
+
+        fun computeCaptureDimensions(
+            rawWidth: Int,
+            rawHeight: Int,
+            maxLongEdge: Int = MAX_CAPTURE_LONG_EDGE
+        ): Pair<Int, Int> {
+            if (rawWidth <= 1 || rawHeight <= 1) return 0 to 0
+            val cap = maxLongEdge.coerceAtLeast(64)
+            val longEdge = maxOf(rawWidth, rawHeight)
+            if (longEdge <= cap) {
+                return evenAtLeast2(rawWidth) to evenAtLeast2(rawHeight)
+            }
+            val scale = cap.toFloat() / longEdge.toFloat()
+            val w = evenAtLeast2((rawWidth * scale).toInt())
+            val h = evenAtLeast2((rawHeight * scale).toInt())
+            return w to h
+        }
+
+        private fun evenAtLeast2(v: Int): Int {
+            val clamped = v.coerceAtLeast(2)
+            return if (clamped % 2 == 0) clamped else clamped - 1
+        }
     }
 }

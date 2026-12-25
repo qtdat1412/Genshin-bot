@@ -2,11 +2,18 @@ package com.genshin.bot
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import java.io.File
+import java.util.concurrent.Executors
 
 class PanelBgPickerActivity : Activity() {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioExecutor = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,40 +41,83 @@ class PanelBgPickerActivity : Activity() {
         if (requestCode == REQ_PICK_BG && resultCode == RESULT_OK) {
             val uri = data?.data
             if (uri != null) {
-                val ok = runCatching {
-                    val tmpFile = File(filesDir, "${FloatingOverlayService.CUSTOM_PANEL_BG_FILE}.tmp")
-                    val targetFile = File(filesDir, FloatingOverlayService.CUSTOM_PANEL_BG_FILE)
-                    contentResolver.openInputStream(uri)?.use { input ->
-                        tmpFile.outputStream().use { output ->
-                            input.copyTo(output)
-                        }
-                    } ?: error("Không mở được dữ liệu ảnh")
-                    if (targetFile.exists()) targetFile.delete()
-                    if (!tmpFile.renameTo(targetFile)) {
-                        tmpFile.copyTo(targetFile, overwrite = true)
-                        tmpFile.delete()
-                    }
-                    true
-                }.getOrDefault(false)
+                copyBackgroundAsync(uri)
+                return
+            }
+        }
+        reloadOverlayAndFinish(toastMessage = null)
+    }
 
-                if (ok) {
-                    Toast.makeText(this, "Đã đổi ảnh nền Menu!", Toast.LENGTH_SHORT).show()
+    private fun copyBackgroundAsync(uri: Uri) {
+        val appContext = applicationContext
+        ioExecutor.execute {
+            val resultMsg = runCatching {
+                val tmpFile = File(appContext.filesDir, "${FloatingOverlayService.CUSTOM_PANEL_BG_FILE}.tmp")
+                val targetFile = File(appContext.filesDir, FloatingOverlayService.CUSTOM_PANEL_BG_FILE)
+                var totalBytes = 0L
+                val buffer = ByteArray(16 * 1024)
+                appContext.contentResolver.openInputStream(uri)?.use { input ->
+                    tmpFile.outputStream().use { output ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            totalBytes += read
+                            if (totalBytes > MAX_BG_BYTES) {
+                                error("Ảnh quá lớn (>25MB)")
+                            }
+                            output.write(buffer, 0, read)
+                        }
+                    }
+                } ?: error("Không mở được dữ liệu ảnh")
+
+                if (totalBytes <= 0L) {
+                    tmpFile.delete()
+                    error("File ảnh rỗng")
+                }
+                if (targetFile.exists()) targetFile.delete()
+                if (!tmpFile.renameTo(targetFile)) {
+                    tmpFile.copyTo(targetFile, overwrite = true)
+                    tmpFile.delete()
+                }
+                "Đã đổi ảnh nền Menu!"
+            }.getOrElse { err ->
+                runCatching { File(appContext.filesDir, "${FloatingOverlayService.CUSTOM_PANEL_BG_FILE}.tmp").delete() }
+                if (err.message?.contains("25MB") == true) {
+                    "Ảnh nền vượt quá 25MB"
                 } else {
-                    Toast.makeText(this, "Không đọc được file ảnh này", Toast.LENGTH_SHORT).show()
+                    "Không đọc được file ảnh này"
                 }
             }
-        }
 
+            mainHandler.post {
+                reloadOverlayAndFinish(toastMessage = resultMsg)
+            }
+        }
+    }
+
+    private fun reloadOverlayAndFinish(toastMessage: String?) {
+        if (!toastMessage.isNullOrBlank()) {
+            Toast.makeText(applicationContext, toastMessage, Toast.LENGTH_SHORT).show()
+        }
         runCatching {
-            val reloadIntent = Intent(this, FloatingOverlayService::class.java).apply {
+            val reloadIntent = Intent(applicationContext, FloatingOverlayService::class.java).apply {
                 action = FloatingOverlayService.ACTION_RELOAD_BG
             }
-            startService(reloadIntent)
+            applicationContext.startService(reloadIntent)
         }
-        finish()
+        if (!isFinishing && !isDestroyed) {
+            finish()
+        }
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        ioExecutor.shutdown()
+        super.onDestroy()
     }
 
     companion object {
         private const val REQ_PICK_BG = 4101
+        private const val MAX_BG_BYTES = 25L * 1024L * 1024L
     }
 }

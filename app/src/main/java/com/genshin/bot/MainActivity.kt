@@ -82,7 +82,7 @@ class MainActivity : AppCompatActivity() {
 
         val key = if (pickingForTree) KEY_TREE_IMAGES else KEY_MATERIAL_IMAGES
         val prefs = getSharedPreferences(PREFS_ASSETS, MODE_PRIVATE)
-        val current = prefs.getStringSet(key, emptySet())?.toMutableSet() ?: mutableSetOf()
+        val current = SafePrefs.getStringSetSafe(prefs, key)
         current.add(uri.toString())
         prefs.edit().putStringSet(key, current).apply()
         refreshAssetsSummary()
@@ -460,7 +460,19 @@ class MainActivity : AppCompatActivity() {
             background = UiTheme.rounded(UiTheme.BG_ROOT, UiTheme.BORDER, 10f, density)
             setPadding(dp(8, density), dp(8, density), dp(8, density), dp(8, density))
         }
-        CatalogRepository.loadIcon(this, item.iconLocal)?.let { iconView.setImageBitmap(it) }
+        if (item.iconLocal.isNotBlank() && !iconExecutor.isShutdown) {
+            val iconPath = item.iconLocal
+            iconExecutor.execute {
+                val bmp = CatalogRepository.loadIcon(this, iconPath)
+                if (bmp != null) {
+                    uiHandler.post {
+                        if (!isDestroyed && !isFinishing) {
+                            iconView.setImageBitmap(bmp)
+                        }
+                    }
+                }
+            }
+        }
         box.addView(iconView)
 
         box.addView(TextView(this).apply {
@@ -593,7 +605,7 @@ class MainActivity : AppCompatActivity() {
                     val bmp = CatalogRepository.loadIcon(this@MainActivity, path)
                     if (bmp != null) {
                         uiHandler.post {
-                            if (holder.icon.tag == path) {
+                            if (!isDestroyed && !isFinishing && holder.icon.tag == path) {
                                 holder.icon.setImageBitmap(bmp)
                             }
                         }
@@ -998,6 +1010,13 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_BACKGROUND) {
+            CatalogRepository.clearIconCache()
+        }
+    }
+
     override fun onDestroy() {
         uiHandler.removeCallbacksAndMessages(null)
         iconExecutor.shutdownNow()
@@ -1006,8 +1025,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshAssetsSummary() {
         val prefs = getSharedPreferences(PREFS_ASSETS, MODE_PRIVATE)
-        val mats = prefs.getStringSet(KEY_MATERIAL_IMAGES, emptySet())?.size ?: 0
-        val trees = prefs.getStringSet(KEY_TREE_IMAGES, emptySet())?.size ?: 0
+        val mats = SafePrefs.getStringSetSafe(prefs, KEY_MATERIAL_IMAGES).size
+        val trees = SafePrefs.getStringSetSafe(prefs, KEY_TREE_IMAGES).size
         catalogSummaryText.text = "Catalog: $materialCatalogCount nguyên liệu • $woodCatalogCount gỗ"
         assetsSummaryText.text = "Ảnh đã chọn: $mats nguyên liệu • $trees cây"
     }

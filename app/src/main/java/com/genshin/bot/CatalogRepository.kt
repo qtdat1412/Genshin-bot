@@ -62,7 +62,7 @@ object CatalogRepository {
     /** Load icon PNG từ assets (tự cache trong RAM) */
     fun loadIcon(context: Context, assetPath: String): Bitmap? {
         if (assetPath.isBlank()) return null
-        iconCache.get(assetPath)?.let { return it }
+        iconCache.get(assetPath)?.let { if (!it.isRecycled) return it }
         return runCatching {
             context.assets.open(assetPath).use { stream ->
                 BitmapFactory.decodeStream(stream)
@@ -70,6 +70,11 @@ object CatalogRepository {
         }.getOrNull()?.also { bmp ->
             iconCache.put(assetPath, bmp)
         }
+    }
+
+    /** Giải phóng bộ đệm icon khi app xuống nền hoặc thiếu RAM */
+    fun clearIconCache() {
+        iconCache.evictAll()
     }
 
     private fun parseCatalog(context: Context, fileName: String): List<CatalogItem> {
