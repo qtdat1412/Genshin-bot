@@ -163,15 +163,28 @@ object PixelColorSampler {
         return Color.rgb((rSum / count).toInt(), (gSum / count).toInt(), (bSum / count).toInt())
     }
 
+    /** 8 điểm quanh tâm nút Q, luôn kẹp trong 0..1 để nút sát mép màn hình không đọc ngoài ảnh. */
+    fun ringSamplePoints(
+        centerXPct: Float,
+        centerYPct: Float,
+        radiusXPct: Float,
+        radiusYPct: Float
+    ): List<Pair<Float, Float>> = RING_ANGLES.map { ang ->
+        val sx = (centerXPct + cos(ang).toFloat() * radiusXPct).coerceIn(0f, 1f)
+        val sy = (centerYPct + sin(ang).toFloat() * radiusYPct).coerceIn(0f, 1f)
+        sx to sy
+    }
+
     fun checkBurstReady(
         image: Image,
         qCenterXPct: Float,
         qCenterYPct: Float,
         ringRadiusXPct: Float = 0.013f,
         ringRadiusYPct: Float = 0.028f,
-        thresholds: BurstThresholds = BurstThresholds.DEFAULT
+        thresholds: BurstThresholds = BurstThresholds.DEFAULT,
+        sampleRadiusPx: Int = 2
     ): BurstCheckResult? {
-        val centerColor = sampleAverageRgb(image, qCenterXPct, qCenterYPct, radiusPx = 2) ?: return null
+        val centerColor = sampleAverageRgb(image, qCenterXPct, qCenterYPct, radiusPx = sampleRadiusPx) ?: return null
         val centerHsv = rgbToHsv(
             Color.red(centerColor),
             Color.green(centerColor),
@@ -179,10 +192,8 @@ object PixelColorSampler {
         )
 
         val ringHsvs = ArrayList<FloatArray>(RING_ANGLES.size)
-        for (ang in RING_ANGLES) {
-            val sx = (qCenterXPct + cos(ang).toFloat() * ringRadiusXPct).coerceIn(0f, 1f)
-            val sy = (qCenterYPct + sin(ang).toFloat() * ringRadiusYPct).coerceIn(0f, 1f)
-            val c = sampleAverageRgb(image, sx, sy, radiusPx = 2) ?: continue
+        for ((sx, sy) in ringSamplePoints(qCenterXPct, qCenterYPct, ringRadiusXPct, ringRadiusYPct)) {
+            val c = sampleAverageRgb(image, sx, sy, radiusPx = sampleRadiusPx) ?: continue
             ringHsvs.add(rgbToHsv(Color.red(c), Color.green(c), Color.blue(c)))
         }
 

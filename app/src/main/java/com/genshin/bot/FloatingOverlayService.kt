@@ -2,6 +2,7 @@ package com.genshin.bot
 
 import android.app.Service
 import android.content.Intent
+import android.content.res.Configuration
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -19,6 +20,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.Gravity
@@ -64,6 +66,15 @@ class FloatingOverlayService : Service() {
     private val modeSwitches = mutableMapOf<MacroMode, Switch>()
 
     private val handler = Handler(Looper.getMainLooper())
+
+    // Handler riêng cho việc dàn lại cửa sổ khi xoay màn hình: handler chính bị xoá sạch mỗi lần Pause/Stop.
+    private val layoutHandler = Handler(Looper.getMainLooper())
+    private var resinResumeIndex = 0
+    private var lastToggleAtMs = 0L
+    private var sidebarView: View? = null
+
+    // Đồng hồ đơn điệu: không bị lệch khi giờ hệ thống đổi lúc treo máy qua đêm.
+    private fun nowMs(): Long = SystemClock.elapsedRealtime()
     private val session = BotSessionController(maxLogLines = 3)
 
     @Volatile
@@ -100,7 +111,7 @@ class FloatingOverlayService : Service() {
                 updateCooldownUi(0)
                 return
             }
-            val now = System.currentTimeMillis()
+            val now = nowMs()
             if (session.isRunning) {
                 val autoStopReason = session.checkAutoStop(now)
                 if (autoStopReason != null) {
@@ -120,7 +131,7 @@ class FloatingOverlayService : Service() {
     // ==================== MACRO EXECUTION ====================
     private fun scheduleLoop(token: Int, delayMs: Long = 0L) {
         if (delayMs >= 1500L) {
-            nextRunAtMs = System.currentTimeMillis() + delayMs
+            nextRunAtMs = nowMs() + delayMs
         } else {
             nextRunAtMs = 0L
             updateCooldownUi(0)
@@ -131,7 +142,7 @@ class FloatingOverlayService : Service() {
             nextRunAtMs = 0L
             updateCooldownUi(0)
 
-            val now = System.currentTimeMillis()
+            val now = nowMs()
             val stopReason = session.checkAutoStop(now)
             if (stopReason != null) {
                 stopBot(stopReason)
@@ -152,12 +163,12 @@ class FloatingOverlayService : Service() {
                 return@postDelayed
             }
 
-            val count = session.recordLoop()
-            logAndRefresh("${currentMode.label} • Lượt #$count")
+            logAndRefresh("${currentMode.label} • Lượt #${session.nextLoopNumber}")
 
             runSteps(service, steps, 0, token) {
                 if (session.isRunning && !runningResinMode && token == runToken) {
-                    val afterStop = session.checkAutoStop(System.currentTimeMillis())
+                    session.recordLoop()
+                    val afterStop = session.checkAutoStop(nowMs())
                     if (afterStop != null) {
                         stopBot(afterStop)
                         Toast.makeText(this, afterStop, Toast.LENGTH_SHORT).show()
@@ -183,7 +194,11 @@ class FloatingOverlayService : Service() {
             return
         }
         val step = steps[index]
-        service.tapPercent(step.xPct, step.yPct) {
+        service.tapPercent(
+            step.xPct,
+            step.yPct,
+            shouldContinue = { session.isRunning && !runningResinMode && token == runToken }
+        ) {
             if (!session.isRunning || runningResinMode || token != runToken) return@tapPercent
             val halfJitter = (step.jitterMs / 2L).coerceAtLeast(0L)
             val jitter = if (halfJitter > 0L) Random.nextLong(-halfJitter, halfJitter + 1L) else 0L
@@ -206,8 +221,9 @@ class FloatingOverlayService : Service() {
         nextRunAtMs = 0L
         runToken++
         val token = runToken
+        resinResumeIndex = 0
         handler.removeCallbacksAndMessages(null)
-        session.start(System.currentTimeMillis(), "Bí cảnh (${team.displayName})")
+        session.start(nowMs(), "Bí cảnh (${team.displayName})")
 
         suppressSwitchEvents = true
         modeSwitches.values.forEach { it.isChecked = false }
@@ -249,11 +265,11 @@ class FloatingOverlayService : Service() {
                 handler.postDelayed({
                     if (!session.isRunning || !runningResinMode || token != runToken) return@postDelayed
                     val (ix, iy) = ButtonCoordsStore.get(this, BotButton.INTERACT)
-                    service.tapPercent(ix, iy) {
+                    service.tapPercent(ix, iy, shouldContinue = { resinAlive(token) }) {
                         if (!session.isRunning || !runningResinMode || token != runToken) return@tapPercent
                         handler.postDelayed({
                             if (!session.isRunning || !runningResinMode || token != runToken) return@postDelayed
-                            service.tapPercent(ix, iy) {
+                            service.tapPercent(ix, iy, shouldContinue = { resinAlive(token) }) {
                                 if (!session.isRunning || !runningResinMode || token != runToken) return@tapPercent
                                 scheduleResinLoop(team, token, ResinDomainConfig.AFTER_KEY_TAP_WAIT_MS)
                             }
@@ -289,7 +305,8 @@ class FloatingOverlayService : Service() {
             service.tapPercent(
                 ResinDomainConfig.DISMISS_POPUP_X,
                 ResinDomainConfig.DISMISS_POPUP_Y,
-                jitterPx = 4
+                jitterPx = 4,
+                shouldContinue = { resinAlive(token) }
             ) {
                 if (!session.isRunning || !runningResinMode || token != runToken) return@tapPercent
                 handler.postDelayed({ doMove() }, 320L)
@@ -299,11 +316,28 @@ class FloatingOverlayService : Service() {
         }
     }
 
-    private fun scheduleResinLoop(team: ResinTeam, token: Int, delayMs: Long = 0L) {
+    private fun resinAlive(token: Int): Boolean =
+        session.isRunning && runningResinMode && token == runToken
+
+    private fun scheduleResinLoop(team: ResinTeam, token: Int, delayMs: Long = 0L, startIndex: Int = 0) {
         handler.postDelayed({
-            if (!session.isRunning || !runningResinMode || token != runToken) return@postDelayed
-            val now = System.currentTimeMillis()
-            val stopReason = session.checkAutoStop(now)
+            if (!resinAlive(token)) return@postDelayed
+
+            val steps = ResinDomainConfig.getCombo(team)
+            if (steps.isEmpty()) {
+                stopBot("Combo team ${team.displayName} trống")
+                return@postDelayed
+            }
+
+            // Tạm dừng đúng lúc vừa xong bước cuối: coi như lượt đó đã hoàn tất.
+            var resumeAt = startIndex.coerceAtLeast(0)
+            if (resumeAt >= steps.size) {
+                session.recordLoop()
+                resumeAt = 0
+                resinResumeIndex = 0
+            }
+
+            val stopReason = session.checkAutoStop(nowMs())
             if (stopReason != null) {
                 stopBot(stopReason)
                 Toast.makeText(this, stopReason, Toast.LENGTH_SHORT).show()
@@ -313,20 +347,22 @@ class FloatingOverlayService : Service() {
             val service = BotAccessibilityService.instance
             if (service == null) {
                 logAndRefresh("Thiếu Trợ năng — đang chờ bật lại")
-                scheduleResinLoop(team, token, 1000L)
+                scheduleResinLoop(team, token, 1000L, resumeAt)
                 return@postDelayed
             }
-            val steps = ResinDomainConfig.getCombo(team)
-            if (steps.isEmpty()) {
-                stopBot("Combo team ${team.displayName} trống")
-                return@postDelayed
-            }
-            val count = session.recordLoop()
-            logAndRefresh("Combo ${team.displayName} • Lượt #$count")
 
-            runResinSteps(service, steps, 0, token) {
-                if (session.isRunning && runningResinMode && token == runToken) {
-                    val afterStop = session.checkAutoStop(System.currentTimeMillis())
+            if (resumeAt == 0) {
+                logAndRefresh("Combo ${team.displayName} • Lượt #${session.nextLoopNumber}")
+            } else {
+                logAndRefresh("Tiếp tục combo ${team.displayName} (bước ${resumeAt + 1}/${steps.size})")
+            }
+
+            runResinSteps(service, steps, resumeAt, token) {
+                if (resinAlive(token)) {
+                    // Chỉ tính lượt khi đã chạy xong, để "tự dừng N lượt" không cắt ngang lượt thứ N.
+                    session.recordLoop()
+                    resinResumeIndex = 0
+                    val afterStop = session.checkAutoStop(nowMs())
                     if (afterStop != null) {
                         stopBot(afterStop)
                         Toast.makeText(this, afterStop, Toast.LENGTH_SHORT).show()
@@ -347,14 +383,17 @@ class FloatingOverlayService : Service() {
         token: Int,
         onFinished: () -> Unit
     ) {
-        if (!session.isRunning || !runningResinMode || token != runToken || index >= steps.size) {
+        if (!resinAlive(token) || index >= steps.size) {
             onFinished()
             return
         }
         val step = steps[index]
         val (xPct, yPct) = ButtonCoordsStore.get(this, step.button)
+        val alive: () -> Boolean = { resinAlive(token) }
         val advance: (Long) -> Unit = { baseWait ->
-            if (session.isRunning && runningResinMode && token == runToken) {
+            if (resinAlive(token)) {
+                // Bước này đã bấm xong: nếu tạm dừng ở đây thì tiếp tục từ bước kế, không bấm lại (tránh đổi nhân vật sai).
+                resinResumeIndex = index + 1
                 val halfJitter = (step.jitterMs / 2L).coerceAtLeast(0L)
                 val jitter = if (halfJitter > 0L) Random.nextLong(-halfJitter, halfJitter + 1L) else 0L
                 val wait = (baseWait + jitter).coerceAtLeast(80L)
@@ -367,7 +406,7 @@ class FloatingOverlayService : Service() {
         when (step.type) {
             ResinActionType.HOLD -> {
                 logAndRefresh("${step.name} (${step.holdMs}ms)")
-                service.holdPercent(xPct, yPct, step.holdMs.coerceAtLeast(200L)) {
+                service.holdPercent(xPct, yPct, step.holdMs.coerceAtLeast(200L), shouldContinue = alive) {
                     advance(step.delayMs)
                 }
             }
@@ -378,31 +417,32 @@ class FloatingOverlayService : Service() {
                         logAndRefresh(
                             "${step.name}: Đầy (${burstStatus.reason}, S=${"%.2f".format(burstStatus.avgRingSat)})"
                         )
-                        service.tapPercent(xPct, yPct) { advance(step.burstWaitMs) }
+                        service.tapPercent(xPct, yPct, shouldContinue = alive) { advance(step.burstWaitMs) }
                     }
                     burstStatus == null -> {
                         logAndRefresh("${step.name}: Bấm thẳng (Soi Q tắt)")
-                        service.tapPercent(xPct, yPct) { advance(step.delayMs) }
+                        service.tapPercent(xPct, yPct, shouldContinue = alive) { advance(step.delayMs) }
                     }
                     else -> {
                         logAndRefresh(
                             "${step.name}: Chưa đầy (S=${"%.2f".format(burstStatus.avgRingSat)} V=${"%.2f".format(burstStatus.avgRingVal)})"
                         )
                         val (fx, fy) = ButtonCoordsStore.get(this, step.fallbackButton)
-                        service.tapPercent(fx, fy) { advance(step.fallbackWaitMs) }
+                        service.tapPercent(fx, fy, shouldContinue = alive) { advance(step.fallbackWaitMs) }
                     }
                 }
             }
             ResinActionType.TAP -> {
                 logAndRefresh(step.name)
-                service.tapPercent(xPct, yPct) { advance(step.delayMs) }
+                service.tapPercent(xPct, yPct, shouldContinue = alive) { advance(step.delayMs) }
             }
         }
     }
 
     // ==================== SERVICE LIFECYCLE ====================
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        intent?.getStringExtra(EXTRA_MODE)?.let { name ->
+        // Bấm "Bật menu nổi" lần nữa khi bot đang chạy không được đổi chế độ giữa chừng.
+        if (!session.isActive) intent?.getStringExtra(EXTRA_MODE)?.let { name ->
             currentMode = runCatching { MacroMode.valueOf(name) }.getOrDefault(MacroMode.DIALOG_SKIP)
             selectedSection = currentMode.section
         }
@@ -469,11 +509,28 @@ class FloatingOverlayService : Service() {
             "bubble_small.jpeg"
         )
         for (name in candidates) {
-            runCatching {
-                assets.open(name).use { return BitmapFactory.decodeStream(it) }
-            }
+            val bmp = runCatching { decodeSampledAsset(name, 256) }.getOrNull()
+            if (bmp != null) return bmp
         }
         return null
+    }
+
+    private fun decodeSampledAsset(name: String, maxSidePx: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        assets.open(name).use { BitmapFactory.decodeStream(it, null, bounds) }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = OverlayGeometry.sampleSize(bounds.outWidth, bounds.outHeight, maxSidePx)
+        }
+        return assets.open(name).use { BitmapFactory.decodeStream(it, null, opts) }
+    }
+
+    private fun decodeSampledFile(path: String, maxSidePx: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = OverlayGeometry.sampleSize(bounds.outWidth, bounds.outHeight, maxSidePx)
+        }
+        return BitmapFactory.decodeFile(path, opts)
     }
 
     private fun loadPanelDrawable(): Drawable? {
@@ -498,7 +555,7 @@ class FloatingOverlayService : Service() {
                         }
                     )
                 } else {
-                    val bmp = BitmapFactory.decodeFile(customFile.absolutePath)
+                    val bmp = decodeSampledFile(customFile.absolutePath, 1280)
                     if (bmp != null) return BitmapDrawable(resources, bmp)
                 }
             }
@@ -586,24 +643,7 @@ class FloatingOverlayService : Service() {
         Toast.makeText(this, logMsg, Toast.LENGTH_LONG).show()
     }
 
-    @Suppress("DEPRECATION")
-    private fun getRealScreenSize(): Pair<Int, Int> {
-        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        val (rawW, rawH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bounds = wm.maximumWindowMetrics.bounds
-            bounds.width() to bounds.height()
-        } else {
-            val metrics = DisplayMetrics()
-            wm.defaultDisplay.getRealMetrics(metrics)
-            metrics.widthPixels to metrics.heightPixels
-        }
-        val dm = getSystemService(DISPLAY_SERVICE) as? DisplayManager
-        val rot = dm?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
-        val isLandscape = (rot == Surface.ROTATION_90 || rot == Surface.ROTATION_270)
-        val maxDim = maxOf(rawW, rawH)
-        val minDim = minOf(rawW, rawH)
-        return if (isLandscape) (maxDim to minDim) else (minDim to maxDim)
-    }
+    private fun getRealScreenSize(): Pair<Int, Int> = ScreenMetrics.realSize(this)
 
     private fun overlayWindowType(): Int {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -666,6 +706,9 @@ class FloatingOverlayService : Service() {
             setTypeface(null, Typeface.BOLD)
             setTextColor(UiTheme.TEXT_PRIMARY)
             setPadding(UiTheme.dp(6, density), 0, UiTheme.dp(10, density), 0)
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
         val topBar = LinearLayout(this).apply {
@@ -674,7 +717,7 @@ class FloatingOverlayService : Service() {
             setPadding(UiTheme.dp(10, density), UiTheme.dp(6, density), UiTheme.dp(10, density), UiTheme.dp(6, density))
             background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER_STRONG, 8f, density)
             layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
+                OverlayGeometry.markerBarWidth(getRealScreenSize().first, density),
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP or Gravity.CENTER_HORIZONTAL
             ).apply {
@@ -752,12 +795,11 @@ class FloatingOverlayService : Service() {
             )
             topBar.addView(
                 makeBarBtn("Mặc định", UiTheme.BG_ELEVATED, UiTheme.BORDER, UiTheme.BORDER, UiTheme.TEXT_PRIMARY) {
-                    ButtonCoordsStore.resetAll(this)
                     BotButton.entries.forEach { btn ->
                         draftCoords[btn] = btn.defaultX to btn.defaultY
                     }
                     placeMarkers()
-                    coordHintTv.text = "Đã đặt lại tọa độ mặc định"
+                    coordHintTv.text = "Đã đặt lại mặc định • bấm Lưu để áp dụng"
                 }
             )
             topBar.addView(
@@ -867,6 +909,19 @@ class FloatingOverlayService : Service() {
             root.addView(marker)
         }
 
+        // Xoay màn hình khi đang xem/chỉnh: dàn lại thanh điều khiển và các chấm theo kích thước mới.
+        root.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if (r - l != oldR - oldL || b - t != oldB - oldT) {
+                topBar.layoutParams = (topBar.layoutParams as FrameLayout.LayoutParams).apply {
+                    width = OverlayGeometry.markerBarWidth(getRealScreenSize().first, density)
+                }
+                root.post {
+                    placeMarkers()
+                    topBar.bringToFront()
+                }
+            }
+        }
+
         markerOverlayView = root
         overlayMode = if (editable) OverlayMode.CALIBRATE else OverlayMode.PREVIEW
         runCatching { windowManager.addView(root, overlayParams) }
@@ -910,11 +965,19 @@ class FloatingOverlayService : Service() {
     // ==================== OVERLAY INITIALIZATION ====================
     private fun computePanelDimensions(density: Float): Pair<Int, Int> {
         val (screenW, screenH) = getRealScreenSize()
-        val maxW = (screenW * 0.94f).toInt().coerceAtLeast(UiTheme.dp(280, density))
-        val maxH = (screenH * 0.90f).toInt().coerceAtLeast(UiTheme.dp(240, density))
-        val targetW = minOf(UiTheme.dp(470, density), maxW)
-        val targetH = minOf(UiTheme.dp(360, density), maxH)
-        return targetW to targetH
+        return OverlayGeometry.panelSize(screenW, screenH, density)
+    }
+
+    /** Đồng bộ sidebar và số dòng log theo kích thước panel hiện tại (dọc/ngang). */
+    private fun applyPanelSizing(density: Float) {
+        sidebarView?.let { sb ->
+            sb.layoutParams = sb.layoutParams.apply {
+                width = OverlayGeometry.sidebarWidth(panelParams.width, density)
+            }
+        }
+        if (::panelMiniLogText.isInitialized) {
+            panelMiniLogText.maxLines = OverlayGeometry.miniLogMaxLines(panelParams.height, density)
+        }
     }
 
     private fun initOverlays() {
@@ -1075,11 +1138,12 @@ class FloatingOverlayService : Service() {
 
         // ==================== SIDEBAR ====================
         val sidebar = LinearLayout(this).apply {
+            sidebarView = this
             orientation = LinearLayout.VERTICAL
             setPadding(UiTheme.dp(8, density), UiTheme.dp(8, density), UiTheme.dp(8, density), UiTheme.dp(8, density))
             setBackgroundColor(UiTheme.SCRIM_SIDEBAR)
             layoutParams = LinearLayout.LayoutParams(
-                UiTheme.dp(116, density),
+                OverlayGeometry.sidebarWidth(panelParams.width, density),
                 LinearLayout.LayoutParams.MATCH_PARENT
             )
         }
@@ -1226,6 +1290,8 @@ class FloatingOverlayService : Service() {
             setTypeface(null, Typeface.BOLD)
             setTextColor(UiTheme.TEXT_PRIMARY)
             setPadding(0, 0, 0, UiTheme.dp(5, density))
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }
         controlCard.addView(panelStatsText)
 
@@ -1280,7 +1346,7 @@ class FloatingOverlayService : Service() {
             typeface = Typeface.MONOSPACE
             setTextColor(UiTheme.TEXT_SECONDARY)
             minLines = 2
-            maxLines = 3
+            maxLines = OverlayGeometry.miniLogMaxLines(panelParams.height, density)
             setPadding(UiTheme.dp(8, density), UiTheme.dp(5, density), UiTheme.dp(8, density), UiTheme.dp(5, density))
             background = UiTheme.rounded(UiTheme.BG_LOG, UiTheme.BORDER, 6f, density)
             layoutParams = LinearLayout.LayoutParams(
@@ -1842,6 +1908,7 @@ class FloatingOverlayService : Service() {
         )
         panelParams.x = cx
         panelParams.y = cy
+        applyPanelSizing(density)
 
         if (selectedSection == MacroSection.RESIN_FARM) {
             rebuildRightContent(density)
@@ -1885,7 +1952,7 @@ class FloatingOverlayService : Service() {
         nextRunAtMs = 0L
         runToken++
         handler.removeCallbacksAndMessages(null)
-        session.start(System.currentTimeMillis(), currentMode.label)
+        session.start(nowMs(), currentMode.label)
         collapsePanel()
         scheduleLoop(runToken, 400L)
         handler.post(uiTickRunnable)
@@ -1893,7 +1960,10 @@ class FloatingOverlayService : Service() {
     }
 
     private fun togglePauseResume() {
-        val now = System.currentTimeMillis()
+        val now = nowMs()
+        // Chống bấm liên tục: mỗi lần đổi trạng thái phải cách nhau đủ xa để token/handler kịp dọn.
+        if (now - lastToggleAtMs < 250L) return
+        lastToggleAtMs = now
         when (session.state) {
             BotRunState.RUNNING -> {
                 runToken++
@@ -1915,7 +1985,7 @@ class FloatingOverlayService : Service() {
                 if (runningResinMode) {
                     val team = selectedResinTeam
                     if (team != null) {
-                        scheduleResinLoop(team, token, 350L)
+                        scheduleResinLoop(team, token, 350L, resinResumeIndex)
                     } else {
                         stopBot("Chưa chọn team")
                         return
@@ -1946,10 +2016,11 @@ class FloatingOverlayService : Service() {
 
     private fun stopBot(reason: String? = null) {
         runningResinMode = false
+        resinResumeIndex = 0
         nextRunAtMs = 0L
         runToken++
         handler.removeCallbacksAndMessages(null)
-        session.stop(System.currentTimeMillis(), reason)
+        session.stop(nowMs(), reason)
         updateCooldownUi(0)
         if (selectedSection == MacroSection.RESIN_FARM && ::rightContentContainer.isInitialized) {
             rightContentContainer.post { rebuildRightContent(resources.displayMetrics.density) }
@@ -1986,7 +2057,7 @@ class FloatingOverlayService : Service() {
 
     private fun updateStatsUi() {
         if (!::panelStatsText.isInitialized) return
-        val elapsedStr = BotSessionController.formatDuration(session.elapsedMs(System.currentTimeMillis()))
+        val elapsedStr = BotSessionController.formatDuration(session.elapsedMs(nowMs()))
         val stateLabel = when (session.state) {
             BotRunState.RUNNING -> "Đang chạy: ${activeRunLabel()}"
             BotRunState.PAUSED -> "Tạm dừng: ${activeRunLabel()}"
@@ -2094,26 +2165,69 @@ class FloatingOverlayService : Service() {
 
     override fun onDestroy() {
         BotAccessibilityService.onEmergencyStop = null
+        layoutHandler.removeCallbacksAndMessages(null)
+        // Nhả MediaProjection cùng menu nổi để không để luồng chụp màn hình chạy mồ côi.
+        ScreenCaptureService.instance?.shutdown()
         runningResinMode = false
         nextRunAtMs = 0L
         runToken++
         handler.removeCallbacksAndMessages(null)
-        session.stop(System.currentTimeMillis())
+        session.stop(nowMs())
         stopPanelAnimation()
-        if (overlayMode != OverlayMode.NONE && markerOverlayView != null) {
-            runCatching { windowManager.removeView(markerOverlayView) }
-            markerOverlayView = null
-            overlayMode = OverlayMode.NONE
-        } else if (expanded && ::panelView.isInitialized) {
-            runCatching { windowManager.removeView(panelView) }
-            expanded = false
-        } else if (::bubbleContainer.isInitialized) {
-            runCatching { windowManager.removeView(bubbleContainer) }
+        if (::windowManager.isInitialized) {
+            markerOverlayView?.let { runCatching { windowManager.removeView(it) } }
+            if (::panelView.isInitialized && panelView.isAttachedToWindow) {
+                runCatching { windowManager.removeView(panelView) }
+            }
+            if (::bubbleContainer.isInitialized && bubbleContainer.isAttachedToWindow) {
+                runCatching { windowManager.removeView(bubbleContainer) }
+            }
         }
+        markerOverlayView = null
+        overlayMode = OverlayMode.NONE
+        expanded = false
+        panelBgImageView?.setImageDrawable(null)
         bubbleBitmap?.recycle()
         bubbleBitmap = null
         panelBgDrawable = null
         super.onDestroy()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!::windowManager.isInitialized) return
+        layoutHandler.removeCallbacksAndMessages(null)
+        layoutHandler.post { relayoutForScreenChange() }
+        // Metrics của một số máy cập nhật trễ sau xoay; dàn lại lần 2 cho chắc.
+        layoutHandler.postDelayed({ relayoutForScreenChange() }, 400L)
+    }
+
+    private fun relayoutForScreenChange() {
+        if (!::windowManager.isInitialized || !::bubbleParams.isInitialized || !::panelParams.isInitialized) return
+        val density = resources.displayMetrics.density
+        val (screenW, screenH) = getRealScreenSize()
+
+        val (bx, by) = BotSessionController.clampOverlayPosition(
+            bubbleParams.x, bubbleParams.y, bubbleParams.width, bubbleParams.height, screenW, screenH
+        )
+        bubbleParams.x = bx
+        bubbleParams.y = by
+        if (::bubbleContainer.isInitialized && bubbleContainer.isAttachedToWindow) {
+            runCatching { windowManager.updateViewLayout(bubbleContainer, bubbleParams) }
+        }
+
+        val (pw, ph) = OverlayGeometry.panelSize(screenW, screenH, density)
+        panelParams.width = pw
+        panelParams.height = ph
+        val (px, py) = BotSessionController.clampOverlayPosition(
+            panelParams.x, panelParams.y, pw, ph, screenW, screenH
+        )
+        panelParams.x = px
+        panelParams.y = py
+        applyPanelSizing(density)
+        if (::panelView.isInitialized && panelView.isAttachedToWindow) {
+            runCatching { windowManager.updateViewLayout(panelView, panelParams) }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

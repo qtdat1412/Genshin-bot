@@ -1,6 +1,7 @@
 package com.genshin.bot
 
 import android.content.Context
+import android.content.SharedPreferences
 
 enum class BotButton(
     val key: String,
@@ -31,50 +32,107 @@ object ButtonCoordsStore {
         fallbackX: Float,
         fallbackY: Float
     ): Pair<Float, Float> {
-        val safeX = if (x.isFinite()) x else fallbackX
-        val safeY = if (y.isFinite()) y else fallbackY
+        val safeFallbackX = if (fallbackX.isFinite()) fallbackX else 0.5f
+        val safeFallbackY = if (fallbackY.isFinite()) fallbackY else 0.5f
+        val safeX = if (x.isFinite()) x else safeFallbackX
+        val safeY = if (y.isFinite()) y else safeFallbackY
         return safeX.coerceIn(MIN_PCT, MAX_PCT) to safeY.coerceIn(MIN_PCT, MAX_PCT)
     }
 
-    fun get(context: Context, button: BotButton): Pair<Float, Float> {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val rawX = prefs.getFloat("${button.key}_x", button.defaultX)
-        val rawY = prefs.getFloat("${button.key}_y", button.defaultY)
+    fun toScreenPixel(
+        xPct: Float,
+        yPct: Float,
+        screenWidth: Int,
+        screenHeight: Int,
+        jitterX: Int = 0,
+        jitterY: Int = 0,
+        fallbackX: Float = 0.5f,
+        fallbackY: Float = 0.5f
+    ): Pair<Float, Float> {
+        val safeW = screenWidth.coerceAtLeast(2)
+        val safeH = screenHeight.coerceAtLeast(2)
+        val maxX = (safeW - 2).coerceAtLeast(1).toFloat()
+        val maxY = (safeH - 2).coerceAtLeast(1).toFloat()
+        val safeFx = if (fallbackX.isFinite()) fallbackX.coerceIn(0f, 1f) else 0.5f
+        val safeFy = if (fallbackY.isFinite()) fallbackY.coerceIn(0f, 1f) else 0.5f
+        val clampedX = (if (xPct.isFinite()) xPct else safeFx).coerceIn(0f, 1f)
+        val clampedY = (if (yPct.isFinite()) yPct else safeFy).coerceIn(0f, 1f)
+        val px = (safeW * clampedX + jitterX).coerceIn(1f, maxX)
+        val py = (safeH * clampedY + jitterY).coerceIn(1f, maxY)
+        return px to py
+    }
+
+    fun fromScreenPixel(
+        px: Float,
+        py: Float,
+        screenWidth: Int,
+        screenHeight: Int,
+        fallbackX: Float = 0.5f,
+        fallbackY: Float = 0.5f
+    ): Pair<Float, Float> {
+        if (screenWidth <= 0 || screenHeight <= 0 || !px.isFinite() || !py.isFinite()) {
+            return normalizeCoord(fallbackX, fallbackY, 0.5f, 0.5f)
+        }
+        return normalizeCoord(px / screenWidth.toFloat(), py / screenHeight.toFloat(), fallbackX, fallbackY)
+    }
+
+    fun readFrom(prefs: SharedPreferences, button: BotButton): Pair<Float, Float> {
+        val rawX = SafePrefs.getFloatSafe(prefs, "${button.key}_x", button.defaultX)
+        val rawY = SafePrefs.getFloatSafe(prefs, "${button.key}_y", button.defaultY)
         return normalizeCoord(rawX, rawY, button.defaultX, button.defaultY)
     }
 
+    fun readAllFrom(prefs: SharedPreferences): Map<BotButton, Pair<Float, Float>> {
+        return BotButton.entries.associateWith { button -> readFrom(prefs, button) }
+    }
+
+    fun get(context: Context, button: BotButton): Pair<Float, Float> {
+        return runCatching {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            readFrom(prefs, button)
+        }.getOrElse {
+            normalizeCoord(button.defaultX, button.defaultY, button.defaultX, button.defaultY)
+        }
+    }
+
     fun getAll(context: Context): Map<BotButton, Pair<Float, Float>> {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return BotButton.entries.associateWith { button ->
-            val rawX = prefs.getFloat("${button.key}_x", button.defaultX)
-            val rawY = prefs.getFloat("${button.key}_y", button.defaultY)
-            normalizeCoord(rawX, rawY, button.defaultX, button.defaultY)
+        return runCatching {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            readAllFrom(prefs)
+        }.getOrElse {
+            BotButton.entries.associateWith { btn -> btn.defaultX to btn.defaultY }
         }
     }
 
     fun set(context: Context, button: BotButton, x: Float, y: Float) {
         val (nx, ny) = normalizeCoord(x, y, button.defaultX, button.defaultY)
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putFloat("${button.key}_x", nx)
-            .putFloat("${button.key}_y", ny)
-            .apply()
+        runCatching {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putFloat("${button.key}_x", nx)
+                .putFloat("${button.key}_y", ny)
+                .apply()
+        }
     }
 
     fun saveAll(context: Context, coords: Map<BotButton, Pair<Float, Float>>) {
-        val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-        coords.forEach { (btn, pair) ->
-            val (nx, ny) = normalizeCoord(pair.first, pair.second, btn.defaultX, btn.defaultY)
-            editor.putFloat("${btn.key}_x", nx)
-            editor.putFloat("${btn.key}_y", ny)
+        runCatching {
+            val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            coords.forEach { (btn, pair) ->
+                val (nx, ny) = normalizeCoord(pair.first, pair.second, btn.defaultX, btn.defaultY)
+                editor.putFloat("${btn.key}_x", nx)
+                editor.putFloat("${btn.key}_y", ny)
+            }
+            editor.apply()
         }
-        editor.apply()
     }
 
     fun resetAll(context: Context) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .apply()
+        runCatching {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .apply()
+        }
     }
 }

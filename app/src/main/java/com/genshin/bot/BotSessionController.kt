@@ -42,6 +42,9 @@ class BotSessionController(
     val isPaused: Boolean get() = state == BotRunState.PAUSED
     val isActive: Boolean get() = state != BotRunState.IDLE
 
+    /** Số thứ tự của lượt sắp chạy. loopCount chỉ tăng khi một lượt đã chạy xong. */
+    val nextLoopNumber: Int get() = loopCount + 1
+
     fun start(nowMs: Long, label: String) {
         state = BotRunState.RUNNING
         loopCount = 0
@@ -81,6 +84,7 @@ class BotSessionController(
         }
     }
 
+    /** Gọi khi một lượt đã hoàn tất, để Tự dừng N lượt không cắt ngang lượt thứ N. */
     fun recordLoop(): Int {
         loopCount++
         return loopCount

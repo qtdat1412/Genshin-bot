@@ -47,8 +47,12 @@ object ResinDomainConfig {
     const val LOOP_COOLDOWN_MS = 380L
 
     fun computeJoystickDragTarget(jx: Float, jy: Float): Pair<Float, Float> {
-        val safeX = jx.coerceIn(ButtonCoordsStore.MIN_PCT, ButtonCoordsStore.MAX_PCT)
-        val safeY = jy.coerceIn(ButtonCoordsStore.MIN_PCT, ButtonCoordsStore.MAX_PCT)
+        val (safeX, safeY) = ButtonCoordsStore.normalizeCoord(
+            jx,
+            jy,
+            BotButton.JOYSTICK.defaultX,
+            BotButton.JOYSTICK.defaultY
+        )
         val endY = (safeY - JOYSTICK_DRAG_UP_PCT).coerceAtLeast(0.05f)
         return safeX to endY
     }

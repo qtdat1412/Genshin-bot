@@ -125,8 +125,10 @@ class MainActivity : AppCompatActivity() {
         mainLayout.addView(tabContainer)
         mainLayout.addView(buildBottomNav(density))
 
-        switchTab(0, density)
-        applyCatalogFilter(0, density)
+        val restoredMode = savedInstanceState?.getInt(STATE_MODE_ID, 0) ?: 0
+        if (restoredMode > 0 && modeGroup.findViewById<View>(restoredMode) != null) modeGroup.check(restoredMode)
+        switchTab((savedInstanceState?.getInt(STATE_TAB, 0) ?: 0).coerceIn(0, 2), density)
+        applyCatalogFilter((savedInstanceState?.getInt(STATE_FILTER, 0) ?: 0).coerceIn(0, 2), density)
         setContentView(mainLayout)
     }
 
@@ -142,7 +144,7 @@ class MainActivity : AppCompatActivity() {
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16, density), dp(24, density), dp(16, density), dp(24, density))
+            setPadding(dp(16, density), pageVPad(density), dp(16, density), pageVPad(density))
         }
 
         val headerRow = LinearLayout(this).apply {
@@ -291,7 +293,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildCatalogTab(density: Float): LinearLayout {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16, density), dp(24, density), dp(16, density), dp(8, density))
+            setPadding(dp(16, density), pageVPad(density), dp(16, density), dp(8, density))
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -623,7 +625,7 @@ class MainActivity : AppCompatActivity() {
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16, density), dp(24, density), dp(16, density), dp(24, density))
+            setPadding(dp(16, density), pageVPad(density), dp(16, density), pageVPad(density))
         }
 
         val title = TextView(this).apply {
@@ -814,7 +816,7 @@ class MainActivity : AppCompatActivity() {
 
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(12, density), dp(8, density), dp(12, density), dp(10, density))
+            setPadding(dp(12, density), dp(if (isLandscape()) 4 else 8, density), dp(12, density), dp(if (isLandscape()) 4 else 10, density))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -973,6 +975,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun dp(value: Int, density: Float): Int = UiTheme.dp(value, density)
 
+    private fun isLandscape(): Boolean =
+        resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+
+    // Màn ngang rất thấp: giảm lề trên/dưới để nội dung và danh sách có thêm chỗ.
+    private fun pageVPad(density: Float): Int = dp(if (isLandscape()) 12 else 24, density)
+
     override fun onResume() {
         super.onResume()
         val density = resources.displayMetrics.density
@@ -996,6 +1004,13 @@ class MainActivity : AppCompatActivity() {
             8f,
             density
         )
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(STATE_TAB, currentTab)
+        outState.putInt(STATE_FILTER, catalogFilter)
+        outState.putInt(STATE_MODE_ID, modeGroup.checkedRadioButtonId)
     }
 
     override fun onDestroy() {
@@ -1028,6 +1043,9 @@ class MainActivity : AppCompatActivity() {
         private const val PREFS_ASSETS = "genshin_bot_assets"
         private const val KEY_MATERIAL_IMAGES = "material_images"
         private const val KEY_TREE_IMAGES = "tree_images"
+        private const val STATE_TAB = "state_tab"
+        private const val STATE_FILTER = "state_filter"
+        private const val STATE_MODE_ID = "state_mode_id"
 
         private const val LINK_DISCORD = "https://discord.gg/usagdva9"
         private const val LINK_FACEBOOK = "https://www.facebook.com/share/19y54EsyEA/"
