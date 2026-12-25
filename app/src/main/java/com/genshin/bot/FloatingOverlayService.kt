@@ -220,17 +220,20 @@ class FloatingOverlayService : Service() {
                 actualElapsedMs = elapsedMs,
                 baseDelayMs = baseWait
             )
-            if (timing.logMessage != null) {
-                logAndRefresh(timing.logMessage)
-            }
             if (timing.pauseDueToFailures) {
                 runToken++
                 handler.removeCallbacksAndMessages(null)
                 nextRunAtMs = 0L
                 session.pause(nowMs())
+                if (timing.logMessage != null) {
+                    session.appendLog(timing.logMessage)
+                }
                 updateCooldownUi(0)
                 refreshPanelInfo()
                 return@tapPercent
+            }
+            if (timing.logMessage != null) {
+                logAndRefresh(timing.logMessage)
             }
             val nextIdx = if (timing.retrySameStep) index else index + 1
             pausedMacroStepIndex = if (nextIdx < steps.size) nextIdx else 0
@@ -303,22 +306,22 @@ class FloatingOverlayService : Service() {
                         return@postDelayed
                     }
                     val (ix, iy) = ButtonCoordsStore.get(this, BotButton.INTERACT)
-                    svc1.tapPercent(ix, iy) { _, _ ->
+                    svc1.tapPercent(ix, iy) firstTap@{ _, _ ->
                         if (isServiceDestroyed || !session.isRunning || !runningResinMode || token != comboEngine.runToken) {
-                            return@tapPercent
+                            return@firstTap
                         }
-                        handler.postDelayed({
+                        handler.postDelayed(Runnable secondDelay@{
                             if (isServiceDestroyed || !session.isRunning || !runningResinMode || token != comboEngine.runToken) {
-                                return@postDelayed
+                                return@secondDelay
                             }
                             val svc2 = BotAccessibilityService.instance
                             if (svc2 == null) {
                                 pauseForAccessibilityLoss()
-                                return@postDelayed
+                                return@secondDelay
                             }
-                            svc2.tapPercent(ix, iy) { _, _ ->
+                            svc2.tapPercent(ix, iy) secondTap@{ _, _ ->
                                 if (isServiceDestroyed || !session.isRunning || !runningResinMode || token != comboEngine.runToken) {
-                                    return@tapPercent
+                                    return@secondTap
                                 }
                                 scheduleResinLoop(team, token, ResinDomainConfig.AFTER_KEY_TAP_WAIT_MS)
                             }

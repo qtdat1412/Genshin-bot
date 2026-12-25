@@ -235,14 +235,16 @@ class ComboExecutionEngine(
             actualElapsedMs = actualElapsedMs,
             baseDelayMs = baseDelayMs
         )
-        if (timing.logMessage != null) {
-            session.appendLog(timing.logMessage)
-        }
-
         if (timing.pauseDueToFailures) {
             runToken++
             session.pause(nowMs)
-            return StepAdvanceDecision.AutoPaused(timing.logMessage ?: "Tự tạm dừng do lỗi cảm ứng")
+            val reason = timing.logMessage ?: "Tự tạm dừng do lỗi cảm ứng"
+            session.appendLog(reason)
+            return StepAdvanceDecision.AutoPaused(reason)
+        }
+
+        if (timing.logMessage != null) {
+            session.appendLog(timing.logMessage)
         }
 
         if (timing.retrySameStep) {
