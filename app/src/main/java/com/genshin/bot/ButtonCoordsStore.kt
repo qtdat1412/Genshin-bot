@@ -21,6 +21,12 @@ enum class BotButton(
     SLOT_3("btn_slot_3", "S3", 0.890f, 0.450f, "#0891B2")
 }
 
+enum class ScreenAspectPreset(val label: String) {
+    RATIO_16_9("16:9"),
+    RATIO_19_5_9("19.5:9"),
+    RATIO_20_9("20:9")
+}
+
 object ButtonCoordsStore {
     private const val PREFS_NAME = "genshin_bot_coords"
     const val MIN_PCT = 0.01f
@@ -138,6 +144,54 @@ object ButtonCoordsStore {
             }
             editor.apply()
         }
+    }
+
+    fun presetCoords(preset: ScreenAspectPreset): Map<BotButton, Pair<Float, Float>> {
+        val raw = when (preset) {
+            ScreenAspectPreset.RATIO_16_9 -> mapOf(
+                BotButton.JOYSTICK to (0.140f to 0.755f),
+                BotButton.ATTACK to (0.835f to 0.770f),
+                BotButton.SKILL_E to (0.750f to 0.855f),
+                BotButton.BURST_Q to (0.665f to 0.855f),
+                BotButton.INTERACT to (0.745f to 0.520f),
+                BotButton.GADGET to (0.310f to 0.890f),
+                BotButton.SLOT_1 to (0.915f to 0.250f),
+                BotButton.SLOT_2 to (0.915f to 0.355f),
+                BotButton.SLOT_3 to (0.915f to 0.460f)
+            )
+            ScreenAspectPreset.RATIO_19_5_9 -> mapOf(
+                BotButton.JOYSTICK to (0.160f to 0.755f),
+                BotButton.ATTACK to (0.805f to 0.770f),
+                BotButton.SKILL_E to (0.730f to 0.855f),
+                BotButton.BURST_Q to (0.655f to 0.855f),
+                BotButton.INTERACT to (0.735f to 0.520f),
+                BotButton.GADGET to (0.325f to 0.890f),
+                BotButton.SLOT_1 to (0.895f to 0.250f),
+                BotButton.SLOT_2 to (0.895f to 0.350f),
+                BotButton.SLOT_3 to (0.895f to 0.450f)
+            )
+            ScreenAspectPreset.RATIO_20_9 -> mapOf(
+                BotButton.JOYSTICK to (0.170f to 0.755f),
+                BotButton.ATTACK to (0.795f to 0.770f),
+                BotButton.SKILL_E to (0.720f to 0.855f),
+                BotButton.BURST_Q to (0.645f to 0.855f),
+                BotButton.INTERACT to (0.725f to 0.520f),
+                BotButton.GADGET to (0.335f to 0.890f),
+                BotButton.SLOT_1 to (0.885f to 0.250f),
+                BotButton.SLOT_2 to (0.885f to 0.350f),
+                BotButton.SLOT_3 to (0.885f to 0.450f)
+            )
+        }
+        return BotButton.entries.associateWith { btn ->
+            val p = raw[btn] ?: (btn.defaultX to btn.defaultY)
+            normalizeCoord(p.first, p.second, btn.defaultX, btn.defaultY)
+        }
+    }
+
+    fun applyPreset(context: Context, preset: ScreenAspectPreset): Map<BotButton, Pair<Float, Float>> {
+        val coords = presetCoords(preset)
+        saveAll(context, coords)
+        return coords
     }
 
     fun resetAll(context: Context) {

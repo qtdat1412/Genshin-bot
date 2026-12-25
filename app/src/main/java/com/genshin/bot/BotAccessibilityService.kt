@@ -30,7 +30,14 @@ class BotAccessibilityService : AccessibilityService() {
         onServiceReconnected?.invoke()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val pkg = event.packageName?.toString()
+            if (!pkg.isNullOrBlank()) {
+                onForegroundPackageChanged?.invoke(pkg)
+            }
+        }
+    }
 
     override fun onInterrupt() {
         onServiceDisconnected?.invoke()
@@ -319,5 +326,8 @@ class BotAccessibilityService : AccessibilityService() {
 
         @Volatile
         var onServiceReconnected: (() -> Unit)? = null
+
+        @Volatile
+        var onForegroundPackageChanged: ((String) -> Unit)? = null
     }
 }
