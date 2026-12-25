@@ -4,10 +4,12 @@ import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
+import android.graphics.drawable.Icon
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.Image
@@ -19,6 +21,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.Surface
@@ -26,6 +29,9 @@ import android.view.WindowManager
 
 class ScreenCaptureService : Service() {
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
@@ -34,6 +40,7 @@ class ScreenCaptureService : Service() {
 
     private val frameLock = Any()
     private var latestImage: Image? = null
+    private var latestFrameAtMs = 0L
     @Volatile
     private var captureWidth = 0
     @Volatile
@@ -57,9 +64,7 @@ class ScreenCaptureService : Service() {
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
-            releaseAll()
-            stopForegroundCompat()
-            stopSelf()
+            shutdown()
         }
     }
 
@@ -67,14 +72,12 @@ class ScreenCaptureService : Service() {
         super.onCreate()
         instance = this
         (getSystemService(DISPLAY_SERVICE) as? DisplayManager)
-            ?.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
+            ?.registerDisplayListener(displayListener, mainHandler)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            releaseAll()
-            stopForegroundCompat()
-            stopSelf()
+            shutdown()
             return START_NOT_STICKY
         }
 
@@ -88,8 +91,7 @@ class ScreenCaptureService : Service() {
             }
 
             if (resultData == null || resultCode != Activity.RESULT_OK) {
-                stopForegroundCompat()
-                stopSelf()
+                shutdown()
                 return START_NOT_STICKY
             }
 
@@ -118,8 +120,7 @@ class ScreenCaptureService : Service() {
                 mgr?.getMediaProjection(resultCode, resultData)
             }.getOrNull()
             if (projection == null) {
-                stopForegroundCompat()
-                stopSelf()
+                shutdown()
                 return START_NOT_STICKY
             }
             mediaProjection = projection
@@ -129,7 +130,7 @@ class ScreenCaptureService : Service() {
             val handler = Handler(thread.looper)
             captureHandler = handler
 
-            runCatching { projection.registerCallback(projectionCallback, handler) }
+            runCatching { projection.registerCallback(projectionCallback, mainHandler) }
 
             val (w, h, dpi) = getCurrentDisplaySpec()
             if (w > 1 && h > 1) {
@@ -138,6 +139,16 @@ class ScreenCaptureService : Service() {
         }
 
         return START_NOT_STICKY
+    }
+
+    fun shutdown() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { shutdown() }
+            return
+        }
+        releaseAll()
+        stopForegroundCompat()
+        stopSelf()
     }
 
     private fun scheduleCaptureResize(rawW: Int, rawH: Int, dpi: Int) {
@@ -169,6 +180,7 @@ class ScreenCaptureService : Service() {
                 }
                 runCatching { latestImage?.close() }
                 latestImage = img
+                latestFrameAtMs = SystemClock.elapsedRealtime()
             }
         }, handler)
 
@@ -177,6 +189,7 @@ class ScreenCaptureService : Service() {
             oldReader = imageReader
             runCatching { latestImage?.close() }
             latestImage = null
+            latestFrameAtMs = 0L
             imageReader = newReader
             captureWidth = targetW
             captureHeight = targetH
@@ -209,6 +222,7 @@ class ScreenCaptureService : Service() {
                 if (imageReader === newReader) {
                     runCatching { latestImage?.close() }
                     latestImage = null
+                    latestFrameAtMs = 0L
                     imageReader = null
                     captureWidth = 0
                     captureHeight = 0
@@ -233,8 +247,11 @@ class ScreenCaptureService : Service() {
         }
         return synchronized(frameLock) {
             val img = latestImage ?: return@synchronized null
+            if (latestFrameAtMs > 0L && (SystemClock.elapsedRealtime() - latestFrameAtMs) > MAX_FRAME_AGE_MS) {
+                return@synchronized null
+            }
             runCatching {
-                PixelColorSampler.checkBurstReady(img, qBtnX, qBtnY)
+                PixelColorSampler.checkBurstReady(img, qBtnX, qBtnY, sampleRadiusPx = SAMPLE_RADIUS_PX)
             }.getOrNull()
         }
     }
@@ -267,6 +284,19 @@ class ScreenCaptureService : Service() {
     }
 
     private fun buildNotification(): Notification {
+        val stopIntent = Intent(this, ScreenCaptureService::class.java).apply { action = ACTION_STOP }
+        val stopPending = PendingIntent.getService(
+            this,
+            0,
+            stopIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val stopAction = Notification.Action.Builder(
+            Icon.createWithResource(this, applicationInfo.icon),
+            "Tắt soi Q",
+            stopPending
+        ).build()
+
         val mgr = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -278,6 +308,7 @@ class ScreenCaptureService : Service() {
             return Notification.Builder(this, CHANNEL_ID)
                 .setContentTitle("GenshinBot đang soi trạng thái nút Q")
                 .setSmallIcon(applicationInfo.icon)
+                .addAction(stopAction)
                 .setOngoing(true)
                 .build()
         }
@@ -285,6 +316,7 @@ class ScreenCaptureService : Service() {
         return Notification.Builder(this)
             .setContentTitle("GenshinBot đang soi trạng thái nút Q")
             .setSmallIcon(applicationInfo.icon)
+            .addAction(stopAction)
             .build()
     }
 
@@ -308,6 +340,7 @@ class ScreenCaptureService : Service() {
         synchronized(frameLock) {
             runCatching { latestImage?.close() }
             latestImage = null
+            latestFrameAtMs = 0L
             runCatching { imageReader?.setOnImageAvailableListener(null, null) }
             runCatching { imageReader?.close() }
             imageReader = null
@@ -331,6 +364,7 @@ class ScreenCaptureService : Service() {
         (getSystemService(DISPLAY_SERVICE) as? DisplayManager)?.unregisterDisplayListener(displayListener)
         releaseAll()
         stopForegroundCompat()
+        mainHandler.removeCallbacksAndMessages(null)
         if (instance === this) instance = null
         super.onDestroy()
     }
@@ -344,8 +378,10 @@ class ScreenCaptureService : Service() {
         const val EXTRA_RESULT_DATA = "result_data"
         private const val CHANNEL_ID = "genshin_bot_capture"
         private const val NOTIF_ID = 7201
-        const val MAX_CAPTURE_LONG_EDGE = 1280
+        const val MAX_CAPTURE_LONG_EDGE = 960
         private const val MAX_READER_IMAGES = 2
+        private const val SAMPLE_RADIUS_PX = 1
+        private const val MAX_FRAME_AGE_MS = 30_000L
 
         @Volatile
         var instance: ScreenCaptureService? = null

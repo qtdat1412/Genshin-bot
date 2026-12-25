@@ -895,6 +895,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @Suppress("UNUSED_PARAMETER")
     private fun createSectionTitle(text: String, density: Float): TextView {
         return TextView(this).apply {
             this.text = text

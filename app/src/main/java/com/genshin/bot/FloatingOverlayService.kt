@@ -1,8 +1,11 @@
 package com.genshin.bot
 
 import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -27,6 +30,7 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.View
 import android.view.ViewOutlineProvider
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -65,9 +69,14 @@ class FloatingOverlayService : Service() {
     private val modeSwitches = mutableMapOf<MacroMode, Switch>()
 
     private val handler = Handler(Looper.getMainLooper())
-    private val session = BotSessionController(maxLogLines = 3)
+    private val layoutHandler = Handler(Looper.getMainLooper())
+    private val session = BotSessionController(
+        maxLogLines = 3,
+        maxDiagnosticLines = BotSessionController.DEFAULT_DIAGNOSTIC_LOG_LINES
+    )
     private val comboEngine = ComboExecutionEngine(session)
     private val macroFrameDropGuard = FrameDropGuard()
+    private val toggleDebouncer = ToggleDebouncer(ToggleDebouncer.DEFAULT_DEBOUNCE_MS)
 
     @Volatile
     private var runningResinMode = false
@@ -80,6 +89,8 @@ class FloatingOverlayService : Service() {
     private var pausedMacroByAccLoss = false
     private var nextRunAtMs = 0L
     private var lastDisplayedCooldownLabel: String? = null
+    private var lastRenderedButtonState: BotRunState? = null
+    private var lastRenderedBubbleState: BotRunState? = null
     private var suppressSwitchEvents = false
     private var currentMode = MacroMode.DIALOG_SKIP
     private var selectedSection = MacroSection.entries.first()
@@ -125,7 +136,14 @@ class FloatingOverlayService : Service() {
             if (expanded) {
                 updateStatsUi()
             }
-            handler.postDelayed(this, 500L)
+            val nextTickMs = OverlayRuntimePolicy.computeAdaptiveUiTickMs(
+                expanded = expanded,
+                state = session.state,
+                hasVisibleCooldown = sec > 0
+            )
+            if (nextTickMs > 0L) {
+                handler.postDelayed(this, nextTickMs)
+            }
         }
     }
 
@@ -220,13 +238,19 @@ class FloatingOverlayService : Service() {
                 actualElapsedMs = elapsedMs,
                 baseDelayMs = baseWait
             )
+            if (timing.lagDriftMs > 0L) {
+                session.recordLagSpike()
+            }
+            if (timing.retrySameStep) {
+                session.recordRetry()
+            }
             if (timing.pauseDueToFailures) {
                 runToken++
                 handler.removeCallbacksAndMessages(null)
                 nextRunAtMs = 0L
                 session.pause(nowMs())
                 if (timing.logMessage != null) {
-                    session.appendLog(timing.logMessage)
+                    session.appendLog(timing.logMessage, elapsedOverrideMs = session.elapsedMs(nowMs()))
                 }
                 updateCooldownUi(0)
                 refreshPanelInfo()
@@ -514,8 +538,12 @@ class FloatingOverlayService : Service() {
         } else if (session.isRunning) {
             runToken++
             pausedMacroByAccLoss = true
+            session.recordAccessibilityLoss()
             session.pause(nowMs())
-            session.appendLog("Mất Trợ năng — tạm dừng (bước ${pausedMacroStepIndex + 1})")
+            session.appendLog(
+                "Mất Trợ năng — tạm dừng (bước ${pausedMacroStepIndex + 1})",
+                elapsedOverrideMs = session.elapsedMs(nowMs())
+            )
             updateCooldownUi(0)
             refreshPanelInfo()
         }
@@ -1134,13 +1162,27 @@ class FloatingOverlayService : Service() {
     }
 
     // ==================== OVERLAY INITIALIZATION ====================
+    private fun getSafeOverlayInsets(): OverlaySafeInsets {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return runCatching {
+                val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                val ins = wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
+                    WindowInsets.Type.displayCutout() or WindowInsets.Type.systemBars()
+                )
+                OverlaySafeInsets(
+                    left = ins.left,
+                    top = ins.top,
+                    right = ins.right,
+                    bottom = ins.bottom
+                )
+            }.getOrDefault(OverlaySafeInsets())
+        }
+        return OverlaySafeInsets()
+    }
+
     private fun computePanelDimensions(density: Float): Pair<Int, Int> {
         val (screenW, screenH) = getRealScreenSize()
-        val maxW = (screenW * 0.94f).toInt().coerceAtLeast(UiTheme.dp(280, density))
-        val maxH = (screenH * 0.90f).toInt().coerceAtLeast(UiTheme.dp(240, density))
-        val targetW = minOf(UiTheme.dp(470, density), maxW)
-        val targetH = minOf(UiTheme.dp(360, density), maxH)
-        return targetW to targetH
+        return OverlayRuntimePolicy.computePanelSize(screenW, screenH, density)
     }
 
     private fun initOverlays() {
@@ -1182,13 +1224,14 @@ class FloatingOverlayService : Service() {
 
     private fun clampAndAddBubble() {
         val (screenW, screenH) = getRealScreenSize()
-        val (cx, cy) = BotSessionController.clampOverlayPosition(
+        val (cx, cy) = OverlayRuntimePolicy.clampInSafeBounds(
             bubbleParams.x,
             bubbleParams.y,
             bubbleParams.width,
             bubbleParams.height,
             screenW,
-            screenH
+            screenH,
+            getSafeOverlayInsets()
         )
         bubbleParams.x = cx
         bubbleParams.y = cy
@@ -1499,7 +1542,7 @@ class FloatingOverlayService : Service() {
         controlCard.addView(quickBtnRow)
         rightCol.addView(controlCard)
 
-        // Mini-log box (last 3 lines)
+        // Mini-log box (last 3 lines — chạm để copy log chẩn đoán 50 dòng)
         panelMiniLogText = TextView(this).apply {
             text = "Sẵn sàng. Nhấn Vol- để dừng khẩn cấp."
             textSize = 10f
@@ -1515,6 +1558,7 @@ class FloatingOverlayService : Service() {
             ).apply {
                 bottomMargin = UiTheme.dp(6, density)
             }
+            setOnClickListener { copyDiagnosticLogsToClipboard() }
         }
         rightCol.addView(panelMiniLogText)
 
@@ -1606,6 +1650,22 @@ class FloatingOverlayService : Service() {
                 }
             })
         }
+        val btnCopyLog = TextView(this).apply {
+            text = "Log 50"
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(UiTheme.ACCENT)
+            gravity = Gravity.CENTER
+            minHeight = UiTheme.dp(30, density)
+            setPadding(UiTheme.dp(7, density), UiTheme.dp(4, density), UiTheme.dp(7, density), UiTheme.dp(4, density))
+            background = UiTheme.interactiveButtonBg(UiTheme.ACCENT_SUBTLE, UiTheme.BORDER, UiTheme.ACCENT, 6f, density)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = UiTheme.dp(4, density) }
+            setOnClickListener { copyDiagnosticLogsToClipboard() }
+        }
+        footerRow.addView(btnCopyLog)
         footerRow.addView(btnBg)
         footerRow.addView(btnResetBg)
         footerRow.addView(opacityLabelText)
@@ -2029,13 +2089,14 @@ class FloatingOverlayService : Service() {
                     val dy = (event.rawY - downY).toInt()
                     if (abs(dx) > 12 || abs(dy) > 12) moved = true
                     val (screenW, screenH) = getRealScreenSize()
-                    val (clampedX, clampedY) = BotSessionController.clampOverlayPosition(
+                    val (clampedX, clampedY) = OverlayRuntimePolicy.clampInSafeBounds(
                         initX + dx,
                         initY + dy,
                         params.width,
                         params.height,
                         screenW,
-                        screenH
+                        screenH,
+                        getSafeOverlayInsets()
                     )
                     params.x = clampedX
                     params.y = clampedY
@@ -2059,13 +2120,14 @@ class FloatingOverlayService : Service() {
         panelParams.width = panelW
         panelParams.height = panelH
         val (screenW, screenH) = getRealScreenSize()
-        val (cx, cy) = BotSessionController.clampOverlayPosition(
+        val (cx, cy) = OverlayRuntimePolicy.clampInSafeBounds(
             panelParams.x,
             panelParams.y,
             panelW,
             panelH,
             screenW,
-            screenH
+            screenH,
+            getSafeOverlayInsets()
         )
         panelParams.x = cx
         panelParams.y = cy
@@ -2088,6 +2150,26 @@ class FloatingOverlayService : Service() {
             runCatching { windowManager.updateViewLayout(panelView, panelParams) }
             startPanelAnimation()
         }
+        if (session.isActive) {
+            handler.removeCallbacks(uiTickRunnable)
+            handler.post(uiTickRunnable)
+        }
+    }
+
+    private fun copyDiagnosticLogsToClipboard() {
+        val report = session.formatDiagnosticReport(nowMs(), activeRunLabel())
+        val copied = runCatching {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("GenshinBot Diagnostic Log", report))
+            true
+        }.getOrDefault(false)
+        val count = session.diagnosticLogs().size
+        val msg = if (copied) {
+            "Đã copy log chẩn đoán ($count/${BotSessionController.DEFAULT_DIAGNOSTIC_LOG_LINES} dòng)"
+        } else {
+            "Không thể copy vào bộ nhớ tạm"
+        }
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
     }
 
     private fun collapsePanel() {
@@ -2124,6 +2206,7 @@ class FloatingOverlayService : Service() {
 
     private fun togglePauseResume() {
         val now = nowMs()
+        if (!toggleDebouncer.tryAcquire(now)) return
         when (session.state) {
             BotRunState.RUNNING -> {
                 handler.removeCallbacksAndMessages(null)
@@ -2223,7 +2306,7 @@ class FloatingOverlayService : Service() {
     }
 
     private fun logAndRefresh(message: String) {
-        session.appendLog(message)
+        session.appendLog(message, elapsedOverrideMs = session.elapsedMs(nowMs()))
         refreshPanelInfo()
     }
 
@@ -2275,7 +2358,8 @@ class FloatingOverlayService : Service() {
 
         updateStatsUi()
 
-        if (::btnPauseResume.isInitialized) {
+        if (::btnPauseResume.isInitialized && lastRenderedButtonState != session.state) {
+            lastRenderedButtonState = session.state
             when (session.state) {
                 BotRunState.RUNNING -> {
                     btnPauseResume.text = "Tạm dừng"
@@ -2336,19 +2420,60 @@ class FloatingOverlayService : Service() {
         }
         suppressSwitchEvents = false
 
-        val statusColor = when (session.state) {
-            BotRunState.RUNNING -> UiTheme.SUCCESS_TEXT
-            BotRunState.PAUSED -> UiTheme.WARN_TEXT
-            BotRunState.IDLE -> UiTheme.ACCENT
+        if (lastRenderedBubbleState != session.state) {
+            lastRenderedBubbleState = session.state
+            val statusColor = when (session.state) {
+                BotRunState.RUNNING -> UiTheme.SUCCESS_TEXT
+                BotRunState.PAUSED -> UiTheme.WARN_TEXT
+                BotRunState.IDLE -> UiTheme.ACCENT
+            }
+            if (::bubbleBorderView.isInitialized) {
+                (bubbleBorderView.background as? GradientDrawable)?.setStroke(
+                    (2f * density).toInt().coerceAtLeast(2),
+                    statusColor
+                )
+            }
+            if (::bubbleStatusDot.isInitialized) {
+                (bubbleStatusDot.background as? GradientDrawable)?.setColor(statusColor)
+            }
         }
-        if (::bubbleBorderView.isInitialized) {
-            (bubbleBorderView.background as? GradientDrawable)?.setStroke(
-                (2f * density).toInt().coerceAtLeast(2),
-                statusColor
-            )
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (isServiceDestroyed || !::windowManager.isInitialized) return
+        layoutHandler.removeCallbacksAndMessages(null)
+        layoutHandler.post { relayoutForScreenChange() }
+        layoutHandler.postDelayed({ relayoutForScreenChange() }, 400L)
+    }
+
+    private fun relayoutForScreenChange() {
+        if (isServiceDestroyed || !::windowManager.isInitialized || !::bubbleParams.isInitialized || !::panelParams.isInitialized) {
+            return
         }
-        if (::bubbleStatusDot.isInitialized) {
-            (bubbleStatusDot.background as? GradientDrawable)?.setColor(statusColor)
+        val density = resources.displayMetrics.density
+        val (screenW, screenH) = getRealScreenSize()
+        val insets = getSafeOverlayInsets()
+
+        val (bx, by) = OverlayRuntimePolicy.clampInSafeBounds(
+            bubbleParams.x, bubbleParams.y, bubbleParams.width, bubbleParams.height, screenW, screenH, insets
+        )
+        bubbleParams.x = bx
+        bubbleParams.y = by
+        if (::bubbleContainer.isInitialized && bubbleContainer.isAttachedToWindow) {
+            runCatching { windowManager.updateViewLayout(bubbleContainer, bubbleParams) }
+        }
+
+        val (pw, ph) = computePanelDimensions(density)
+        panelParams.width = pw
+        panelParams.height = ph
+        val (px, py) = OverlayRuntimePolicy.clampInSafeBounds(
+            panelParams.x, panelParams.y, pw, ph, screenW, screenH, insets
+        )
+        panelParams.x = px
+        panelParams.y = py
+        if (::panelView.isInitialized && panelView.isAttachedToWindow) {
+            runCatching { windowManager.updateViewLayout(panelView, panelParams) }
         }
     }
 
@@ -2356,12 +2481,14 @@ class FloatingOverlayService : Service() {
         super.onTrimMemory(level)
         if (level >= TRIM_MEMORY_BACKGROUND) {
             CatalogRepository.clearIconCache()
+            session.appendLog("Dọn bộ đệm RAM (trim=$level)", elapsedOverrideMs = session.elapsedMs(nowMs()))
         }
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
         CatalogRepository.clearIconCache()
+        session.appendLog("Cảnh báo thiếu RAM — đã dọn cache", elapsedOverrideMs = session.elapsedMs(nowMs()))
     }
 
     override fun onDestroy() {
@@ -2369,22 +2496,26 @@ class FloatingOverlayService : Service() {
         BotAccessibilityService.onEmergencyStop = null
         BotAccessibilityService.onServiceDisconnected = null
         BotAccessibilityService.onServiceReconnected = null
+        layoutHandler.removeCallbacksAndMessages(null)
+        ScreenCaptureService.instance?.shutdown()
         runningResinMode = false
         nextRunAtMs = 0L
         runToken++
         handler.removeCallbacksAndMessages(null)
         comboEngine.stop(nowMs())
         stopPanelAnimation()
-        if (overlayMode != OverlayMode.NONE && markerOverlayView != null) {
-            runCatching { windowManager.removeView(markerOverlayView) }
-            markerOverlayView = null
-            overlayMode = OverlayMode.NONE
-        } else if (expanded && ::panelView.isInitialized) {
-            runCatching { windowManager.removeView(panelView) }
-            expanded = false
-        } else if (::bubbleContainer.isInitialized) {
-            runCatching { windowManager.removeView(bubbleContainer) }
+        if (::windowManager.isInitialized) {
+            markerOverlayView?.let { runCatching { windowManager.removeView(it) } }
+            if (::panelView.isInitialized && panelView.isAttachedToWindow) {
+                runCatching { windowManager.removeView(panelView) }
+            }
+            if (::bubbleContainer.isInitialized && bubbleContainer.isAttachedToWindow) {
+                runCatching { windowManager.removeView(bubbleContainer) }
+            }
         }
+        markerOverlayView = null
+        overlayMode = OverlayMode.NONE
+        expanded = false
         panelBgImageView?.setImageDrawable(null)
         recycleDrawableIfBitmap(panelBgDrawable)
         panelBgDrawable = null

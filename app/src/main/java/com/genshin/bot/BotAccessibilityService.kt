@@ -21,10 +21,12 @@ import kotlin.random.Random
 class BotAccessibilityService : AccessibilityService() {
 
     private val watchdogHandler = Handler(Looper.getMainLooper())
+    private var volDownConsumed = false
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        volDownConsumed = false
         onServiceReconnected?.invoke()
     }
 
@@ -35,16 +37,26 @@ class BotAccessibilityService : AccessibilityService() {
     }
 
     override fun onKeyEvent(event: KeyEvent?): Boolean {
-        if (event?.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+        if (event == null || event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) {
+            return super.onKeyEvent(event)
+        }
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            // Nuốt các sự kiện lặp khi giữ phím Vol- để không hiện thanh âm lượng đè lên game.
+            if (volDownConsumed) return true
             if (onEmergencyStop?.invoke() == true) {
+                volDownConsumed = true
                 return true
             }
+        } else if (event.action == KeyEvent.ACTION_UP && volDownConsumed) {
+            volDownConsumed = false
+            return true
         }
         return super.onKeyEvent(event)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         watchdogHandler.removeCallbacksAndMessages(null)
+        volDownConsumed = false
         if (instance === this) instance = null
         onServiceDisconnected?.invoke()
         return super.onUnbind(intent)
@@ -52,6 +64,7 @@ class BotAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         watchdogHandler.removeCallbacksAndMessages(null)
+        volDownConsumed = false
         if (instance === this) instance = null
         onServiceDisconnected?.invoke()
         super.onDestroy()
@@ -89,7 +102,7 @@ class BotAccessibilityService : AccessibilityService() {
         val (x, y) = ButtonCoordsStore.toScreenPixel(xPct, yPct, width, height, dx, dy)
 
         val path = Path().apply { moveTo(x, y) }
-        val actualDuration = (holdMs + Random.nextLong(-20L, 25L)).coerceAtLeast(100L)
+        val actualDuration = (holdMs + Random.nextLong(-20L, 25L)).coerceIn(100L, MAX_STROKE_MS)
         val stroke = GestureDescription.StrokeDescription(path, 0L, actualDuration)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
 
@@ -115,7 +128,7 @@ class BotAccessibilityService : AccessibilityService() {
             moveTo(startX, startY)
             lineTo(endX, endY)
         }
-        val actualDuration = (durationMs + Random.nextLong(-25L, 35L)).coerceAtLeast(50L)
+        val actualDuration = (durationMs + Random.nextLong(-25L, 35L)).coerceIn(50L, MAX_STROKE_MS)
         val stroke = GestureDescription.StrokeDescription(path, 0L, actualDuration)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
 
@@ -143,7 +156,8 @@ class BotAccessibilityService : AccessibilityService() {
         val (startX, startY) = ButtonCoordsStore.toScreenPixel(startXPct, startYPct, width, height, j(), j())
         val (endX, endY) = ButtonCoordsStore.toScreenPixel(endXPct, endYPct, width, height, j(), j())
 
-        val safeDragMs = dragMs.coerceAtLeast(60L)
+        val safeDragMs = dragMs.coerceIn(60L, MAX_STROKE_MS)
+        val safeHoldMs = holdMs.coerceIn(100L, MAX_STROKE_MS)
         val dragPath = Path().apply {
             moveTo(startX, startY)
             lineTo(endX, endY)
@@ -177,10 +191,11 @@ class BotAccessibilityService : AccessibilityService() {
                             moveTo(endX, endY)
                             lineTo(endX, (endY - 1f).coerceAtLeast(1f))
                         }
-                        val actualHold = if (shouldContinue()) holdMs.coerceAtLeast(100L) else 20L
+                        // Luôn gửi stroke nhả (20ms nếu đã dừng) để cần đi không bị dính kẹt.
+                        val actualHold = if (shouldContinue()) safeHoldMs else 20L
                         val holdStroke = firstStroke.continueStroke(holdPath, 0L, actualHold, false)
                         val holdGesture = GestureDescription.Builder().addStroke(holdStroke).build()
-                        dispatchSafe(holdGesture, actualHold) { outcome, _ ->
+                        dispatchReleaseWithRetry(holdGesture, actualHold, retriesLeft = 1) { outcome ->
                             val totalElapsed = (SystemClock.elapsedRealtime() - startElapsedMs).coerceAtLeast(0L)
                             onDone?.invoke(outcome, totalElapsed)
                         }
@@ -201,6 +216,23 @@ class BotAccessibilityService : AccessibilityService() {
             watchdogHandler.removeCallbacks(firstTimeout)
             val elapsed = (SystemClock.elapsedRealtime() - startElapsedMs).coerceAtLeast(0L)
             onDone?.invoke(GestureOutcome.DISPATCH_FAILED, elapsed)
+        }
+    }
+
+    private fun dispatchReleaseWithRetry(
+        gesture: GestureDescription,
+        expectedDurationMs: Long,
+        retriesLeft: Int,
+        onFinished: (GestureOutcome) -> Unit
+    ) {
+        dispatchSafe(gesture, expectedDurationMs) { outcome, _ ->
+            if (outcome == GestureOutcome.DISPATCH_FAILED && retriesLeft > 0) {
+                watchdogHandler.postDelayed({
+                    dispatchReleaseWithRetry(gesture, expectedDurationMs, retriesLeft - 1, onFinished)
+                }, RELEASE_RETRY_DELAY_MS)
+            } else {
+                onFinished(outcome)
+            }
         }
     }
 
@@ -273,6 +305,8 @@ class BotAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val GESTURE_WATCHDOG_MARGIN_MS = 2_500L
+        private const val RELEASE_RETRY_DELAY_MS = 90L
+        private const val MAX_STROKE_MS = 60_000L
 
         @Volatile
         var instance: BotAccessibilityService? = null

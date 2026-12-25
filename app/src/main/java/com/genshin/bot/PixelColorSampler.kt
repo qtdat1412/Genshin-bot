@@ -194,10 +194,11 @@ object PixelColorSampler {
         qCenterYPct: Float,
         ringRadiusXPct: Float = 0.013f,
         ringRadiusYPct: Float = 0.028f,
-        thresholds: BurstThresholds = BurstThresholds.DEFAULT
+        thresholds: BurstThresholds = BurstThresholds.DEFAULT,
+        sampleRadiusPx: Int = 2
     ): BurstCheckResult? {
         if (!qCenterXPct.isFinite() || !qCenterYPct.isFinite()) return null
-        val centerColor = sampleAverageRgb(image, qCenterXPct, qCenterYPct, radiusPx = 2) ?: return null
+        val centerColor = sampleAverageRgb(image, qCenterXPct, qCenterYPct, radiusPx = sampleRadiusPx) ?: return null
         val centerHsv = rgbToHsv(
             Color.red(centerColor),
             Color.green(centerColor),
@@ -208,7 +209,7 @@ object PixelColorSampler {
         for (ang in RING_ANGLES) {
             val sx = (qCenterXPct + cos(ang).toFloat() * ringRadiusXPct).coerceIn(0f, 1f)
             val sy = (qCenterYPct + sin(ang).toFloat() * ringRadiusYPct).coerceIn(0f, 1f)
-            val c = sampleAverageRgb(image, sx, sy, radiusPx = 2) ?: continue
+            val c = sampleAverageRgb(image, sx, sy, radiusPx = sampleRadiusPx) ?: continue
             ringHsvs.add(rgbToHsv(Color.red(c), Color.green(c), Color.blue(c)))
         }
 

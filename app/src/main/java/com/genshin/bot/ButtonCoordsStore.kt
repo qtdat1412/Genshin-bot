@@ -26,6 +26,13 @@ object ButtonCoordsStore {
     const val MIN_PCT = 0.01f
     const val MAX_PCT = 0.99f
 
+    @Volatile
+    private var cachedCoords: Map<BotButton, Pair<Float, Float>>? = null
+
+    fun clearCache() {
+        cachedCoords = null
+    }
+
     fun normalizeCoord(
         x: Float,
         y: Float,
@@ -88,25 +95,26 @@ object ButtonCoordsStore {
     }
 
     fun get(context: Context, button: BotButton): Pair<Float, Float> {
-        return runCatching {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            readFrom(prefs, button)
-        }.getOrElse {
-            normalizeCoord(button.defaultX, button.defaultY, button.defaultX, button.defaultY)
-        }
+        cachedCoords?.get(button)?.let { return it }
+        return getAll(context)[button]
+            ?: normalizeCoord(button.defaultX, button.defaultY, button.defaultX, button.defaultY)
     }
 
     fun getAll(context: Context): Map<BotButton, Pair<Float, Float>> {
-        return runCatching {
+        cachedCoords?.let { return it }
+        val loaded = runCatching {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             readAllFrom(prefs)
         }.getOrElse {
             BotButton.entries.associateWith { btn -> btn.defaultX to btn.defaultY }
         }
+        cachedCoords = loaded
+        return loaded
     }
 
     fun set(context: Context, button: BotButton, x: Float, y: Float) {
         val (nx, ny) = normalizeCoord(x, y, button.defaultX, button.defaultY)
+        cachedCoords = cachedCoords?.toMutableMap()?.apply { put(button, nx to ny) }
         runCatching {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
@@ -117,18 +125,23 @@ object ButtonCoordsStore {
     }
 
     fun saveAll(context: Context, coords: Map<BotButton, Pair<Float, Float>>) {
+        val normalized = BotButton.entries.associateWith { btn ->
+            val raw = coords[btn] ?: (btn.defaultX to btn.defaultY)
+            normalizeCoord(raw.first, raw.second, btn.defaultX, btn.defaultY)
+        }
+        cachedCoords = normalized
         runCatching {
             val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            coords.forEach { (btn, pair) ->
-                val (nx, ny) = normalizeCoord(pair.first, pair.second, btn.defaultX, btn.defaultY)
-                editor.putFloat("${btn.key}_x", nx)
-                editor.putFloat("${btn.key}_y", ny)
+            normalized.forEach { (btn, pair) ->
+                editor.putFloat("${btn.key}_x", pair.first)
+                editor.putFloat("${btn.key}_y", pair.second)
             }
             editor.apply()
         }
     }
 
     fun resetAll(context: Context) {
+        cachedCoords = BotButton.entries.associateWith { btn -> btn.defaultX to btn.defaultY }
         runCatching {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()

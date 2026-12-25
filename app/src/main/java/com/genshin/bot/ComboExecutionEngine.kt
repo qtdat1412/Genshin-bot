@@ -235,16 +235,23 @@ class ComboExecutionEngine(
             actualElapsedMs = actualElapsedMs,
             baseDelayMs = baseDelayMs
         )
+        val elapsed = session.elapsedMs(nowMs)
+        if (timing.lagDriftMs > 0L) {
+            session.recordLagSpike()
+        }
+        if (timing.retrySameStep) {
+            session.recordRetry()
+        }
         if (timing.pauseDueToFailures) {
             runToken++
             session.pause(nowMs)
             val reason = timing.logMessage ?: "Tự tạm dừng do lỗi cảm ứng"
-            session.appendLog(reason)
+            session.appendLog(reason, elapsedOverrideMs = elapsed)
             return StepAdvanceDecision.AutoPaused(reason)
         }
 
         if (timing.logMessage != null) {
-            session.appendLog(timing.logMessage)
+            session.appendLog(timing.logMessage, elapsedOverrideMs = elapsed)
         }
 
         if (timing.retrySameStep) {
@@ -311,10 +318,11 @@ class ComboExecutionEngine(
         if (!session.isRunning) return false
         runToken++
         pausedByAccessibilityLoss = true
+        session.recordAccessibilityLoss()
         session.pause(nowMs)
         val total = steps.size.coerceAtLeast(1)
         val humanStep = (currentStepIndex + 1).coerceIn(1, total)
-        session.appendLog("Mất Trợ năng — tạm dừng ($humanStep/$total)")
+        session.appendLog("Mất Trợ năng — tạm dừng ($humanStep/$total)", elapsedOverrideMs = session.elapsedMs(nowMs))
         return true
     }
 
