@@ -251,7 +251,14 @@ class ScreenCaptureService : Service() {
                 return@synchronized null
             }
             runCatching {
-                PixelColorSampler.checkBurstReady(img, qBtnX, qBtnY, sampleRadiusPx = SAMPLE_RADIUS_PX)
+                val thresholds = BurstThresholdsStore.get(this)
+                PixelColorSampler.checkBurstReady(
+                    img,
+                    qBtnX,
+                    qBtnY,
+                    thresholds = thresholds,
+                    sampleRadiusPx = SAMPLE_RADIUS_PX
+                )
             }.getOrNull()
         }
     }
