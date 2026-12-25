@@ -5,16 +5,127 @@ import android.media.Image
 import kotlin.math.cos
 import kotlin.math.sin
 
+data class BurstThresholds(
+    val minColoredSat: Float = 0.30f,
+    val minColoredVal: Float = 0.46f,
+    val minGlowSat: Float = 0.20f,
+    val minGlowVal: Float = 0.68f,
+    val minGlowRingVal: Float = 0.58f,
+    val minBrightCoreVal: Float = 0.86f,
+    val minBrightRingVal: Float = 0.76f,
+    val minBrightMinSat: Float = 0.14f
+) {
+    companion object {
+        val DEFAULT = BurstThresholds()
+    }
+}
+
 data class BurstCheckResult(
     val ready: Boolean,
     val centerHue: Float,
     val centerSat: Float,
     val centerVal: Float,
     val avgRingSat: Float,
-    val avgRingVal: Float
+    val avgRingVal: Float,
+    val maxRingSat: Float = avgRingSat,
+    val maxRingVal: Float = avgRingVal,
+    val reason: String = if (ready) "Đầy" else "Chưa đầy"
 )
 
 object PixelColorSampler {
+
+    private val RING_ANGLES = doubleArrayOf(
+        0.0,
+        Math.PI / 4,
+        Math.PI / 2,
+        3 * Math.PI / 4,
+        Math.PI,
+        5 * Math.PI / 4,
+        3 * Math.PI / 2,
+        7 * Math.PI / 4
+    )
+
+    fun rgbToHsv(r: Int, g: Int, b: Int): FloatArray {
+        val rf = r.coerceIn(0, 255) / 255f
+        val gf = g.coerceIn(0, 255) / 255f
+        val bf = b.coerceIn(0, 255) / 255f
+
+        val maxC = maxOf(rf, gf, bf)
+        val minC = minOf(rf, gf, bf)
+        val delta = maxC - minC
+
+        val hue = when {
+            delta <= 1e-6f -> 0f
+            maxC == rf -> 60f * (((gf - bf) / delta) % 6f)
+            maxC == gf -> 60f * (((bf - rf) / delta) + 2f)
+            else -> 60f * (((rf - gf) / delta) + 4f)
+        }.let { if (it < 0f) it + 360f else it }
+
+        val sat = if (maxC <= 1e-6f) 0f else delta / maxC
+        return floatArrayOf(hue, sat, maxC)
+    }
+
+    fun evaluateBurstHsv(
+        centerHsv: FloatArray,
+        ringHsvs: List<FloatArray>,
+        thresholds: BurstThresholds = BurstThresholds.DEFAULT
+    ): BurstCheckResult {
+        val cHue = centerHsv.getOrElse(0) { 0f }
+        val cSat = centerHsv.getOrElse(1) { 0f }
+        val cVal = centerHsv.getOrElse(2) { 0f }
+
+        var ringSatSum = 0f
+        var ringValSum = 0f
+        var maxRingSat = 0f
+        var maxRingVal = 0f
+
+        for (hsv in ringHsvs) {
+            val s = hsv.getOrElse(1) { 0f }
+            val v = hsv.getOrElse(2) { 0f }
+            ringSatSum += s
+            ringValSum += v
+            if (s > maxRingSat) maxRingSat = s
+            if (v > maxRingVal) maxRingVal = v
+        }
+
+        val count = ringHsvs.size
+        val avgRingSat = if (count > 0) ringSatSum / count else cSat
+        val avgRingVal = if (count > 0) ringValSum / count else cVal
+        if (count == 0) {
+            maxRingSat = cSat
+            maxRingVal = cVal
+        }
+
+        val bestSat = maxOf(cSat, avgRingSat, maxRingSat * 0.85f)
+        val bestVal = maxOf(cVal, avgRingVal)
+
+        val isElementalColored = bestSat >= thresholds.minColoredSat && bestVal >= thresholds.minColoredVal
+        val isElementalGlow = bestSat >= thresholds.minGlowSat &&
+            bestVal >= thresholds.minGlowVal &&
+            (avgRingVal >= thresholds.minGlowRingVal || cVal >= thresholds.minGlowVal)
+        val isBrightCoreGlow = cVal >= thresholds.minBrightCoreVal &&
+            avgRingVal >= thresholds.minBrightRingVal &&
+            bestSat >= thresholds.minBrightMinSat
+
+        val (ready, reason) = when {
+            isElementalColored -> true to "Màu nguyên tố"
+            isElementalGlow -> true to "Viền phát sáng"
+            isBrightCoreGlow -> true to "Lõi sáng mạnh"
+            else -> false to "Chưa đầy"
+        }
+
+        return BurstCheckResult(
+            ready = ready,
+            centerHue = cHue,
+            centerSat = cSat,
+            centerVal = cVal,
+            avgRingSat = avgRingSat,
+            avgRingVal = avgRingVal,
+            maxRingSat = maxRingSat,
+            maxRingVal = maxRingVal,
+            reason = reason
+        )
+    }
 
     fun sampleAverageRgb(image: Image, xPct: Float, yPct: Float, radiusPx: Int = 2): Int? {
         val plane = image.planes.firstOrNull() ?: return null
@@ -56,47 +167,25 @@ object PixelColorSampler {
         image: Image,
         qCenterXPct: Float,
         qCenterYPct: Float,
-        ringRadiusXPct: Float = 0.012f,
-        ringRadiusYPct: Float = 0.026f,
-        minSat: Float = 0.28f,
-        minVal: Float = 0.48f,
-        minBrightGlowVal: Float = 0.82f
+        ringRadiusXPct: Float = 0.013f,
+        ringRadiusYPct: Float = 0.028f,
+        thresholds: BurstThresholds = BurstThresholds.DEFAULT
     ): BurstCheckResult? {
         val centerColor = sampleAverageRgb(image, qCenterXPct, qCenterYPct, radiusPx = 2) ?: return null
-        val centerHsv = FloatArray(3)
-        Color.colorToHSV(centerColor, centerHsv)
+        val centerHsv = rgbToHsv(
+            Color.red(centerColor),
+            Color.green(centerColor),
+            Color.blue(centerColor)
+        )
 
-        var ringSatSum = 0f
-        var ringValSum = 0f
-        var ringCount = 0
-        val tmpHsv = FloatArray(3)
-
-        val angles = doubleArrayOf(Math.PI / 4, 3 * Math.PI / 4, 5 * Math.PI / 4, 7 * Math.PI / 4)
-        for (ang in angles) {
+        val ringHsvs = ArrayList<FloatArray>(RING_ANGLES.size)
+        for (ang in RING_ANGLES) {
             val sx = (qCenterXPct + cos(ang).toFloat() * ringRadiusXPct).coerceIn(0f, 1f)
             val sy = (qCenterYPct + sin(ang).toFloat() * ringRadiusYPct).coerceIn(0f, 1f)
             val c = sampleAverageRgb(image, sx, sy, radiusPx = 2) ?: continue
-            Color.colorToHSV(c, tmpHsv)
-            ringSatSum += tmpHsv[1]
-            ringValSum += tmpHsv[2]
-            ringCount++
+            ringHsvs.add(rgbToHsv(Color.red(c), Color.green(c), Color.blue(c)))
         }
-        val avgRingSat = if (ringCount > 0) ringSatSum / ringCount else centerHsv[1]
-        val avgRingVal = if (ringCount > 0) ringValSum / ringCount else centerHsv[2]
 
-        val bestSat = maxOf(centerHsv[1], avgRingSat)
-        val bestVal = maxOf(centerHsv[2], avgRingVal)
-        val isColoredReady = bestSat >= minSat && bestVal >= minVal
-        val isBrightGlow = bestVal >= minBrightGlowVal && (centerHsv[2] >= 0.72f || avgRingVal >= 0.72f)
-        val ready = isColoredReady || isBrightGlow
-
-        return BurstCheckResult(
-            ready = ready,
-            centerHue = centerHsv[0],
-            centerSat = centerHsv[1],
-            centerVal = centerHsv[2],
-            avgRingSat = avgRingSat,
-            avgRingVal = avgRingVal
-        )
+        return evaluateBurstHsv(centerHsv, ringHsvs, thresholds)
     }
 }

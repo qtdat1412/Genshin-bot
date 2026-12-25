@@ -20,23 +20,22 @@ data class ResinAction(
     val type: ResinActionType = ResinActionType.TAP,
     val burstWaitMs: Long = 1600L,
     val fallbackButton: BotButton = BotButton.ATTACK,
-    val fallbackWaitMs: Long = 320L
+    val fallbackWaitMs: Long = 300L
 )
 
 object ResinDomainConfig {
     const val FIRST_GUIDE_MESSAGE =
-        "Người chơi vui lòng tự đến bí cảnh cần khiêu chiến, sau đó vào khiêu chiến trước khi bật bot."
+        "Tự vào bí cảnh trước rồi mới bật bot. Bot sẽ tự chạy tới chìa, mở khiêu chiến và xoay combo."
 
     const val NOTICE_MESSAGE =
-        "Chỉ thực hiện mở chìa, đánh quái và người chơi tự xả nhựa để tránh bot sử dụng sai nhựa.\n" +
-            "Cảm ơn bạn đã chú ý, đây chỉ là bản thử nghiệm."
+        "Bot chỉ mở chìa và đánh quái, không tự nhận thưởng để tránh dùng sai nhựa."
 
     fun getNoticeForTeam(team: ResinTeam): String {
         val hint = when (team) {
-            ResinTeam.FLINS -> "\nĐội hình chuẩn: #1 Flins (đứng sân sẵn) • #2 Ineffa • #3 Sucrose • #4 Aino."
-            ResinTeam.MAVUIKA -> "\nĐội hình chuẩn: #1 Mavuika (đứng sân sẵn) • #2 Xilonen • #3 Citlali • #4 Bennett."
+            ResinTeam.MAVUIKA -> "Đội hình: #1 Mavuika -> #2 Xilonen -> #3 Citlali -> #4 Bennett."
+            ResinTeam.FLINS -> "Đội hình: #1 Flins -> #2 Ineffa -> #3 Sucrose -> #4 Aino."
         }
-        return NOTICE_MESSAGE + hint
+        return "$NOTICE_MESSAGE\n$hint"
     }
 
     const val DISMISS_POPUP_X = 0.50f
@@ -47,60 +46,95 @@ object ResinDomainConfig {
     const val AFTER_KEY_TAP_WAIT_MS = 950L
     const val LOOP_COOLDOWN_MS = 380L
 
+    fun computeJoystickDragTarget(jx: Float, jy: Float): Pair<Float, Float> {
+        val safeX = jx.coerceIn(ButtonCoordsStore.MIN_PCT, ButtonCoordsStore.MAX_PCT)
+        val safeY = jy.coerceIn(ButtonCoordsStore.MIN_PCT, ButtonCoordsStore.MAX_PCT)
+        val endY = (safeY - JOYSTICK_DRAG_UP_PCT).coerceAtLeast(0.05f)
+        return safeX to endY
+    }
+
     fun getCombo(team: ResinTeam): List<ResinAction> = when (team) {
-        // Thứ tự đội: #1 Mavuika (đứng sân sẵn) -> #2 Xilonen -> #4 Bennett -> #3 Citlali -> #1 Mavuika
+        // #1 Mavuika (E) -> #2 Xilonen (E, N3) -> #4 Bennett (E, Q) -> #3 Citlali (E, Q) -> #1 Mavuika (Q, giữ Trọng kích)
         ResinTeam.MAVUIKA -> listOf(
             // #1 Mavuika: E tạo vòng Hỏa
             ResinAction("Mavuika E", BotButton.SKILL_E, 520L),
 
-            // #1 Mavuika -> S1 = #2 Xilonen: E + 3 nhát thường kích giảm kháng & Chiến Ý
+            // #1 Mavuika -> S1 = #2 Xilonen: E + N3 kích giảm kháng & Chiến Ý
             ResinAction("Sang Xilonen", BotButton.SLOT_1, 380L),
             ResinAction("Xilonen E", BotButton.SKILL_E, 550L),
             ResinAction("Xilonen N1", BotButton.ATTACK, 320L),
             ResinAction("Xilonen N2", BotButton.ATTACK, 340L),
             ResinAction("Xilonen N3", BotButton.ATTACK, 360L),
 
-            // #2 Xilonen -> S3 = #4 Bennett: E + Q (bấm thẳng Q)
+            // #2 Xilonen -> S3 = #4 Bennett: E + Q (soi Q nếu đang bật capture)
             ResinAction("Sang Bennett", BotButton.SLOT_3, 380L),
             ResinAction("Bennett E", BotButton.SKILL_E, 580L),
-            ResinAction("Bennett Q", BotButton.BURST_Q, 1550L),
+            ResinAction(
+                name = "Bennett Q",
+                button = BotButton.BURST_Q,
+                delayMs = 1550L,
+                type = ResinActionType.CHECK_BURST_Q,
+                burstWaitMs = 1550L,
+                fallbackWaitMs = 280L
+            ),
 
-            // #4 Bennett -> S3 = #3 Citlali: E + Q (bấm thẳng Q lấy ấn Băng)
+            // #4 Bennett -> S3 = #3 Citlali: E + Q (soi Q nếu đang bật capture)
             ResinAction("Sang Citlali", BotButton.SLOT_3, 380L),
             ResinAction("Citlali E", BotButton.SKILL_E, 620L),
-            ResinAction("Citlali Q", BotButton.BURST_Q, 1750L),
+            ResinAction(
+                name = "Citlali Q",
+                button = BotButton.BURST_Q,
+                delayMs = 1750L,
+                type = ResinActionType.CHECK_BURST_Q,
+                burstWaitMs = 1750L,
+                fallbackWaitMs = 280L
+            ),
 
-            // #3 Citlali -> S1 = quay về #1 Mavuika: Q + 3 nhịp giữ Trọng kích xoay xe (~7s)
+            // #3 Citlali -> S1 = quay về #1 Mavuika: Q + 3 nhịp giữ Trọng kích (~7s)
             ResinAction("Về Mavuika", BotButton.SLOT_1, 380L),
             ResinAction("Mavuika Q", BotButton.BURST_Q, 1950L),
-            ResinAction("Mavuika Donut 1", BotButton.ATTACK, 200L, holdMs = 2600L, type = ResinActionType.HOLD),
-            ResinAction("Mavuika Donut 2", BotButton.ATTACK, 200L, holdMs = 2600L, type = ResinActionType.HOLD),
-            ResinAction("Mavuika Donut 3", BotButton.ATTACK, 300L, holdMs = 1800L, type = ResinActionType.HOLD)
+            ResinAction("Mavuika Trọng kích 1", BotButton.ATTACK, 200L, holdMs = 2600L, type = ResinActionType.HOLD),
+            ResinAction("Mavuika Trọng kích 2", BotButton.ATTACK, 200L, holdMs = 2600L, type = ResinActionType.HOLD),
+            ResinAction("Mavuika Trọng kích 3", BotButton.ATTACK, 300L, holdMs = 1800L, type = ResinActionType.HOLD)
         )
 
-        // Thứ tự đội: #1 Flins (đứng sân sẵn) -> #2 Ineffa -> #4 Aino -> #3 Sucrose -> #1 Flins
+        // #1 Flins -> #2 Ineffa (E, Q) -> #4 Aino (E, Q) -> #3 Sucrose (E) -> #1 Flins (E1, E2, Q1, đánh thường, E3, Q2)
         ResinTeam.FLINS -> listOf(
-            // #1 Flins -> S1 = #2 Ineffa
+            // #1 Flins -> S1 = #2 Ineffa: E + Q
             ResinAction("Sang Ineffa", BotButton.SLOT_1, 380L),
             ResinAction("Ineffa E", BotButton.SKILL_E, 600L),
-            ResinAction("Ineffa Q", BotButton.BURST_Q, 550L, type = ResinActionType.CHECK_BURST_Q, burstWaitMs = 1750L, fallbackWaitMs = 300L),
+            ResinAction(
+                name = "Ineffa Q",
+                button = BotButton.BURST_Q,
+                delayMs = 1750L,
+                type = ResinActionType.CHECK_BURST_Q,
+                burstWaitMs = 1750L,
+                fallbackWaitMs = 280L
+            ),
 
-            // #2 Ineffa -> S3 = #4 Aino
+            // #2 Ineffa -> S3 = #4 Aino: E + Q
             ResinAction("Sang Aino", BotButton.SLOT_3, 380L),
             ResinAction("Aino E", BotButton.SKILL_E, 600L),
-            ResinAction("Aino Q", BotButton.BURST_Q, 550L, type = ResinActionType.CHECK_BURST_Q, burstWaitMs = 1550L, fallbackWaitMs = 300L),
+            ResinAction(
+                name = "Aino Q",
+                button = BotButton.BURST_Q,
+                delayMs = 1550L,
+                type = ResinActionType.CHECK_BURST_Q,
+                burstWaitMs = 1550L,
+                fallbackWaitMs = 280L
+            ),
 
-            // #4 Aino -> S3 = #3 Sucrose
+            // #4 Aino -> S3 = #3 Sucrose: E
             ResinAction("Sang Sucrose", BotButton.SLOT_3, 380L),
             ResinAction("Sucrose E", BotButton.SKILL_E, 720L),
 
-            // #3 Sucrose -> S1 = quay về #1 Flins (khép kín vòng)
+            // #3 Sucrose -> S1 = quay về #1 Flins: E1, E2, Q1, đánh thường, E3, Q2
             ResinAction("Về Flins", BotButton.SLOT_1, 360L),
-            ResinAction("Flins E1 (Cường hóa)", BotButton.SKILL_E, 420L),
-            ResinAction("Flins E2 (Đột kích 1)", BotButton.SKILL_E, 480L),
-            ResinAction("Flins Q nhỏ 1", BotButton.BURST_Q, 1150L),
+            ResinAction("Flins E1", BotButton.SKILL_E, 420L),
+            ResinAction("Flins E2", BotButton.SKILL_E, 480L),
+            ResinAction("Flins Q1", BotButton.BURST_Q, 1150L),
 
-            // Đánh thường chờ hồi E đặc biệt (~6s)
+            // Đánh thường chờ hồi E3 (~6s)
             ResinAction("Flins đánh 1", BotButton.ATTACK, 360L),
             ResinAction("Flins đánh 2", BotButton.ATTACK, 360L),
             ResinAction("Flins đánh 3", BotButton.ATTACK, 360L),
@@ -112,9 +146,9 @@ object ResinDomainConfig {
             ResinAction("Flins đánh 9", BotButton.ATTACK, 370L),
             ResinAction("Flins đánh 10", BotButton.ATTACK, 370L),
 
-            // Lần E đặc biệt + Q nhỏ thứ 2
-            ResinAction("Flins E3 (Đột kích 2)", BotButton.SKILL_E, 480L),
-            ResinAction("Flins Q nhỏ 2", BotButton.BURST_Q, 1150L),
+            // E3 + Q2 + kết thúc
+            ResinAction("Flins E3", BotButton.SKILL_E, 480L),
+            ResinAction("Flins Q2", BotButton.BURST_Q, 1150L),
             ResinAction("Flins đánh cuối 1", BotButton.ATTACK, 350L),
             ResinAction("Flins đánh cuối 2", BotButton.ATTACK, 350L),
             ResinAction("Flins đánh cuối 3", BotButton.ATTACK, 350L)

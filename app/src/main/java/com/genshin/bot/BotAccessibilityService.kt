@@ -124,6 +124,7 @@ class BotAccessibilityService : AccessibilityService() {
         holdMs: Long,
         dragMs: Long = 160L,
         jitterPx: Int = 6,
+        shouldContinue: () -> Boolean = { true },
         onDone: (() -> Unit)? = null
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
@@ -156,8 +157,11 @@ class BotAccessibilityService : AccessibilityService() {
             firstGesture,
             object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
-                    val holdPath = Path().apply { moveTo(endX, endY) }
-                    val actualHold = holdMs.coerceAtLeast(100L)
+                    val holdPath = Path().apply {
+                        moveTo(endX, endY)
+                        lineTo(endX, (endY - 1f).coerceAtLeast(1f))
+                    }
+                    val actualHold = if (shouldContinue()) holdMs.coerceAtLeast(100L) else 20L
                     val holdStroke = firstStroke.continueStroke(holdPath, 0L, actualHold, false)
                     val holdGesture = GestureDescription.Builder().addStroke(holdStroke).build()
                     dispatchSafe(holdGesture, onDone)

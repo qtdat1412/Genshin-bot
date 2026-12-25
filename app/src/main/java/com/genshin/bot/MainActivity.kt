@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -25,7 +24,6 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
-import android.widget.ProgressBar
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
@@ -39,6 +37,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var overlayBadge: TextView
     private lateinit var accBadge: TextView
+    private lateinit var captureBadge: TextView
     private lateinit var statusMessageText: TextView
     private lateinit var assetsSummaryText: TextView
     private lateinit var catalogSummaryText: TextView
@@ -59,29 +58,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var catalogCountText: TextView
     private lateinit var catalogSearchInput: EditText
     private lateinit var catalogAdapter: CatalogAdapter
-    private var catalogFilter = 0 // 0 = Hôm nay, 1 = Nguyên liệu, 2 = Gỗ
+    private var catalogFilter = 0
     private var catalogSearchQuery = ""
 
     private var pickingForTree = false
     private var woodCatalogCount = 0
     private var materialCatalogCount = 0
-    private var currentTab = 0 // 0 = Trang chủ, 1 = Tra cứu, 2 = Cài đặt
+    private var currentTab = 0
     private val uiHandler = Handler(Looper.getMainLooper())
     private val iconExecutor = Executors.newFixedThreadPool(3)
-
-    // Bảng màu Teyvat Night
-    private val colorBg = Color.parseColor("#0B1120")
-    private val colorCard = Color.parseColor("#131C31")
-    private val colorCardBorder = Color.parseColor("#24324A")
-    private val colorNavBg = Color.parseColor("#0F172A")
-    private val colorGold = Color.parseColor("#E6C687")
-    private val colorBlue = Color.parseColor("#60A5FA")
-    private val colorTextPrimary = Color.parseColor("#F1F5F9")
-    private val colorTextMuted = Color.parseColor("#94A3B8")
-    private val colorSuccessBg = Color.parseColor("#143326")
-    private val colorSuccessText = Color.parseColor("#6EE7B7")
-    private val colorWarnBg = Color.parseColor("#3B1B22")
-    private val colorWarnText = Color.parseColor("#FDA4AF")
 
     private val pickImageLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -106,22 +91,19 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         supportRequestWindowFeature(Window.FEATURE_NO_TITLE)
-        window.statusBarColor = colorBg
-        window.navigationBarColor = colorNavBg
+        window.statusBarColor = UiTheme.BG_ROOT
+        window.navigationBarColor = UiTheme.BG_NAV
 
         woodCatalogCount = CatalogRepository.getWoods(this).size
         materialCatalogCount = CatalogRepository.getMaterials(this).size
 
         val density = resources.displayMetrics.density
-        val rootFrame = FrameLayout(this).apply {
-            setBackgroundColor(colorBg)
-        }
-
         val mainLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
+            setBackgroundColor(UiTheme.BG_ROOT)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
 
@@ -141,16 +123,11 @@ class MainActivity : AppCompatActivity() {
         tabContainer.addView(catalogTabView)
         tabContainer.addView(settingsTabView)
         mainLayout.addView(tabContainer)
-
         mainLayout.addView(buildBottomNav(density))
-        rootFrame.addView(mainLayout)
-
-        val loaderOverlay = buildLoaderOverlay(density)
-        rootFrame.addView(loaderOverlay)
 
         switchTab(0, density)
         applyCatalogFilter(0, density)
-        setContentView(rootFrame)
+        setContentView(mainLayout)
     }
 
     // ==================== TAB 1: TRANG CHỦ ====================
@@ -165,7 +142,7 @@ class MainActivity : AppCompatActivity() {
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20, density), dp(28, density), dp(20, density), dp(24, density))
+            setPadding(dp(16, density), dp(24, density), dp(16, density), dp(24, density))
         }
 
         val headerRow = LinearLayout(this).apply {
@@ -174,41 +151,30 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(6, density) }
+            ).apply { bottomMargin = dp(16, density) }
         }
 
         val title = TextView(this).apply {
             text = "GenshinBot"
-            textSize = 24f
+            textSize = 22f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(colorGold)
+            setTextColor(UiTheme.TEXT_PRIMARY)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         val versionPill = TextView(this).apply {
-            text = "V1.0"
-            textSize = 11.5f
+            text = "v1.1"
+            textSize = 12f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(colorBlue)
+            setTextColor(UiTheme.TEXT_SECONDARY)
             setPadding(dp(10, density), dp(4, density), dp(10, density), dp(4, density))
-            background = makeRoundedBg(colorCard, colorCardBorder, 20f, density)
+            background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 6f, density)
         }
         headerRow.addView(title)
         headerRow.addView(versionPill)
         content.addView(headerRow)
 
-        val subtitle = TextView(this).apply {
-            text = "Trợ lý tự động hóa mượt mà & nhẹ máy"
-            textSize = 13f
-            setTextColor(colorTextMuted)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(18, density) }
-        }
-        content.addView(subtitle)
-
         val statusCard = createCard(density)
-        statusCard.addView(createSectionTitle("TRẠNG THÁI HỆ THỐNG", density))
+        statusCard.addView(createSectionTitle("TRẠNG THÁI", density))
 
         val badgeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -218,34 +184,21 @@ class MainActivity : AppCompatActivity() {
             ).apply { topMargin = dp(10, density) }
         }
 
-        overlayBadge = TextView(this).apply {
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setPadding(dp(10, density), dp(8, density), dp(10, density), dp(8, density))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(8, density)
-            }
-            setOnClickListener { switchTab(2, density) }
-        }
-
-        accBadge = TextView(this).apply {
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setPadding(dp(10, density), dp(8, density), dp(10, density), dp(8, density))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { switchTab(2, density) }
+        overlayBadge = createStatusPill(density, marginEndDp = 6) { switchTab(2, density) }
+        accBadge = createStatusPill(density, marginEndDp = 6) { switchTab(2, density) }
+        captureBadge = createStatusPill(density, marginEndDp = 0) {
+            startActivity(Intent(this, ScreenCapturePermissionActivity::class.java))
         }
 
         badgeRow.addView(overlayBadge)
         badgeRow.addView(accBadge)
+        badgeRow.addView(captureBadge)
         statusCard.addView(badgeRow)
 
         statusMessageText = TextView(this).apply {
-            text = "Sẵn sàng khởi chạy bong bóng nổi."
-            textSize = 12.5f
-            setTextColor(colorTextMuted)
+            text = "Sẵn sàng mở menu nổi."
+            textSize = 13f
+            setTextColor(UiTheme.TEXT_SECONDARY)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -258,44 +211,46 @@ class MainActivity : AppCompatActivity() {
         modeCard.addView(createSectionTitle("CHẾ ĐỘ MẶC ĐỊNH", density))
 
         modeGroup = RadioGroup(this).apply {
-            setPadding(0, dp(8, density), 0, 0)
+            setPadding(0, dp(6, density), 0, 0)
         }
         val radioTint = ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(colorGold, colorTextMuted)
+            intArrayOf(UiTheme.ACCENT, UiTheme.TEXT_MUTED)
         )
         MacroMode.entries.forEachIndexed { idx, mode ->
             modeGroup.addView(RadioButton(this).apply {
                 id = idx + 1
-                text = "[${mode.section.title}] ${mode.label}"
+                text = "${mode.label} (${mode.section.title})"
                 tag = mode
-                textSize = 13.5f
-                setTextColor(colorTextPrimary)
+                textSize = 14f
+                minHeight = dp(44, density)
+                setTextColor(UiTheme.TEXT_PRIMARY)
                 buttonTintList = radioTint
-                setPadding(dp(6, density), dp(8, density), dp(6, density), dp(8, density))
+                setPadding(dp(8, density), dp(6, density), dp(4, density), dp(6, density))
             })
         }
         if (MacroMode.entries.isNotEmpty()) modeGroup.check(1)
         modeCard.addView(modeGroup)
         content.addView(modeCard)
 
-        val launchBtn = createStyledButton(
-            label = "BẬT BONG BÓNG NỔI",
-            bgColor = Color.parseColor("#2563EB"),
-            borderColor = colorBlue,
-            textColor = Color.WHITE,
+        val launchBtn = createActionButton(
+            label = "Bật menu nổi",
+            fillColor = UiTheme.ACCENT,
+            pressedColor = UiTheme.ACCENT_PRESSED,
+            borderColor = Color.TRANSPARENT,
+            textColor = UiTheme.ON_ACCENT,
             density = density,
-            isPrimary = true
+            minHeightDp = 48
         ).apply {
             setOnClickListener {
                 if (!hasOverlayPermission()) {
-                    statusMessageText.text = "Thiếu quyền Overlay — chuyển sang tab Cài đặt để cấp quyền."
-                    statusMessageText.setTextColor(colorWarnText)
+                    statusMessageText.text = "Chưa có quyền hiển thị nổi — mở tab Cài đặt để cấp."
+                    statusMessageText.setTextColor(UiTheme.DANGER_TEXT)
                     return@setOnClickListener
                 }
                 if (!isAccessibilityEnabled()) {
-                    statusMessageText.text = "Chưa bật Trợ năng — chuyển sang tab Cài đặt để bật."
-                    statusMessageText.setTextColor(colorWarnText)
+                    statusMessageText.text = "Chưa bật Trợ năng — mở tab Cài đặt để bật."
+                    statusMessageText.setTextColor(UiTheme.DANGER_TEXT)
                     return@setOnClickListener
                 }
                 val checked = findViewById<RadioButton>(modeGroup.checkedRadioButtonId)
@@ -304,8 +259,8 @@ class MainActivity : AppCompatActivity() {
                     putExtra(FloatingOverlayService.EXTRA_MODE, selectedMode.name)
                 }
                 startService(intent)
-                statusMessageText.text = "Đã bật bong bóng nổi (${selectedMode.label}). Vào game để sử dụng."
-                statusMessageText.setTextColor(colorSuccessText)
+                statusMessageText.text = "Đã bật menu nổi (${selectedMode.label})."
+                statusMessageText.setTextColor(UiTheme.SUCCESS_TEXT)
             }
         }
         content.addView(launchBtn)
@@ -314,11 +269,29 @@ class MainActivity : AppCompatActivity() {
         return scroll
     }
 
-    // ==================== TAB 2: TRA CỨU CATALOG & BÍ CẢNH ====================
+    private fun createStatusPill(
+        density: Float,
+        marginEndDp: Int,
+        onClick: () -> Unit
+    ): TextView {
+        return TextView(this).apply {
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            minHeight = dp(40, density)
+            setPadding(dp(6, density), dp(8, density), dp(6, density), dp(8, density))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (marginEndDp > 0) marginEnd = dp(marginEndDp, density)
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    // ==================== TAB 2: TRA CỨU ====================
     private fun buildCatalogTab(density: Float): LinearLayout {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18, density), dp(26, density), dp(18, density), dp(8, density))
+            setPadding(dp(16, density), dp(24, density), dp(16, density), dp(8, density))
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -335,45 +308,44 @@ class MainActivity : AppCompatActivity() {
         }
 
         val title = TextView(this).apply {
-            text = "Kho Dữ Liệu"
+            text = "Tra cứu"
             textSize = 22f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(colorGold)
+            setTextColor(UiTheme.TEXT_PRIMARY)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         catalogCountText = TextView(this).apply {
-            textSize = 12f
-            setTextColor(colorTextMuted)
+            textSize = 12.5f
+            setTextColor(UiTheme.TEXT_SECONDARY)
         }
         titleRow.addView(title)
         titleRow.addView(catalogCountText)
         root.addView(titleRow)
 
-        // Ô tìm kiếm
         catalogSearchInput = EditText(this).apply {
-            hint = "Tìm tên tiếng Việt hoặc English..."
-            setHintTextColor(colorTextMuted)
-            setTextColor(colorTextPrimary)
-            textSize = 13.5f
+            hint = "Tìm tên tiếng Việt hoặc tiếng Anh..."
+            setHintTextColor(UiTheme.TEXT_MUTED)
+            setTextColor(UiTheme.TEXT_PRIMARY)
+            textSize = 14f
             isSingleLine = true
-            setPadding(dp(14, density), dp(10, density), dp(14, density), dp(10, density))
-            background = makeRoundedBg(colorCard, colorCardBorder, 12f, density)
+            minHeight = dp(44, density)
+            setPadding(dp(12, density), dp(10, density), dp(12, density), dp(10, density))
+            background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 8f, density)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(10, density) }
             addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                     catalogSearchQuery = s?.toString()?.trim() ?: ""
                     updateCatalogList()
                 }
-                override fun afterTextChanged(s: Editable?) {}
+                override fun afterTextChanged(s: Editable?) = Unit
             })
         }
         root.addView(catalogSearchInput)
 
-        // Hàng nút lọc 3 mục
         val filterRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -396,7 +368,6 @@ class MainActivity : AppCompatActivity() {
         filterRow.addView(filterWoodsBtn)
         root.addView(filterRow)
 
-        // Danh sách hiển thị
         catalogAdapter = CatalogAdapter(density)
         val listView = ListView(this).apply {
             adapter = catalogAdapter
@@ -426,9 +397,10 @@ class MainActivity : AppCompatActivity() {
     ): TextView {
         return TextView(this).apply {
             text = label
-            textSize = 12.5f
+            textSize = 13f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
+            minHeight = dp(40, density)
             setPadding(dp(8, density), dp(8, density), dp(8, density), dp(8, density))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 if (endMargin > 0) marginEnd = dp(endMargin, density)
@@ -439,14 +411,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyCatalogFilter(index: Int, density: Float) {
         catalogFilter = index
-        val activeBg = makeRoundedBg(Color.parseColor("#1E293B"), colorGold, 10f, density)
-        val inactiveBg = makeRoundedBg(colorCard, colorCardBorder, 10f, density)
-
         val buttons = listOf(filterTodayBtn, filterMaterialsBtn, filterWoodsBtn)
         buttons.forEachIndexed { idx, btn ->
             val selected = idx == index
-            btn.background = if (selected) activeBg else inactiveBg
-            btn.setTextColor(if (selected) colorGold else colorTextMuted)
+            btn.background = if (selected) {
+                UiTheme.rounded(UiTheme.ACCENT_SUBTLE, UiTheme.ACCENT, 8f, density)
+            } else {
+                UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 8f, density)
+            }
+            btn.setTextColor(if (selected) UiTheme.ACCENT else UiTheme.TEXT_SECONDARY)
         }
         updateCatalogList()
     }
@@ -475,16 +448,16 @@ class MainActivity : AppCompatActivity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(colorCard)
+            setBackgroundColor(UiTheme.BG_SURFACE)
             setPadding(dp(20, density), dp(20, density), dp(20, density), dp(16, density))
         }
 
         val iconView = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(72, density), dp(72, density)).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(64, density), dp(64, density)).apply {
                 bottomMargin = dp(12, density)
             }
             scaleType = ImageView.ScaleType.FIT_CENTER
-            background = makeRoundedBg(Color.parseColor("#0F172A"), colorCardBorder, 14f, density)
+            background = UiTheme.rounded(UiTheme.BG_ROOT, UiTheme.BORDER, 10f, density)
             setPadding(dp(8, density), dp(8, density), dp(8, density), dp(8, density))
         }
         CatalogRepository.loadIcon(this, item.iconLocal)?.let { iconView.setImageBitmap(it) }
@@ -492,9 +465,9 @@ class MainActivity : AppCompatActivity() {
 
         box.addView(TextView(this).apply {
             text = item.displayName
-            textSize = 18f
+            textSize = 17f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(colorGold)
+            setTextColor(UiTheme.TEXT_PRIMARY)
             gravity = Gravity.CENTER
         })
 
@@ -502,9 +475,9 @@ class MainActivity : AppCompatActivity() {
             box.addView(TextView(this).apply {
                 text = item.nameEn
                 textSize = 13f
-                setTextColor(colorTextMuted)
+                setTextColor(UiTheme.TEXT_SECONDARY)
                 gravity = Gravity.CENTER
-                setPadding(0, dp(2, density), 0, dp(10, density))
+                setPadding(0, dp(2, density), 0, dp(8, density))
             })
         }
 
@@ -519,7 +492,7 @@ class MainActivity : AppCompatActivity() {
         box.addView(TextView(this).apply {
             text = info
             textSize = 13f
-            setTextColor(colorTextPrimary)
+            setTextColor(UiTheme.TEXT_PRIMARY)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -564,15 +537,15 @@ class MainActivity : AppCompatActivity() {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(dp(12, density), dp(10, density), dp(12, density), dp(10, density))
-                    background = makeRoundedBg(colorCard, colorCardBorder, 12f, density)
+                    background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 10f, density)
                 }
 
                 val icon = ImageView(this@MainActivity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(44, density), dp(44, density)).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(42, density), dp(42, density)).apply {
                         marginEnd = dp(12, density)
                     }
                     scaleType = ImageView.ScaleType.FIT_CENTER
-                    background = makeRoundedBg(Color.parseColor("#0F172A"), colorCardBorder, 10f, density)
+                    background = UiTheme.rounded(UiTheme.BG_ROOT, UiTheme.BORDER, 8f, density)
                     setPadding(dp(4, density), dp(4, density), dp(4, density), dp(4, density))
                 }
 
@@ -584,13 +557,13 @@ class MainActivity : AppCompatActivity() {
                 val titleTv = TextView(this@MainActivity).apply {
                     textSize = 14f
                     setTypeface(null, Typeface.BOLD)
-                    setTextColor(colorTextPrimary)
+                    setTextColor(UiTheme.TEXT_PRIMARY)
                     maxLines = 1
                 }
 
                 val subTv = TextView(this@MainActivity).apply {
                     textSize = 12f
-                    setTextColor(colorTextMuted)
+                    setTextColor(UiTheme.TEXT_SECONDARY)
                     maxLines = 1
                 }
 
@@ -610,7 +583,7 @@ class MainActivity : AppCompatActivity() {
             holder.title.text = item.displayName
             val regionLabel = item.regions.joinToString(", ")
             val subLabel = formatSubcategory(item.subcategory)
-            holder.sub.text = if (regionLabel.isNotBlank()) "$regionLabel  •  $subLabel" else subLabel
+            holder.sub.text = if (regionLabel.isNotBlank()) "$regionLabel • $subLabel" else subLabel
 
             holder.icon.tag = item.iconLocal
             holder.icon.setImageDrawable(null)
@@ -650,29 +623,30 @@ class MainActivity : AppCompatActivity() {
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20, density), dp(28, density), dp(20, density), dp(24, density))
+            setPadding(dp(16, density), dp(24, density), dp(16, density), dp(24, density))
         }
 
         val title = TextView(this).apply {
-            text = "Cài đặt & Dữ liệu"
+            text = "Cài đặt"
             textSize = 22f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(colorGold)
+            setTextColor(UiTheme.TEXT_PRIMARY)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(18, density) }
+            ).apply { bottomMargin = dp(16, density) }
         }
         content.addView(title)
 
         val permCard = createCard(density)
         permCard.addView(createSectionTitle("QUYỀN HỆ THỐNG", density))
 
-        permCard.addView(createStyledButton(
-            label = "1. Cấp quyền Overlay (Hiển thị nổi)",
-            bgColor = Color.parseColor("#1E293B"),
-            borderColor = colorCardBorder,
-            textColor = colorTextPrimary,
+        permCard.addView(createActionButton(
+            label = "1. Quyền hiển thị nổi (Overlay)",
+            fillColor = UiTheme.BG_ELEVATED,
+            pressedColor = UiTheme.BORDER,
+            borderColor = UiTheme.BORDER,
+            textColor = UiTheme.TEXT_PRIMARY,
             density = density
         ).apply {
             setOnClickListener {
@@ -684,15 +658,29 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        permCard.addView(createStyledButton(
-            label = "2. Mở cài đặt Trợ năng (Accessibility)",
-            bgColor = Color.parseColor("#1E293B"),
-            borderColor = colorCardBorder,
-            textColor = colorTextPrimary,
+        permCard.addView(createActionButton(
+            label = "2. Dịch vụ Trợ năng (Accessibility)",
+            fillColor = UiTheme.BG_ELEVATED,
+            pressedColor = UiTheme.BORDER,
+            borderColor = UiTheme.BORDER,
+            textColor = UiTheme.TEXT_PRIMARY,
             density = density
         ).apply {
             setOnClickListener {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        })
+
+        permCard.addView(createActionButton(
+            label = "3. Quyền soi màu nút Q (MediaProjection)",
+            fillColor = UiTheme.BG_ELEVATED,
+            pressedColor = UiTheme.BORDER,
+            borderColor = UiTheme.BORDER,
+            textColor = UiTheme.TEXT_PRIMARY,
+            density = density
+        ).apply {
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, ScreenCapturePermissionActivity::class.java))
             }
         })
         content.addView(permCard)
@@ -702,7 +690,7 @@ class MainActivity : AppCompatActivity() {
 
         catalogSummaryText = TextView(this).apply {
             textSize = 13f
-            setTextColor(colorGold)
+            setTextColor(UiTheme.TEXT_PRIMARY)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -712,22 +700,23 @@ class MainActivity : AppCompatActivity() {
 
         assetsSummaryText = TextView(this).apply {
             textSize = 12.5f
-            setTextColor(colorTextMuted)
+            setTextColor(UiTheme.TEXT_SECONDARY)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
                 topMargin = dp(4, density)
-                bottomMargin = dp(8, density)
+                bottomMargin = dp(6, density)
             }
         }
         dataCard.addView(assetsSummaryText)
 
-        dataCard.addView(createStyledButton(
-            label = "+ Thêm ảnh nguyên liệu",
-            bgColor = Color.parseColor("#1E293B"),
-            borderColor = colorCardBorder,
-            textColor = colorTextPrimary,
+        dataCard.addView(createActionButton(
+            label = "Thêm ảnh nguyên liệu",
+            fillColor = UiTheme.BG_ELEVATED,
+            pressedColor = UiTheme.BORDER,
+            borderColor = UiTheme.BORDER,
+            textColor = UiTheme.TEXT_PRIMARY,
             density = density
         ).apply {
             setOnClickListener {
@@ -736,11 +725,12 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        dataCard.addView(createStyledButton(
-            label = "+ Thêm ảnh cây (chặt gỗ)",
-            bgColor = Color.parseColor("#1E293B"),
-            borderColor = colorCardBorder,
-            textColor = colorTextPrimary,
+        dataCard.addView(createActionButton(
+            label = "Thêm ảnh cây (chặt gỗ)",
+            fillColor = UiTheme.BG_ELEVATED,
+            pressedColor = UiTheme.BORDER,
+            borderColor = UiTheme.BORDER,
+            textColor = UiTheme.TEXT_PRIMARY,
             density = density
         ).apply {
             setOnClickListener {
@@ -749,11 +739,12 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        dataCard.addView(createStyledButton(
+        dataCard.addView(createActionButton(
             label = "Xóa danh sách ảnh đã chọn",
-            bgColor = Color.parseColor("#2B161B"),
-            borderColor = Color.parseColor("#7F1D1D"),
-            textColor = colorWarnText,
+            fillColor = UiTheme.DANGER_BG,
+            pressedColor = UiTheme.DANGER_PRESSED,
+            borderColor = UiTheme.DANGER_BORDER,
+            textColor = UiTheme.DANGER_TEXT,
             density = density
         ).apply {
             setOnClickListener {
@@ -769,21 +760,7 @@ class MainActivity : AppCompatActivity() {
         content.addView(dataCard)
 
         val contactCard = createCard(density)
-        contactCard.addView(createSectionTitle("GÓP Ý & LIÊN HỆ", density))
-
-        val contactDesc = TextView(this).apply {
-            text = "Báo lỗi hoặc đề xuất tính năng mới qua các kênh bên dưới:"
-            textSize = 12.5f
-            setTextColor(colorTextMuted)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(6, density)
-                bottomMargin = dp(4, density)
-            }
-        }
-        contactCard.addView(contactDesc)
+        contactCard.addView(createSectionTitle("LIÊN HỆ", density))
 
         val row1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -792,10 +769,10 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
-        row1.addView(createContactButton("Discord", "#5865F2", density, endMargin = 8) {
+        row1.addView(createContactButton("Discord", density, endMargin = 8) {
             openExternalLink(LINK_DISCORD)
         })
-        row1.addView(createContactButton("Facebook", "#1877F2", density) {
+        row1.addView(createContactButton("Facebook", density) {
             openExternalLink(LINK_FACEBOOK)
         })
         contactCard.addView(row1)
@@ -807,46 +784,37 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
-        row2.addView(createContactButton("TikTok", "#EE1D52", density, endMargin = 8) {
+        row2.addView(createContactButton("TikTok", density, endMargin = 8) {
             openExternalLink(LINK_TIKTOK)
         })
-        row2.addView(createContactButton("Email", "#D97706", density) {
+        row2.addView(createContactButton("Email", density) {
             openGmailCompose()
         })
         contactCard.addView(row2)
-
-        val versionFooter = TextView(this).apply {
-            text = "GenshinBot V1.0"
-            textSize = 11.5f
-            setTextColor(colorTextMuted)
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12, density) }
-        }
-        contactCard.addView(versionFooter)
         content.addView(contactCard)
 
         scroll.addView(content)
         return scroll
     }
 
-    // ==================== THANH ĐIỀU HƯỚNG DƯỚI CÙNG ====================
+    // ==================== BOTTOM NAV ====================
     private fun buildBottomNav(density: Float): LinearLayout {
         val wrapper = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(colorNavBg)
+            setBackgroundColor(UiTheme.BG_NAV)
         }
 
         wrapper.addView(View(this).apply {
-            setBackgroundColor(colorCardBorder)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1, density))
+            setBackgroundColor(UiTheme.BORDER)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(1, density).coerceAtLeast(1)
+            )
         })
 
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(12, density), dp(10, density), dp(12, density), dp(12, density))
+            setPadding(dp(12, density), dp(8, density), dp(12, density), dp(10, density))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -875,6 +843,7 @@ class MainActivity : AppCompatActivity() {
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
+            minHeight = dp(44, density)
             setPadding(0, dp(10, density), 0, dp(10, density))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 if (endMargin > 0) marginEnd = dp(endMargin, density)
@@ -889,27 +858,28 @@ class MainActivity : AppCompatActivity() {
         catalogTabView.visibility = if (index == 1) View.VISIBLE else View.GONE
         settingsTabView.visibility = if (index == 2) View.VISIBLE else View.GONE
 
-        val activeBg = makeRoundedBg(Color.parseColor("#1E293B"), colorGold, 12f, density)
-        val inactiveBg = makeRoundedBg(Color.TRANSPARENT, Color.TRANSPARENT, 12f, density)
-
         val navButtons = listOf(navHomeBtn, navCatalogBtn, navSettingsBtn)
         navButtons.forEachIndexed { idx, btn ->
             val selected = idx == index
-            btn.background = if (selected) activeBg else inactiveBg
-            btn.setTextColor(if (selected) colorGold else colorTextMuted)
+            btn.background = if (selected) {
+                UiTheme.rounded(UiTheme.ACCENT_SUBTLE, UiTheme.ACCENT, 8f, density)
+            } else {
+                UiTheme.rounded(Color.TRANSPARENT, Color.TRANSPARENT, 8f, density)
+            }
+            btn.setTextColor(if (selected) UiTheme.ACCENT else UiTheme.TEXT_SECONDARY)
         }
     }
 
-    // ==================== HELPER TẠO GIAO DIỆN ====================
+    // ==================== HELPERS ====================
     private fun createCard(density: Float): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16, density), dp(16, density), dp(16, density), dp(16, density))
-            background = makeRoundedBg(colorCard, colorCardBorder, 16f, density)
+            setPadding(dp(14, density), dp(14, density), dp(14, density), dp(14, density))
+            background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 10f, density)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(16, density) }
+            ).apply { bottomMargin = dp(12, density) }
         }
     }
 
@@ -917,28 +887,30 @@ class MainActivity : AppCompatActivity() {
         return TextView(this).apply {
             this.text = text
             textSize = 11.5f
-            letterSpacing = 0.08f
+            letterSpacing = 0.06f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(colorGold)
+            setTextColor(UiTheme.TEXT_SECONDARY)
         }
     }
 
-    private fun createStyledButton(
+    private fun createActionButton(
         label: String,
-        bgColor: Int,
+        fillColor: Int,
+        pressedColor: Int,
         borderColor: Int,
         textColor: Int,
         density: Float,
-        isPrimary: Boolean = false
+        minHeightDp: Int = 44
     ): TextView {
         return TextView(this).apply {
             text = label
-            textSize = if (isPrimary) 14.5f else 13.5f
+            textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textColor)
             gravity = Gravity.CENTER
-            setPadding(dp(14, density), dp(if (isPrimary) 14 else 12, density), dp(14, density), dp(if (isPrimary) 14 else 12, density))
-            background = makeRoundedBg(bgColor, borderColor, 12f, density)
+            minHeight = dp(minHeightDp, density)
+            setPadding(dp(14, density), dp(11, density), dp(14, density), dp(11, density))
+            background = UiTheme.interactiveButtonBg(fillColor, pressedColor, borderColor, 8f, density)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -948,20 +920,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun createContactButton(
         label: String,
-        accentHex: String,
         density: Float,
         endMargin: Int = 0,
         onClick: () -> Unit
     ): TextView {
-        val accent = Color.parseColor(accentHex)
         return TextView(this).apply {
             text = label
-            textSize = 13f
+            textSize = 13.5f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(colorTextPrimary)
+            setTextColor(UiTheme.TEXT_PRIMARY)
             gravity = Gravity.CENTER
-            setPadding(dp(10, density), dp(11, density), dp(10, density), dp(11, density))
-            background = makeRoundedBg(Color.parseColor("#1E293B"), accent, 12f, density)
+            minHeight = dp(44, density)
+            setPadding(dp(10, density), dp(10, density), dp(10, density), dp(10, density))
+            background = UiTheme.interactiveButtonBg(UiTheme.BG_ELEVATED, UiTheme.BORDER, UiTheme.BORDER, 8f, density)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 topMargin = dp(10, density)
                 if (endMargin > 0) marginEnd = dp(endMargin, density)
@@ -983,188 +954,48 @@ class MainActivity : AppCompatActivity() {
             data = Uri.parse("mailto:")
             setPackage("com.google.android.gm")
             putExtra(Intent.EXTRA_EMAIL, arrayOf(CONTACT_EMAIL))
-            putExtra(Intent.EXTRA_SUBJECT, "Góp ý GenshinBot V1.0")
+            putExtra(Intent.EXTRA_SUBJECT, "Góp ý GenshinBot v1.1")
         }
         runCatching {
             startActivity(gmailIntent)
         }.onFailure {
             val fallbackIntent = Intent(Intent.ACTION_SENDTO).apply {
                 data = Uri.parse("mailto:$CONTACT_EMAIL")
-                putExtra(Intent.EXTRA_SUBJECT, "Góp ý GenshinBot V1.0")
+                putExtra(Intent.EXTRA_SUBJECT, "Góp ý GenshinBot v1.1")
             }
             runCatching {
                 startActivity(fallbackIntent)
             }.onFailure {
-                statusMessageText.text = "Không tìm thấy ứng dụng Gmail hoặc Email."
+                statusMessageText.text = "Không tìm thấy ứng dụng email."
             }
         }
     }
 
-    private fun makeRoundedBg(fillColor: Int, strokeColor: Int, radiusDp: Float, density: Float): GradientDrawable {
-        return GradientDrawable().apply {
-            cornerRadius = radiusDp * density
-            setColor(fillColor)
-            if (strokeColor != Color.TRANSPARENT) {
-                setStroke(dp(1, density), strokeColor)
-            }
-        }
-    }
-
-    private fun dp(value: Int, density: Float): Int = (value * density).toInt()
-
-    // ==================== LOADER LÚC MỞ APP ====================
-    private fun buildLoaderOverlay(density: Float): FrameLayout {
-        val overlay = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#E6060913"))
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            isClickable = true
-        }
-
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(24, density), dp(24, density), dp(24, density), dp(22, density))
-            background = makeRoundedBg(Color.parseColor("#0F172A"), colorCardBorder, 18f, density)
-            layoutParams = FrameLayout.LayoutParams(
-                dp(300, density),
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER
-            )
-        }
-
-        val loaderTitle = TextView(this).apply {
-            text = "GenshinBot Loader"
-            textSize = 20f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(colorGold)
-        }
-        card.addView(loaderTitle)
-
-        val loaderSub = TextView(this).apply {
-            text = "Khởi tạo hệ thống"
-            textSize = 13.5f
-            setTextColor(colorTextMuted)
-            setPadding(0, dp(4, density), 0, dp(10, density))
-        }
-        card.addView(loaderSub)
-
-        val accentLine = View(this).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(colorGold, colorBlue)
-            ).apply { cornerRadius = 4 * density }
-            layoutParams = LinearLayout.LayoutParams(dp(72, density), dp(3, density)).apply {
-                bottomMargin = dp(18, density)
-            }
-        }
-        card.addView(accentLine)
-
-        val spinner = ProgressBar(this).apply {
-            indeterminateTintList = ColorStateList.valueOf(colorGold)
-            layoutParams = LinearLayout.LayoutParams(dp(44, density), dp(44, density)).apply {
-                bottomMargin = dp(18, density)
-            }
-        }
-        card.addView(spinner)
-
-        val moduleText = TextView(this).apply {
-            text = "Đang tải module... 0%"
-            textSize = 12.5f
-            setTextColor(colorTextPrimary)
-            gravity = Gravity.START
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8, density) }
-        }
-        card.addView(moduleText)
-
-        val barHolder = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(16, density)
-            )
-            background = makeRoundedBg(Color.parseColor("#111827"), colorCardBorder, 8f, density)
-        }
-
-        val barFill = View(this).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(colorBlue, colorGold)
-            ).apply { cornerRadius = 8 * density }
-            layoutParams = FrameLayout.LayoutParams(0, FrameLayout.LayoutParams.MATCH_PARENT)
-        }
-        barHolder.addView(barFill)
-
-        val percentTv = TextView(this).apply {
-            text = "0%"
-            textSize = 11f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        }
-        barHolder.addView(percentTv)
-        card.addView(barHolder)
-
-        overlay.addView(card)
-
-        val totalModules = (woodCatalogCount + materialCatalogCount).coerceAtLeast(12)
-        val steps = listOf(15, 38, 64, 86, 100)
-        steps.forEachIndexed { idx, pct ->
-            uiHandler.postDelayed({
-                val loaded = (totalModules * pct) / 100
-                moduleText.text = "Đang tải module... $pct% ($loaded/$totalModules)"
-                percentTv.text = "$pct%"
-                barHolder.post {
-                    val lp = barFill.layoutParams
-                    lp.width = (barHolder.width * pct) / 100
-                    barFill.layoutParams = lp
-                }
-                if (pct == 100) {
-                    overlay.animate()
-                        .alpha(0f)
-                        .setDuration(280L)
-                        .withEndAction { overlay.visibility = View.GONE }
-                        .start()
-                }
-            }, (idx + 1) * 240L)
-        }
-
-        return overlay
-    }
+    private fun dp(value: Int, density: Float): Int = UiTheme.dp(value, density)
 
     override fun onResume() {
         super.onResume()
         val density = resources.displayMetrics.density
         val overlayOk = hasOverlayPermission()
         val accOk = isAccessibilityEnabled()
+        val capOk = ScreenCaptureService.instance != null
 
-        overlayBadge.text = if (overlayOk) "Overlay: Đã cấp" else "Overlay: Chưa cấp"
-        overlayBadge.setTextColor(if (overlayOk) colorSuccessText else colorWarnText)
-        overlayBadge.background = makeRoundedBg(
-            if (overlayOk) colorSuccessBg else colorWarnBg,
-            if (overlayOk) colorSuccessText else colorWarnText,
-            10f,
-            density
-        )
-
-        accBadge.text = if (accOk) "Trợ năng: Đã bật" else "Trợ năng: Chưa bật"
-        accBadge.setTextColor(if (accOk) colorSuccessText else colorWarnText)
-        accBadge.background = makeRoundedBg(
-            if (accOk) colorSuccessBg else colorWarnBg,
-            if (accOk) colorSuccessText else colorWarnText,
-            10f,
-            density
-        )
+        styleStatusPill(overlayBadge, if (overlayOk) "Overlay: OK" else "Overlay: Tắt", overlayOk, density)
+        styleStatusPill(accBadge, if (accOk) "Trợ năng: OK" else "Trợ năng: Tắt", accOk, density)
+        styleStatusPill(captureBadge, if (capOk) "Soi Q: Bật" else "Soi Q: Tắt", capOk, density)
 
         refreshAssetsSummary()
+    }
+
+    private fun styleStatusPill(view: TextView, label: String, ok: Boolean, density: Float) {
+        view.text = label
+        view.setTextColor(if (ok) UiTheme.SUCCESS_TEXT else UiTheme.DANGER_TEXT)
+        view.background = UiTheme.rounded(
+            if (ok) UiTheme.SUCCESS_BG else UiTheme.DANGER_BG,
+            if (ok) UiTheme.SUCCESS_BORDER else UiTheme.DANGER_BORDER,
+            8f,
+            density
+        )
     }
 
     override fun onDestroy() {
@@ -1177,8 +1008,8 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences(PREFS_ASSETS, MODE_PRIVATE)
         val mats = prefs.getStringSet(KEY_MATERIAL_IMAGES, emptySet())?.size ?: 0
         val trees = prefs.getStringSet(KEY_TREE_IMAGES, emptySet())?.size ?: 0
-        catalogSummaryText.text = "Catalog JSON: $materialCatalogCount nguyên liệu  •  $woodCatalogCount loại gỗ"
-        assetsSummaryText.text = "Ảnh đã lưu: $mats nguyên liệu  •  $trees cây"
+        catalogSummaryText.text = "Catalog: $materialCatalogCount nguyên liệu • $woodCatalogCount gỗ"
+        assetsSummaryText.text = "Ảnh đã chọn: $mats nguyên liệu • $trees cây"
     }
 
     private fun hasOverlayPermission(): Boolean {
