@@ -22,15 +22,15 @@ Tài liệu này hướng dẫn quy trình kiểm thử trực tiếp trên đi�
 
 ## 2. Quy Trình Test Tay Trên Điện Thoại (7 Bài Test Thực Chiến)
 
-### Bài 1: Căn chỉnh & kiểm tra kẹp biên 9 nút (16:9, 20:9, 21:9)
+### Bài 1: Căn chỉnh & kiểm tra kẹp biên 9 nút (16:9, 19.5:9, 20:9, 21:9)
 1. Mở Genshin Impact, xoay ngang máy hoàn toàn, vào khu vực có đủ nút chiến đấu.
-2. Mở bong bóng nổi → bấm **`Xem 9 nút`** ở hàng công cụ dưới cùng.
+2. Mở bong bóng nổi → bấm **`Xem nút`** ở hàng công cụ dưới cùng.
 3. Kiểm tra vị trí 9 chấm tròn (`Cần đi`, `Đánh`, `E`, `Q`, `T.Tác`, `Đ.Cụ`, `S1`, `S2`, `S3`) và nhãn **`Đích kéo`** phía trên nút `Cần đi`.
-4. Nếu lệch (thường gặp trên máy 20:9 hoặc 21:9 có tai thỏ/đục lỗ), bấm **`Chỉnh nút`**, kéo từng chấm vào **đúng tâm** nút trong game rồi bấm **`Lưu`**.
+4. Nếu lệch, bấm **`Chỉnh nút`**, chọn nhanh mẫu **`Tỷ lệ nhanh: 16:9 / 19.5:9 / 20:9`** ở thanh trên cùng để khớp gần đúng ngay, sau đó tinh chỉnh kéo từng chấm vào **đúng tâm** nút (hệ thống tự né vùng tai thỏ/thanh vuốt điều hướng) rồi bấm **`Lưu`**.
 5. **Tiêu chí ĐẠT:**
-   - Không có nút nào bị trôi ra ngoài mép màn hình.
+   - Không có nút nào bị kẹt dưới tai thỏ hoặc trôi ra mép màn hình.
    - Mini-log hiện `Đã lưu tọa độ 9 nút`.
-   - Bấm lại `Xem 9 nút` thấy 9 điểm nằm đúng tâm sau khi lưu.
+   - Bấm **`Kiểm tra`** trên menu nổi báo `Đủ 9/9 nút trong vùng an toàn`.
 
 ### Bài 2: Test nhận diện màu nút Q ở nhiều mức sáng
 1. Đảm bảo góc trên bên phải panel hiện `Trợ năng OK • Soi Q Bật`. Nếu `Soi Q Tắt`, bấm **`Soi Q`** để cấp quyền.
@@ -117,6 +117,30 @@ Hộp Mini-Log luôn giữ đúng **3 dòng sự kiện mới nhất** (từ tr�
 | `Tự dừng: đạt X lượt` / `đạt Y phút` | Đã hoàn thành mốc hẹn giờ / số lượt tự dừng | Hoàn tất | Kiểm tra kết quả farm và nghỉ máy |
 | `Dừng khẩn cấp (Vol-)` | Người dùng bấm phím cứng Giảm âm lượng để ngắt ngay lập tức | Bình thường | An toàn, toàn bộ thao tác đã hủy sạch |
 | `Dọn bộ đệm RAM (trim=...)` / `Cảnh báo thiếu RAM — đã dọn cache` | Android báo thiếu bộ nhớ nền → bot tự giải phóng cache icon catalog để tránh bị LMK giết ngầm | Thông tin | Không cần thao tác; nếu xuất hiện dày đặc nên đóng bớt app nền khác |
+| `Màn hình khóa/tắt — đã tự tạm dừng` | Điện thoại bị khóa hoặc tắt màn hình khi bot đang chạy → tự tạm dừng giữ nguyên bước combo | An toàn | Mở khóa vào lại game rồi bấm `Tiếp tục` |
+| `Rời cửa sổ game — đã tự tạm dừng` | Người dùng chuyển khỏi Genshin Impact sang Màn hình chính / Cài đặt / ứng dụng khác | An toàn | Tránh bấm nhầm ngoài game; quay lại Genshin bấm `Tiếp tục` |
+| `Đã áp dụng cấu hình JSON mới` | Vừa khôi phục thành công tệp JSON sao lưu vào menu nổi | Bình thường | Bấm `Xem nút` để kiểm tra lại vị trí 9 nút |
+
+---
+
+## 5. Sao Lưu & Khôi Phục Cấu Hình Bằng JSON (Không Cần Căn Lại 9 Nút Khi Cài Lại APK)
+
+### A. Sao lưu (Export JSON)
+1. Mở ứng dụng **GenshinBot** → sang tab **`Cài đặt`** → mục **`SAO LƯU & KHÔI PHỤC CẤU HÌNH (JSON)`**.
+2. Bấm **`Sao chép cấu hình JSON`** — toàn bộ tọa độ 9 nút, ngưỡng soi màu nút Q, đội hình Mavuika/Flins, mức độ mờ và mốc tự dừng sẽ được sao chép vào bộ nhớ tạm.
+3. Dán chuỗi JSON này vào Ghi chú / Tin nhắn tự gửi để lưu lại trước khi gỡ hoặc cài bản APK mới.
+
+### B. Khôi phục (Import JSON)
+1. Sao chép chuỗi JSON đã lưu ở trên.
+2. Mở **GenshinBot** → tab **`Cài đặt`** → bấm **`Dán & Khôi phục cấu hình JSON`**.
+   - Nếu bộ nhớ tạm đang chứa JSON `{...}`, hộp thoại sẽ tự điền sẵn; nếu không, dán thủ công vào ô nhập.
+3. Bấm **`Khôi phục`**:
+   - Hệ thống tự kiểm tra hợp lệ (`schemaVersion`, tọa độ 9 nút trong biên `0.01..0.99`, ngưỡng soi Q hợp lệ) và hỗ trợ tương thích ngược với chuỗi JSON thiếu trường tùy chọn.
+   - Nếu chuỗi JSON bị lỗi cú pháp hoặc thiếu dấu ngoặc, app sẽ báo lỗi tiếng Việt rõ ràng và **không ghi đè** cấu hình hiện tại.
+   - Khi khôi phục thành công, menu nổi đang chạy cũng sẽ tự nạp lại cấu hình mới ngay lập tức.
+
+### C. Kiểm Tra Nhanh 1 Chạm Trước Khi Chạy (Pre-flight Self-Check)
+- Trong tab **`Trang chủ`** bấm **`Kiểm tra nhanh trước khi chạy`** (hoặc bấm nút **`Kiểm tra`** ngay trên menu nổi) để rà soát đồng thời 5 hạng mục: **Hiển thị nổi**, **Trợ năng**, **Soi màu nút Q**, **Tọa độ 9 nút** (phát hiện nút lỗi hoặc đặt chồng lên nhau), và **Tối ưu hóa pin** cho treo máy 6–8 tiếng.
 
 ### C. Xuất & Đọc Báo Cáo Chẩn Đoán 50 Dòng (`Log 50`)
 Khi mini-log 3 dòng trôi quá nhanh trong lúc đánh quái hoặc cần kiểm tra lại sau nhiều giờ treo máy:
