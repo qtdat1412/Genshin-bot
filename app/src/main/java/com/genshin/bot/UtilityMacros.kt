@@ -111,7 +111,7 @@ data class MultiTapConfig(
     val safeRepeatCount: Int
         get() = repeatCount.coerceIn(0, MAX_REPEATS)
 
-    /** Luôn trả về đủ 3 điểm đã kẹp biên an toàn trong [ButtonCoordsStore.MIN_PCT..MAX_PCT]. */
+    /** Luôn trả về đủ 3 điểm đã kẹp biên an toàn từ [ButtonCoordsStore.MIN_PCT] tới [ButtonCoordsStore.MAX_PCT]. */
     fun normalizedPoints(): List<Pair<Float, Float>> {
         return List(MAX_POINTS) { idx ->
             val fallback = DEFAULT_POINTS[idx]
