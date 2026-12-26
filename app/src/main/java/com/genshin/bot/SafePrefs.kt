@@ -93,7 +93,8 @@ data class OverlayPrefsState(
     val panelAlpha: Int = DEFAULT_PANEL_ALPHA,
     val resinGuideDismissed: Boolean = false,
     val autoStopConfig: AutoStopConfig = AutoStopConfig(),
-    val selectedResinTeam: ResinTeam? = null
+    val selectedResinTeam: ResinTeam? = null,
+    val selectedCustomRotationId: String? = null
 ) {
     companion object {
         const val MIN_PANEL_ALPHA = 25
@@ -110,6 +111,7 @@ object OverlayPrefsStore {
     const val KEY_AUTO_STOP_LOOPS = "auto_stop_max_loops"
     const val KEY_AUTO_STOP_MINUTES = "auto_stop_max_minutes"
     const val KEY_RESIN_TEAM = "selected_resin_team"
+    const val KEY_CUSTOM_ROTATION_ID = "selected_custom_rotation_id"
 
     fun load(prefs: SharedPreferences): OverlayPrefsState {
         val alpha = SafePrefs.getIntSafe(prefs, KEY_PANEL_ALPHA, OverlayPrefsState.DEFAULT_PANEL_ALPHA)
@@ -125,11 +127,15 @@ object OverlayPrefsStore {
         } else {
             runCatching { ResinTeam.valueOf(teamName) }.getOrNull()
         }
+        val customId = SafePrefs.getStringSafe(prefs, KEY_CUSTOM_ROTATION_ID, null)
+            ?.trim()
+            ?.takeIf { it.matches(Regex("^[a-z0-9]{1,12}$")) }
         return OverlayPrefsState(
             panelAlpha = alpha,
             resinGuideDismissed = guideDismissed,
             autoStopConfig = AutoStopConfig(maxLoops = maxLoops, maxMinutes = maxMinutes),
-            selectedResinTeam = team
+            selectedResinTeam = team,
+            selectedCustomRotationId = customId
         )
     }
 }

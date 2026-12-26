@@ -86,6 +86,32 @@ object ButtonCoordsStore {
         return BotButton.entries.associateWith { button -> readFrom(prefs, button) }
     }
 
+    // Nút Lướt không nằm trong 9 nút chuẩn: lưu riêng để không đổi giao diện chỉnh 9 nút.
+    const val DASH_KEY = "btn_dash"
+    const val DASH_DEFAULT_X = 0.915f
+    const val DASH_DEFAULT_Y = 0.865f
+
+    fun readDashFrom(prefs: SharedPreferences): Pair<Float, Float> {
+        val rawX = SafePrefs.getFloatSafe(prefs, "${DASH_KEY}_x", DASH_DEFAULT_X)
+        val rawY = SafePrefs.getFloatSafe(prefs, "${DASH_KEY}_y", DASH_DEFAULT_Y)
+        return normalizeCoord(rawX, rawY, DASH_DEFAULT_X, DASH_DEFAULT_Y)
+    }
+
+    fun getDash(context: Context): Pair<Float, Float> = runCatching {
+        readDashFrom(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))
+    }.getOrElse { DASH_DEFAULT_X to DASH_DEFAULT_Y }
+
+    fun setDash(context: Context, x: Float, y: Float) {
+        val (nx, ny) = normalizeCoord(x, y, DASH_DEFAULT_X, DASH_DEFAULT_Y)
+        runCatching {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putFloat("${DASH_KEY}_x", nx)
+                .putFloat("${DASH_KEY}_y", ny)
+                .apply()
+        }
+    }
+
     fun get(context: Context, button: BotButton): Pair<Float, Float> {
         return runCatching {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

@@ -8,7 +8,11 @@ enum class ResinTeam(val displayName: String) {
 enum class ResinActionType {
     TAP,
     HOLD,
-    CHECK_BURST_Q
+    CHECK_BURST_Q,
+    /** Chờ thuần (không chạm), dùng cho combo tùy biến. */
+    WAIT,
+    /** Chạm nút Lướt (tọa độ riêng, không nằm trong 9 nút). */
+    DASH
 }
 
 data class ResinAction(
@@ -20,7 +24,16 @@ data class ResinAction(
     val type: ResinActionType = ResinActionType.TAP,
     val burstWaitMs: Long = 1600L,
     val fallbackButton: BotButton = BotButton.ATTACK,
-    val fallbackWaitMs: Long = 300L
+    val fallbackWaitMs: Long = 300L,
+    /** Nhân vật đang đứng sân (1..4) khi thực hiện bước này; 0 = chưa xác định. */
+    val slot: Int = 0
+)
+
+/** Một combo sẵn sàng chạy (preset hoặc tùy biến), đã gắn nhân vật cho từng bước. */
+data class ResinPlan(
+    val key: String,
+    val displayName: String,
+    val steps: List<ResinAction>
 )
 
 object ResinDomainConfig {
@@ -45,6 +58,44 @@ object ResinDomainConfig {
     const val RETRY_TO_KEY_MS = 480L
     const val AFTER_KEY_TAP_WAIT_MS = 950L
     const val LOOP_COOLDOWN_MS = 380L
+
+    /**
+     * Nút đổi nhân vật: S1..S3 là 3 nhân vật đang ngoài sân theo thứ tự tăng dần.
+     * Trả về null nếu target trùng active hoặc ngoài 1..4.
+     */
+    fun slotButtonFor(active: Int, target: Int): BotButton? {
+        if (target !in 1..4 || active !in 1..4 || target == active) return null
+        val offField = (1..4).filter { it != active }
+        return when (offField.indexOf(target)) {
+            0 -> BotButton.SLOT_1
+            1 -> BotButton.SLOT_2
+            else -> BotButton.SLOT_3
+        }
+    }
+
+    /** Nhân vật đứng sân sau khi bấm nút đổi [button] từ [active]. */
+    fun nextActiveSlot(active: Int, button: BotButton): Int {
+        val safeActive = active.coerceIn(1, 4)
+        val offField = (1..4).filter { it != safeActive }
+        return when (button) {
+            BotButton.SLOT_1 -> offField[0]
+            BotButton.SLOT_2 -> offField[1]
+            BotButton.SLOT_3 -> offField[2]
+            else -> safeActive
+        }
+    }
+
+    /** Gắn nhân vật đứng sân cho từng bước (bắt đầu từ #1) để soi Q theo mẫu đã học. */
+    fun withSlots(steps: List<ResinAction>, startActive: Int = 1): List<ResinAction> {
+        var active = startActive.coerceIn(1, 4)
+        return steps.map { step ->
+            active = nextActiveSlot(active, step.button)
+            if (step.slot in 1..4) step else step.copy(slot = active)
+        }
+    }
+
+    fun presetPlan(team: ResinTeam): ResinPlan =
+        ResinPlan("preset:${team.name}", team.displayName, withSlots(getCombo(team)))
 
     fun computeJoystickDragTarget(jx: Float, jy: Float): Pair<Float, Float> {
         val (safeX, safeY) = ButtonCoordsStore.normalizeCoord(
