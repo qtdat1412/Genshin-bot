@@ -224,7 +224,11 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    fun inspectBurst(qBtnX: Float, qBtnY: Float): BurstCheckResult? {
+    fun inspectBurst(
+        qBtnX: Float,
+        qBtnY: Float,
+        learned: LearnedBurstSample? = null
+    ): BurstCheckResult? {
         if (mediaProjection == null) return null
         val (w, h) = ScreenMetrics.realSize(this)
         if (w > 1 && h > 1 && (w != screenWidth || h != screenHeight)) {
@@ -238,13 +242,39 @@ class ScreenCaptureService : Service() {
         synchronized(frameLock) {
             val img = latestImage ?: return null
             return runCatching {
-                PixelColorSampler.checkBurstReady(img, qBtnX, qBtnY, sampleRadiusPx = SAMPLE_RADIUS_PX)
+                PixelColorSampler.checkBurstReady(
+                    img,
+                    qBtnX,
+                    qBtnY,
+                    sampleRadiusPx = SAMPLE_RADIUS_PX,
+                    learned = learned
+                )
             }.getOrNull()
         }
     }
 
-    fun isBurstReady(qBtnX: Float, qBtnY: Float): Boolean {
-        return inspectBurst(qBtnX, qBtnY)?.ready == true
+    /** Chụp mẫu thô (HSV tâm + 8 điểm vòng viền + RGB) tại nút Q để học màu 1 chạm. */
+    fun captureBurstSample(qBtnX: Float, qBtnY: Float): BurstMeasurement? {
+        if (mediaProjection == null) return null
+        val (w, h) = ScreenMetrics.realSize(this)
+        if (w > 1 && h > 1 && (w != screenWidth || h != screenHeight)) {
+            mainHandler.post {
+                if (mediaProjection != null && (w != screenWidth || h != screenHeight)) {
+                    resizeCaptureSafely(w, h)
+                }
+            }
+            return null
+        }
+        synchronized(frameLock) {
+            val img = latestImage ?: return null
+            return runCatching {
+                PixelColorSampler.measureBurst(img, qBtnX, qBtnY, sampleRadiusPx = SAMPLE_RADIUS_PX)
+            }.getOrNull()
+        }
+    }
+
+    fun isBurstReady(qBtnX: Float, qBtnY: Float, learned: LearnedBurstSample? = null): Boolean {
+        return inspectBurst(qBtnX, qBtnY, learned)?.ready == true
     }
 
     /** Dừng soi màu, nhả MediaProjection và tắt thông báo. An toàn khi gọi nhiều lần từ bất kỳ thread nào. */
