@@ -20,15 +20,21 @@
 
 # Keep configuration, backup, catalog, and runtime state models
 -keep class com.genshin.bot.AutoStopConfig { *; }
+-keep class com.genshin.bot.BatteryReading { *; }
 -keep class com.genshin.bot.BurstThresholds { *; }
 -keep class com.genshin.bot.BurstCheckResult { *; }
 -keep class com.genshin.bot.BotConfigSnapshot { *; }
 -keep class com.genshin.bot.CatalogItem { *; }
+-keep class com.genshin.bot.EmergencyKeyConfig { *; }
+-keep class com.genshin.bot.HumanizedInputConfig { *; }
 -keep class com.genshin.bot.OverlayPrefsState { *; }
 -keep class com.genshin.bot.OverlaySafeInsets { *; }
 -keep class com.genshin.bot.PreflightCheckItem { *; }
 -keep class com.genshin.bot.PreflightInput { *; }
 -keep class com.genshin.bot.PreflightReport { *; }
 -keep class com.genshin.bot.ResinAction { *; }
+-keep class com.genshin.bot.ResinBudgetConfig { *; }
+-keep class com.genshin.bot.SessionLiveSnapshot { *; }
 -keep class com.genshin.bot.TapStep { *; }
+-keep class com.genshin.bot.ThermalBatteryConfig { *; }
 -keep class com.genshin.bot.WoodcuttingConfig { *; }

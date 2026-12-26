@@ -120,6 +120,11 @@ Hộp Mini-Log luôn giữ đúng **3 dòng sự kiện mới nhất** (từ tr�
 | `Màn hình khóa/tắt — đã tự tạm dừng` | Điện thoại bị khóa hoặc tắt màn hình khi bot đang chạy → tự tạm dừng giữ nguyên bước combo | An toàn | Mở khóa vào lại game rồi bấm `Tiếp tục` |
 | `Rời cửa sổ game — đã tự tạm dừng` | Người dùng chuyển khỏi Genshin Impact sang Màn hình chính / Cài đặt / ứng dụng khác | An toàn | Tránh bấm nhầm ngoài game; quay lại Genshin bấm `Tiếp tục` |
 | `Đã áp dụng cấu hình JSON mới` | Vừa khôi phục thành công tệp JSON sao lưu vào menu nổi | Bình thường | Bấm `Xem nút` để kiểm tra lại vị trí 9 nút |
+| `Cảnh báo nhiệt độ cao ...` / `Cảnh báo pin sắp chạm ngưỡng ...` | Máy đang tiệm cận ngưỡng nhiệt (`-2°C`) hoặc ngưỡng pin (`+5%`) | Cảnh báo | Tháo ốp lưng, giảm độ sáng hoặc cắm sạc mát nếu cần |
+| `Quá nhiệt X°C ≥ Y°C — tự tạm dừng an toàn` | Nhiệt độ pin vượt ngưỡng an toàn (mặc định `42°C`) → bot tự tạm dừng, nhả sạch cử chỉ | **An toàn** | Để máy hạ nhiệt dưới ngưỡng rồi bấm `Tiếp tục` |
+| `Pin yếu X% ≤ Y% — tự tạm dừng an toàn` | Phần trăm pin chạm ngưỡng an toàn (mặc định `15%`) → bot tự tạm dừng | **An toàn** | Cắm sạc và bấm `Tiếp tục` |
+| `Tự dừng: hết Nhựa (X/Y lượt, 20/40/lượt)` | Đã đánh đủ đúng số lượt theo tổng Nhựa đã thiết lập | Hoàn tất | Nhận thưởng bí cảnh thủ công và nghỉ máy |
+| `Tạm dừng khẩn cấp (Vol-)` | Bấm phím cứng Giảm âm lượng ở chế độ `Tạm dừng` (bấm lần 2 khi đang tạm dừng sẽ dừng hẳn) | Bình thường | Bấm `Tiếp tục` khi sẵn sàng |
 
 ---
 
@@ -141,6 +146,25 @@ Hộp Mini-Log luôn giữ đúng **3 dòng sự kiện mới nhất** (từ tr�
 
 ### C. Kiểm Tra Nhanh 1 Chạm Trước Khi Chạy (Pre-flight Self-Check)
 - Trong tab **`Trang chủ`** bấm **`Kiểm tra nhanh trước khi chạy`** (hoặc bấm nút **`Kiểm tra`** ngay trên menu nổi) để rà soát đồng thời 5 hạng mục: **Hiển thị nổi**, **Trợ năng**, **Soi màu nút Q**, **Tọa độ 9 nút** (phát hiện nút lỗi hoặc đặt chồng lên nhau), và **Tối ưu hóa pin** cho treo máy 6–8 tiếng.
+
+---
+
+## 6. Hướng Dẫn Các Tính Năng Bảo Vệ & Tự Nhiên Khi Treo Máy Dài
+
+1. **Thao tác tự nhiên (Humanized Input):**
+   - Trong phần **`An toàn & Giả lập tự nhiên`** của menu nổi, bật **`Thao tác tự nhiên`** (mặc định Bật):
+     - Mọi cú chạm/giữ tự cộng lệch ngẫu nhiên **±6–12px** quanh tâm nút (luôn kẹp chặt trong mép màn hình).
+     - Thời lượng giữ và nghỉ tự dao động **±5%–12%**.
+     - Đường kéo `Cần đi` tự tạo đường cong Bézier mượt qua nhiều điểm trung gian thay vì đường thẳng cứng.
+2. **Bảo vệ Nhiệt độ & Pin (Thermal & Battery Watchdog):**
+   - Bật **`Bảo vệ nhiệt & pin`** (mặc định `≥42°C / ≤15%`), có thể chọn nhanh ngưỡng nhiệt `40°C / 42°C / 45°C` và ngưỡng pin `10% / 15% / 20% / 25%`.
+   - Không cần root; khi vượt ngưỡng, bot tự tạm dừng an toàn, nhả sạch cử chỉ và ghi rõ nhiệt độ/mức pin vào nhật ký 50 dòng.
+3. **Bộ đếm Nhựa & Thống kê phiên treo:**
+   - Trong tab **`Xả nhựa`** của menu nổi, bật **`Tự dừng theo Nhựa`**, chọn **`20 Nhựa`** (Nhựa Nguyên Chất) hoặc **`40 Nhựa`** (Nhựa Cô Đặc) rồi chọn tổng Nhựa hiện có (`80 / 120 / 160 / 200` hoặc `-20 / +20`) để bot tự tính đúng số lượt rồi dừng.
+   - Thanh trạng thái menu nổi và màn hình **`Trang chủ`** hiển thị trực tiếp: thời gian chạy, số lượt, tỷ lệ nhận diện nút Q (`Q:%`), lượng Nhựa còn lại, nhiệt độ và phần trăm pin.
+4. **Phím cứng Giảm âm lượng (`Vol-`) dừng khẩn cấp:**
+   - Trong mục **`An toàn & Giả lập tự nhiên`**, có thể bật/tắt **`Phím Vol- khẩn cấp`** và chọn hành động **`Dừng hẳn`** hoặc **`Tạm dừng`** (ở chế độ `Tạm dừng`, bấm `Vol-` lần 1 sẽ tạm dừng giữ đúng bước combo, bấm lần 2 sẽ dừng hẳn). Khi bot đang nghỉ (`IDLE`), phím `Vol-` hoạt động điều chỉnh âm lượng hoàn toàn bình thường.
+   - Toàn bộ cài đặt mới (Thao tác tự nhiên, Nhiệt độ/Pin, Nhựa, Phím `Vol-`) đều được lưu trong **JSON Export/Import** và tương thích ngược 100% với bản JSON cũ.
 
 ### C. Xuất & Đọc Báo Cáo Chẩn Đoán 50 Dòng (`Log 50`)
 Khi mini-log 3 dòng trôi quá nhanh trong lúc đánh quái hoặc cần kiểm tra lại sau nhiều giờ treo máy:
