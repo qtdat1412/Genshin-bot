@@ -10,7 +10,11 @@ data class BotConfigSnapshot(
     val panelAlpha: Int = OverlayPrefsState.DEFAULT_PANEL_ALPHA,
     val autoStop: AutoStopConfig = AutoStopConfig(),
     val buttons: Map<BotButton, Pair<Float, Float>> = BotButton.entries.associateWith { it.defaultX to it.defaultY },
-    val burstThresholds: BurstThresholds = BurstThresholds.DEFAULT
+    val burstThresholds: BurstThresholds = BurstThresholds.DEFAULT,
+    val humanizedInputEnabled: Boolean = true,
+    val thermalBattery: ThermalBatteryConfig = ThermalBatteryConfig.DEFAULT,
+    val resinBudget: ResinBudgetConfig = ResinBudgetConfig.DEFAULT,
+    val emergencyKey: EmergencyKeyConfig = EmergencyKeyConfig.DEFAULT
 )
 
 sealed class ConfigImportResult {
@@ -125,13 +129,19 @@ object BotConfigBackup {
             panelAlpha = overlayState.panelAlpha,
             autoStop = overlayState.autoStopConfig,
             buttons = ButtonCoordsStore.getAll(context),
-            burstThresholds = BurstThresholdsStore.get(context)
+            burstThresholds = BurstThresholdsStore.get(context),
+            humanizedInputEnabled = overlayState.humanizedInputEnabled,
+            thermalBattery = overlayState.thermalBatteryConfig,
+            resinBudget = overlayState.resinBudgetConfig,
+            emergencyKey = overlayState.emergencyKeyConfig
         )
     }
 
     fun applyToContext(context: Context, snapshot: BotConfigSnapshot) {
         ButtonCoordsStore.saveAll(context, snapshot.buttons)
         BurstThresholdsStore.save(context, snapshot.burstThresholds)
+        val cleanThermal = snapshot.thermalBattery.sanitized()
+        val cleanResin = snapshot.resinBudget.sanitized()
         runCatching {
             context.getSharedPreferences(PREFS_OVERLAY, Context.MODE_PRIVATE)
                 .edit()
@@ -151,6 +161,15 @@ object BotConfigBackup {
                     snapshot.autoStop.safeMaxMinutes.coerceIn(0, OverlayPrefsState.MAX_AUTO_STOP_MINUTES)
                 )
                 .putString(OverlayPrefsStore.KEY_RESIN_TEAM, snapshot.selectedTeam?.name ?: "")
+                .putBoolean(OverlayPrefsStore.KEY_HUMANIZED_INPUT, snapshot.humanizedInputEnabled)
+                .putBoolean(OverlayPrefsStore.KEY_THERMAL_ENABLED, cleanThermal.enabled)
+                .putFloat(OverlayPrefsStore.KEY_THERMAL_MAX_TEMP, cleanThermal.maxTempCelsius)
+                .putInt(OverlayPrefsStore.KEY_THERMAL_MIN_BATTERY, cleanThermal.minBatteryPercent)
+                .putBoolean(OverlayPrefsStore.KEY_RESIN_BUDGET_ENABLED, cleanResin.enabled)
+                .putString(OverlayPrefsStore.KEY_RESIN_COST_MODE, cleanResin.costMode.name)
+                .putInt(OverlayPrefsStore.KEY_RESIN_AVAILABLE, cleanResin.safeAvailableResin)
+                .putBoolean(OverlayPrefsStore.KEY_VOL_DOWN_ENABLED, snapshot.emergencyKey.enabled)
+                .putString(OverlayPrefsStore.KEY_VOL_DOWN_ACTION, snapshot.emergencyKey.action.name)
                 .apply()
         }
     }
@@ -167,6 +186,9 @@ object BotConfigBackup {
         )
         val cleanLoops = snapshot.autoStop.safeMaxLoops.coerceIn(0, OverlayPrefsState.MAX_AUTO_STOP_LOOPS)
         val cleanMins = snapshot.autoStop.safeMaxMinutes.coerceIn(0, OverlayPrefsState.MAX_AUTO_STOP_MINUTES)
+        val cleanThermal = snapshot.thermalBattery.sanitized()
+        val cleanResin = snapshot.resinBudget.sanitized()
+        val cleanKey = snapshot.emergencyKey
 
         fun fmt(v: Float): String = String.format(Locale.US, "%.4f", v)
 
@@ -175,9 +197,24 @@ object BotConfigBackup {
             appendLine("  \"schemaVersion\": $CURRENT_SCHEMA_VERSION,")
             appendLine("  \"selectedTeam\": ${if (snapshot.selectedTeam != null) "\"${snapshot.selectedTeam.name}\"" else "null"},")
             appendLine("  \"panelAlpha\": $cleanAlpha,")
+            appendLine("  \"humanizedInputEnabled\": ${snapshot.humanizedInputEnabled},")
             appendLine("  \"autoStop\": {")
             appendLine("    \"maxLoops\": $cleanLoops,")
             appendLine("    \"maxMinutes\": $cleanMins")
+            appendLine("  },")
+            appendLine("  \"thermalBattery\": {")
+            appendLine("    \"enabled\": ${cleanThermal.enabled},")
+            appendLine("    \"maxTempCelsius\": ${String.format(Locale.US, "%.1f", cleanThermal.maxTempCelsius)},")
+            appendLine("    \"minBatteryPercent\": ${cleanThermal.minBatteryPercent}")
+            appendLine("  },")
+            appendLine("  \"resinBudget\": {")
+            appendLine("    \"enabled\": ${cleanResin.enabled},")
+            appendLine("    \"costMode\": \"${cleanResin.costMode.name}\",")
+            appendLine("    \"availableResin\": ${cleanResin.safeAvailableResin}")
+            appendLine("  },")
+            appendLine("  \"emergencyKey\": {")
+            appendLine("    \"enabled\": ${cleanKey.enabled},")
+            appendLine("    \"action\": \"${cleanKey.action.name}\"")
             appendLine("  },")
             appendLine("  \"buttons\": {")
             BotButton.entries.forEachIndexed { idx, btn ->
@@ -242,7 +279,11 @@ object BotConfigBackup {
             "burstThresholds",
             "selectedTeam",
             "autoStop",
-            "panelAlpha"
+            "panelAlpha",
+            "humanizedInputEnabled",
+            "thermalBattery",
+            "resinBudget",
+            "emergencyKey"
         ).any { root.containsKey(it) }
         if (!hasRecognizedSection) {
             return ConfigImportResult.Failure("JSON không chứa trường cấu hình GenshinBot nào hợp lệ.")
@@ -362,6 +403,79 @@ object BotConfigBackup {
             }
         }
 
+        // 7. Parse humanizedInputEnabled (optional for backward compatibility)
+        val humanizedInputEnabled = when (val hRaw = root["humanizedInputEnabled"]) {
+            null -> true
+            is Boolean -> hRaw
+            else -> {
+                warnings.add("Trường humanizedInputEnabled sai kiểu — dùng mặc định Bật")
+                true
+            }
+        }
+
+        // 8. Parse thermalBattery (optional for backward compatibility)
+        val thermalBattery = when (val tRaw = root["thermalBattery"]) {
+            null -> ThermalBatteryConfig.DEFAULT
+            is Map<*, *> -> {
+                val en = (tRaw["enabled"] as? Boolean) ?: true
+                val temp = (tRaw["maxTempCelsius"] as? Number)?.toFloat()
+                    ?: ThermalBatteryConfig.DEFAULT_MAX_TEMP_C
+                val bat = (tRaw["minBatteryPercent"] as? Number)?.toInt()
+                    ?: ThermalBatteryConfig.DEFAULT_MIN_BATTERY_PCT
+                ThermalBatteryConfig(enabled = en, maxTempCelsius = temp, minBatteryPercent = bat).sanitized()
+            }
+            else -> {
+                warnings.add("Trường thermalBattery sai kiểu — dùng mặc định 42°C / 15%")
+                ThermalBatteryConfig.DEFAULT
+            }
+        }
+
+        // 9. Parse resinBudget (optional for backward compatibility)
+        val resinBudget = when (val rRaw = root["resinBudget"]) {
+            null -> ResinBudgetConfig.DEFAULT
+            is Map<*, *> -> {
+                val en = (rRaw["enabled"] as? Boolean) ?: false
+                val modeStr = (rRaw["costMode"] as? String)?.trim()?.uppercase(Locale.US)
+                val mode = if (modeStr.isNullOrEmpty()) {
+                    ResinCostMode.ORIGINAL_20
+                } else {
+                    runCatching { ResinCostMode.valueOf(modeStr) }.getOrElse {
+                        warnings.add("Loại Nhựa không hợp lệ ('$modeStr') — đặt về 20 Nhựa")
+                        ResinCostMode.ORIGINAL_20
+                    }
+                }
+                val avail = (rRaw["availableResin"] as? Number)?.toInt()
+                    ?: ResinBudgetConfig.DEFAULT_AVAILABLE_RESIN
+                ResinBudgetConfig(enabled = en, costMode = mode, availableResin = avail).sanitized()
+            }
+            else -> {
+                warnings.add("Trường resinBudget sai kiểu — dùng mặc định Tắt")
+                ResinBudgetConfig.DEFAULT
+            }
+        }
+
+        // 10. Parse emergencyKey (optional for backward compatibility)
+        val emergencyKey = when (val eRaw = root["emergencyKey"]) {
+            null -> EmergencyKeyConfig.DEFAULT
+            is Map<*, *> -> {
+                val en = (eRaw["enabled"] as? Boolean) ?: true
+                val actStr = (eRaw["action"] as? String)?.trim()?.uppercase(Locale.US)
+                val act = if (actStr.isNullOrEmpty()) {
+                    EmergencyKeyAction.STOP
+                } else {
+                    runCatching { EmergencyKeyAction.valueOf(actStr) }.getOrElse {
+                        warnings.add("Hành động phím Vol- không hợp lệ ('$actStr') — đặt về Dừng hẳn")
+                        EmergencyKeyAction.STOP
+                    }
+                }
+                EmergencyKeyConfig(enabled = en, action = act)
+            }
+            else -> {
+                warnings.add("Trường emergencyKey sai kiểu — dùng mặc định Bật (Dừng hẳn)")
+                EmergencyKeyConfig.DEFAULT
+            }
+        }
+
         return ConfigImportResult.Success(
             snapshot = BotConfigSnapshot(
                 schemaVersion = schemaVersion,
@@ -369,7 +483,11 @@ object BotConfigBackup {
                 panelAlpha = panelAlpha,
                 autoStop = autoStop,
                 buttons = buttonsMap,
-                burstThresholds = thresholds
+                burstThresholds = thresholds,
+                humanizedInputEnabled = humanizedInputEnabled,
+                thermalBattery = thermalBattery,
+                resinBudget = resinBudget,
+                emergencyKey = emergencyKey
             ),
             warnings = warnings
         )

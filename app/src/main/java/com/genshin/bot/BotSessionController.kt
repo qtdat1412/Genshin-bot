@@ -41,7 +41,17 @@ class BotSessionController(
     var accessibilityLossCount: Int = 0
         private set
 
+    var burstCheckTotal: Int = 0
+        private set
+
+    var burstCheckValid: Int = 0
+        private set
+
+    var burstCheckReady: Int = 0
+        private set
+
     var autoStopConfig: AutoStopConfig = AutoStopConfig()
+    var resinBudgetConfig: ResinBudgetConfig = ResinBudgetConfig.DEFAULT
 
     private var startedAtMs: Long = 0L
     private var pausedAtMs: Long = 0L
@@ -60,6 +70,9 @@ class BotSessionController(
         lagSpikeCount = 0
         retryCount = 0
         accessibilityLossCount = 0
+        burstCheckTotal = 0
+        burstCheckValid = 0
+        burstCheckReady = 0
         startedAtMs = nowMs
         pausedAtMs = 0L
         accumulatedActiveMs = 0L
@@ -117,6 +130,18 @@ class BotSessionController(
         accessibilityLossCount++
     }
 
+    fun recordBurstCheck(result: BurstCheckResult?) {
+        burstCheckTotal++
+        if (result != null) {
+            burstCheckValid++
+            if (result.ready) burstCheckReady++
+        }
+    }
+
+    fun burstRecognitionRatePercent(): Int {
+        return if (burstCheckTotal <= 0) 0 else ((burstCheckValid * 100) / burstCheckTotal).coerceIn(0, 100)
+    }
+
     fun elapsedMs(nowMs: Long): Long {
         val elapsed = when (state) {
             BotRunState.RUNNING -> accumulatedActiveMs + (nowMs - startedAtMs).coerceAtLeast(0L)
@@ -129,6 +154,10 @@ class BotSessionController(
 
     fun checkAutoStop(nowMs: Long): String? {
         if (state != BotRunState.RUNNING) return null
+        val resinReason = resinBudgetConfig.checkResinStop(loopCount)
+        if (resinReason != null) {
+            return resinReason
+        }
         val maxL = autoStopConfig.safeMaxLoops
         if (maxL > 0 && loopCount >= maxL) {
             return "Tự dừng: đạt $maxL lượt"
@@ -177,6 +206,10 @@ class BotSessionController(
             appendLine("=== GenshinBot Diagnostic (${logs.size}/$maxDiagnosticLines dòng) ===")
             appendLine("Trạng thái: ${state.name} | Chế độ: $modeLabel")
             appendLine("Lượt: $loopCount | Thời gian: $elapsedStr | Tự dừng: ${autoStopConfig.shortLabel()}")
+            if (resinBudgetConfig.enabled || burstCheckTotal > 0) {
+                val qRate = burstRecognitionRatePercent()
+                appendLine("Nhựa: ${resinBudgetConfig.shortLabel()} | Soi Q: $qRate% ($burstCheckReady/$burstCheckTotal)")
+            }
             appendLine("Thống kê sự cố: Lag=$lagSpikeCount | Retry=$retryCount | Mất Trợ năng=$accessibilityLossCount")
             appendLine("--- Log gần nhất ---")
             if (logs.isEmpty()) {

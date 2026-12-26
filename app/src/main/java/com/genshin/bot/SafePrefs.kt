@@ -101,7 +101,11 @@ data class OverlayPrefsState(
     val panelAlpha: Int = DEFAULT_PANEL_ALPHA,
     val resinGuideDismissed: Boolean = false,
     val autoStopConfig: AutoStopConfig = AutoStopConfig(),
-    val selectedResinTeam: ResinTeam? = null
+    val selectedResinTeam: ResinTeam? = null,
+    val humanizedInputEnabled: Boolean = true,
+    val thermalBatteryConfig: ThermalBatteryConfig = ThermalBatteryConfig.DEFAULT,
+    val resinBudgetConfig: ResinBudgetConfig = ResinBudgetConfig.DEFAULT,
+    val emergencyKeyConfig: EmergencyKeyConfig = EmergencyKeyConfig.DEFAULT
 ) {
     companion object {
         const val MIN_PANEL_ALPHA = 25
@@ -118,6 +122,15 @@ object OverlayPrefsStore {
     const val KEY_AUTO_STOP_LOOPS = "auto_stop_max_loops"
     const val KEY_AUTO_STOP_MINUTES = "auto_stop_max_minutes"
     const val KEY_RESIN_TEAM = "selected_resin_team"
+    const val KEY_HUMANIZED_INPUT = "humanized_input_enabled"
+    const val KEY_THERMAL_ENABLED = "thermal_guard_enabled"
+    const val KEY_THERMAL_MAX_TEMP = "thermal_guard_max_temp"
+    const val KEY_THERMAL_MIN_BATTERY = "thermal_guard_min_battery"
+    const val KEY_RESIN_BUDGET_ENABLED = "resin_budget_enabled"
+    const val KEY_RESIN_COST_MODE = "resin_budget_cost_mode"
+    const val KEY_RESIN_AVAILABLE = "resin_budget_available"
+    const val KEY_VOL_DOWN_ENABLED = "vol_down_emergency_enabled"
+    const val KEY_VOL_DOWN_ACTION = "vol_down_emergency_action"
 
     fun load(prefs: SharedPreferences): OverlayPrefsState {
         val alpha = SafePrefs.getIntSafe(prefs, KEY_PANEL_ALPHA, OverlayPrefsState.DEFAULT_PANEL_ALPHA)
@@ -133,11 +146,61 @@ object OverlayPrefsStore {
         } else {
             runCatching { ResinTeam.valueOf(teamName) }.getOrNull()
         }
+
+        val humanizedEnabled = SafePrefs.getBooleanSafe(prefs, KEY_HUMANIZED_INPUT, true)
+
+        val thermalEnabled = SafePrefs.getBooleanSafe(prefs, KEY_THERMAL_ENABLED, true)
+        val thermalMaxTemp = SafePrefs.getFloatSafe(
+            prefs,
+            KEY_THERMAL_MAX_TEMP,
+            ThermalBatteryConfig.DEFAULT_MAX_TEMP_C
+        )
+        val thermalMinBattery = SafePrefs.getIntSafe(
+            prefs,
+            KEY_THERMAL_MIN_BATTERY,
+            ThermalBatteryConfig.DEFAULT_MIN_BATTERY_PCT
+        )
+        val thermalConfig = ThermalBatteryConfig(
+            enabled = thermalEnabled,
+            maxTempCelsius = thermalMaxTemp,
+            minBatteryPercent = thermalMinBattery
+        ).sanitized()
+
+        val resinEnabled = SafePrefs.getBooleanSafe(prefs, KEY_RESIN_BUDGET_ENABLED, false)
+        val costModeName = SafePrefs.getStringSafe(prefs, KEY_RESIN_COST_MODE, null)?.trim()
+        val costMode = if (costModeName.isNullOrEmpty()) {
+            ResinCostMode.ORIGINAL_20
+        } else {
+            runCatching { ResinCostMode.valueOf(costModeName) }.getOrDefault(ResinCostMode.ORIGINAL_20)
+        }
+        val availableResin = SafePrefs.getIntSafe(
+            prefs,
+            KEY_RESIN_AVAILABLE,
+            ResinBudgetConfig.DEFAULT_AVAILABLE_RESIN
+        )
+        val resinBudget = ResinBudgetConfig(
+            enabled = resinEnabled,
+            costMode = costMode,
+            availableResin = availableResin
+        ).sanitized()
+
+        val volEnabled = SafePrefs.getBooleanSafe(prefs, KEY_VOL_DOWN_ENABLED, true)
+        val volActionName = SafePrefs.getStringSafe(prefs, KEY_VOL_DOWN_ACTION, null)?.trim()
+        val volAction = if (volActionName.isNullOrEmpty()) {
+            EmergencyKeyAction.STOP
+        } else {
+            runCatching { EmergencyKeyAction.valueOf(volActionName) }.getOrDefault(EmergencyKeyAction.STOP)
+        }
+
         return OverlayPrefsState(
             panelAlpha = alpha,
             resinGuideDismissed = guideDismissed,
             autoStopConfig = AutoStopConfig(maxLoops = maxLoops, maxMinutes = maxMinutes),
-            selectedResinTeam = team
+            selectedResinTeam = team,
+            humanizedInputEnabled = humanizedEnabled,
+            thermalBatteryConfig = thermalConfig,
+            resinBudgetConfig = resinBudget,
+            emergencyKeyConfig = EmergencyKeyConfig(enabled = volEnabled, action = volAction)
         )
     }
 }

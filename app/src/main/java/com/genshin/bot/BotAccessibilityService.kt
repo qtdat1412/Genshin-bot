@@ -21,12 +21,12 @@ import kotlin.random.Random
 class BotAccessibilityService : AccessibilityService() {
 
     private val watchdogHandler = Handler(Looper.getMainLooper())
-    private var volDownConsumed = false
+    private val keyStopHandler = HardwareKeyStopHandler()
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        volDownConsumed = false
+        keyStopHandler.reset()
         onServiceReconnected?.invoke()
     }
 
@@ -44,26 +44,30 @@ class BotAccessibilityService : AccessibilityService() {
     }
 
     override fun onKeyEvent(event: KeyEvent?): Boolean {
-        if (event == null || event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) {
-            return super.onKeyEvent(event)
-        }
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            // Nuốt các sự kiện lặp khi giữ phím Vol- để không hiện thanh âm lượng đè lên game.
-            if (volDownConsumed) return true
-            if (onEmergencyStop?.invoke() == true) {
-                volDownConsumed = true
-                return true
+        if (event == null) return super.onKeyEvent(event)
+        val isActive = isBotActiveProvider?.invoke() ?: false
+        val isRunning = isBotRunningProvider?.invoke() ?: isActive
+        when (val result = keyStopHandler.onKeyEvent(
+            keyCode = event.keyCode,
+            action = event.action,
+            config = emergencyKeyConfig,
+            isBotActive = isActive,
+            isBotRunning = isRunning
+        )) {
+            is HardwareKeyResult.PassThrough -> return super.onKeyEvent(event)
+            is HardwareKeyResult.ConsumeOnly -> return true
+            is HardwareKeyResult.TriggerEmergency -> {
+                val handled = onEmergencyAction?.invoke(result.action)
+                    ?: onEmergencyStop?.invoke()
+                    ?: false
+                return if (handled) true else super.onKeyEvent(event)
             }
-        } else if (event.action == KeyEvent.ACTION_UP && volDownConsumed) {
-            volDownConsumed = false
-            return true
         }
-        return super.onKeyEvent(event)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         watchdogHandler.removeCallbacksAndMessages(null)
-        volDownConsumed = false
+        keyStopHandler.reset()
         if (instance === this) instance = null
         onServiceDisconnected?.invoke()
         return super.onUnbind(intent)
@@ -71,7 +75,7 @@ class BotAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         watchdogHandler.removeCallbacksAndMessages(null)
-        volDownConsumed = false
+        keyStopHandler.reset()
         if (instance === this) instance = null
         onServiceDisconnected?.invoke()
         super.onDestroy()
@@ -84,12 +88,18 @@ class BotAccessibilityService : AccessibilityService() {
         onDone: ((GestureOutcome, Long) -> Unit)? = null
     ) {
         val (width, height) = getRealScreenSize()
-        val dx = if (jitterPx > 0) Random.nextInt(-jitterPx, jitterPx + 1) else 0
-        val dy = if (jitterPx > 0) Random.nextInt(-jitterPx, jitterPx + 1) else 0
-        val (x, y) = ButtonCoordsStore.toScreenPixel(xPct, yPct, width, height, dx, dy)
+        val cfg = humanizedInputConfig
+        val (x, y) = HumanizedInputEngine.computeTapPoint(
+            xPct = xPct,
+            yPct = yPct,
+            screenWidth = width,
+            screenHeight = height,
+            config = cfg,
+            maxAllowedRadiusPx = jitterPx
+        )
 
         val path = Path().apply { moveTo(x, y) }
-        val durationMs = Random.nextLong(55L, 90L)
+        val durationMs = if (cfg.enabled) Random.nextLong(55L, 90L) else 65L
         val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
 
@@ -104,12 +114,23 @@ class BotAccessibilityService : AccessibilityService() {
         onDone: ((GestureOutcome, Long) -> Unit)? = null
     ) {
         val (width, height) = getRealScreenSize()
-        val dx = if (jitterPx > 0) Random.nextInt(-jitterPx, jitterPx + 1) else 0
-        val dy = if (jitterPx > 0) Random.nextInt(-jitterPx, jitterPx + 1) else 0
-        val (x, y) = ButtonCoordsStore.toScreenPixel(xPct, yPct, width, height, dx, dy)
+        val cfg = humanizedInputConfig
+        val (x, y) = HumanizedInputEngine.computeTapPoint(
+            xPct = xPct,
+            yPct = yPct,
+            screenWidth = width,
+            screenHeight = height,
+            config = cfg,
+            maxAllowedRadiusPx = jitterPx
+        )
 
         val path = Path().apply { moveTo(x, y) }
-        val actualDuration = (holdMs + Random.nextLong(-20L, 25L)).coerceIn(100L, MAX_STROKE_MS)
+        val actualDuration = HumanizedInputEngine.jitterDurationMs(
+            baseMs = holdMs,
+            minMs = 100L,
+            maxMs = MAX_STROKE_MS,
+            config = cfg
+        )
         val stroke = GestureDescription.StrokeDescription(path, 0L, actualDuration)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
 
@@ -126,16 +147,25 @@ class BotAccessibilityService : AccessibilityService() {
         onDone: ((GestureOutcome, Long) -> Unit)? = null
     ) {
         val (width, height) = getRealScreenSize()
-        val j = { if (jitterPx > 0) Random.nextInt(-jitterPx, jitterPx + 1) else 0 }
-
-        val (startX, startY) = ButtonCoordsStore.toScreenPixel(startXPct, startYPct, width, height, j(), j())
-        val (endX, endY) = ButtonCoordsStore.toScreenPixel(endXPct, endYPct, width, height, j(), j())
-
-        val path = Path().apply {
-            moveTo(startX, startY)
-            lineTo(endX, endY)
-        }
-        val actualDuration = (durationMs + Random.nextLong(-25L, 35L)).coerceIn(50L, MAX_STROKE_MS)
+        val cfg = humanizedInputConfig.copy(
+            maxOffsetPx = minOf(humanizedInputConfig.maxOffsetPx, jitterPx.coerceAtLeast(0))
+        )
+        val points = HumanizedInputEngine.buildJoystickPathPoints(
+            startXPct = startXPct,
+            startYPct = startYPct,
+            endXPct = endXPct,
+            endYPct = endYPct,
+            screenWidth = width,
+            screenHeight = height,
+            config = cfg
+        )
+        val path = buildPathFromPoints(points)
+        val actualDuration = HumanizedInputEngine.jitterDurationMs(
+            baseMs = durationMs,
+            minMs = 50L,
+            maxMs = MAX_STROKE_MS,
+            config = cfg
+        )
         val stroke = GestureDescription.StrokeDescription(path, 0L, actualDuration)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
 
@@ -158,17 +188,33 @@ class BotAccessibilityService : AccessibilityService() {
             return
         }
         val (width, height) = getRealScreenSize()
-        val j = { if (jitterPx > 0) Random.nextInt(-jitterPx, jitterPx + 1) else 0 }
+        val cfg = humanizedInputConfig
+        val points = HumanizedInputEngine.buildJoystickPathPoints(
+            startXPct = startXPct,
+            startYPct = startYPct,
+            endXPct = endXPct,
+            endYPct = endYPct,
+            screenWidth = width,
+            screenHeight = height,
+            config = if (jitterPx <= 0 && !cfg.enabled) cfg.copy(enabled = false) else cfg
+        )
+        val endPoint = points.last()
+        val endX = endPoint.first
+        val endY = endPoint.second
 
-        val (startX, startY) = ButtonCoordsStore.toScreenPixel(startXPct, startYPct, width, height, j(), j())
-        val (endX, endY) = ButtonCoordsStore.toScreenPixel(endXPct, endYPct, width, height, j(), j())
-
-        val safeDragMs = dragMs.coerceIn(60L, MAX_STROKE_MS)
-        val safeHoldMs = holdMs.coerceIn(100L, MAX_STROKE_MS)
-        val dragPath = Path().apply {
-            moveTo(startX, startY)
-            lineTo(endX, endY)
-        }
+        val safeDragMs = HumanizedInputEngine.jitterDurationMs(
+            baseMs = dragMs,
+            minMs = 60L,
+            maxMs = MAX_STROKE_MS,
+            config = cfg
+        )
+        val safeHoldMs = HumanizedInputEngine.jitterDurationMs(
+            baseMs = holdMs,
+            minMs = 100L,
+            maxMs = MAX_STROKE_MS,
+            config = cfg
+        )
+        val dragPath = buildPathFromPoints(points)
         val firstStroke = GestureDescription.StrokeDescription(
             dragPath,
             0L,
@@ -224,6 +270,16 @@ class BotAccessibilityService : AccessibilityService() {
             val elapsed = (SystemClock.elapsedRealtime() - startElapsedMs).coerceAtLeast(0L)
             onDone?.invoke(GestureOutcome.DISPATCH_FAILED, elapsed)
         }
+    }
+
+    private fun buildPathFromPoints(points: List<Pair<Float, Float>>): Path {
+        val path = Path()
+        if (points.isEmpty()) return path
+        path.moveTo(points[0].first, points[0].second)
+        for (i in 1 until points.size) {
+            path.lineTo(points[i].first, points[i].second)
+        }
+        return path
     }
 
     private fun dispatchReleaseWithRetry(
@@ -319,7 +375,22 @@ class BotAccessibilityService : AccessibilityService() {
         var instance: BotAccessibilityService? = null
 
         @Volatile
+        var humanizedInputConfig: HumanizedInputConfig = HumanizedInputConfig.DEFAULT
+
+        @Volatile
+        var emergencyKeyConfig: EmergencyKeyConfig = EmergencyKeyConfig.DEFAULT
+
+        @Volatile
+        var isBotActiveProvider: (() -> Boolean)? = null
+
+        @Volatile
+        var isBotRunningProvider: (() -> Boolean)? = null
+
+        @Volatile
         var onEmergencyStop: (() -> Boolean)? = null
+
+        @Volatile
+        var onEmergencyAction: ((EmergencyKeyAction) -> Boolean)? = null
 
         @Volatile
         var onServiceDisconnected: (() -> Unit)? = null

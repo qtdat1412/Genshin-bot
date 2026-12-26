@@ -43,6 +43,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var accBadge: TextView
     private lateinit var captureBadge: TextView
     private lateinit var statusMessageText: TextView
+    private lateinit var sessionSummaryText: TextView
     private lateinit var assetsSummaryText: TextView
     private lateinit var catalogSummaryText: TextView
     private lateinit var modeGroup: RadioGroup
@@ -209,6 +210,17 @@ class MainActivity : AppCompatActivity() {
             ).apply { topMargin = dp(10, density) }
         }
         statusCard.addView(statusMessageText)
+
+        sessionSummaryText = TextView(this).apply {
+            text = LiveSessionStatsHolder.snapshot.formatCompactSummary()
+            textSize = 12f
+            setTextColor(UiTheme.TEXT_MUTED)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6, density) }
+        }
+        statusCard.addView(sessionSummaryText)
         content.addView(statusCard)
 
         val modeCard = createCard(density)
@@ -1055,6 +1067,9 @@ class MainActivity : AppCompatActivity() {
         styleStatusPill(accBadge, if (accOk) "Trợ năng: Bật" else "Trợ năng: Tắt", accOk, density)
         styleStatusPill(captureBadge, if (capOk) "Soi Q: Bật" else "Soi Q: Tắt", capOk, density)
 
+        if (::sessionSummaryText.isInitialized) {
+            sessionSummaryText.text = LiveSessionStatsHolder.snapshot.formatCompactSummary()
+        }
         refreshAssetsSummary()
     }
 
