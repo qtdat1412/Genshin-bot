@@ -50,8 +50,8 @@ object HumanizedInputEngine {
 
     /**
      * Tính tọa độ pixel chạm/giữ quanh tâm nút. Khi bật humanized, cộng độ lệch ngẫu nhiên trong
-     * khoảng [minOffsetPx..maxOffsetPx] (giới hạn thêm bởi [maxAllowedRadiusPx] nếu nút nhỏ) và
-     * luôn kẹp chặt trong biên màn hình [1, width-2] x [1, height-2].
+     * khoảng minOffsetPx..maxOffsetPx (giới hạn thêm bởi maxAllowedRadiusPx nếu nút nhỏ) và
+     * luôn kẹp chặt trong biên màn hình (1..width-2) x (1..height-2).
      */
     fun computeTapPoint(
         xPct: Float,
@@ -75,7 +75,7 @@ object HumanizedInputEngine {
     }
 
     /**
-     * Áp dụng độ lệch thời lượng ngẫu nhiên trong khoảng ±[minTimingJitterPct..maxTimingJitterPct]
+     * Áp dụng độ lệch thời lượng ngẫu nhiên trong khoảng ±(minTimingJitterPct..maxTimingJitterPct)
      * (mặc định ±5%..12%). Khi tắt humanized, trả về chính xác baseMs (kẹp tối thiểu minMs).
      */
     fun jitterDurationMs(
