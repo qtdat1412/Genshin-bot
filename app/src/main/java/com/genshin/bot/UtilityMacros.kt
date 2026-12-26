@@ -17,8 +17,10 @@ enum class TapSpeed(
     FAST("FAST", "Nhanh", 0.62f, 0.60f, 110L, 170L);
 
     companion object {
-        fun fromCode(raw: String?): TapSpeed =
-            entries.firstOrNull { it.code.equals(raw?.trim(), ignoreCase = true) } ?: NORMAL
+        fun fromCode(raw: String?): TapSpeed {
+            val clean = raw?.trim() ?: return NORMAL
+            return TapSpeed.entries.firstOrNull { it.code.equals(clean, ignoreCase = true) } ?: NORMAL
+        }
     }
 }
 

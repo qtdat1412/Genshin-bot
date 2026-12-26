@@ -22,10 +22,12 @@ enum class RotationActionKind(
 
     fun clampParam(value: Int): Int = value.coerceIn(minParam, maxParam)
 
-    fun next(): RotationActionKind = entries[(ordinal + 1) % entries.size]
+    fun next(): RotationActionKind =
+        RotationActionKind.entries[(ordinal + 1) % RotationActionKind.entries.size]
 
     companion object {
-        fun fromCode(code: String): RotationActionKind? = entries.firstOrNull { it.code == code }
+        fun fromCode(code: String): RotationActionKind? =
+            RotationActionKind.entries.firstOrNull { it.code == code }
     }
 }
 

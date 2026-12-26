@@ -2675,6 +2675,7 @@ class FloatingOverlayService : Service() {
                 Toast.makeText(this, "Tối đa ${CustomRotationStore.MAX_ROTATIONS} combo tùy biến", Toast.LENGTH_SHORT).show()
                 return@makeMiniBtn
             }
+            val presetTeam = selectedResinTeam
             if (selectedCustom != null) {
                 customRotations = CustomRotationStore.duplicate(customRotations, selectedCustom.id)
                 CustomRotationStore.save(this, customRotations)
@@ -2682,12 +2683,12 @@ class FloatingOverlayService : Service() {
                 if (newest != null) saveResinSelectionPrefs(team = null, customId = newest.id)
                 logAndRefresh("Đã nhân bản ${selectedCustom.name}")
                 rightContentContainer.post { rebuildRightContent(density) }
-            } else if (selectedResinTeam != null) {
-                val cloned = CustomRotationStore.fromPreset(customRotations, selectedResinTeam!!)
+            } else if (presetTeam != null) {
+                val cloned = CustomRotationStore.fromPreset(customRotations, presetTeam)
                 customRotations = CustomRotationStore.upsert(customRotations, cloned)
                 CustomRotationStore.save(this, customRotations)
                 saveResinSelectionPrefs(team = null, customId = cloned.id)
-                logAndRefresh("Đã nhân bản preset ${selectedResinTeam!!.displayName}")
+                logAndRefresh("Đã nhân bản preset ${presetTeam.displayName}")
                 rightContentContainer.post { rebuildRightContent(density) }
             } else {
                 Toast.makeText(this, "Chọn 1 team hoặc combo trước để nhân bản", Toast.LENGTH_SHORT).show()

@@ -14,10 +14,14 @@ class UtilityMacrosTest {
         override fun getString(key: String?, defValue: String?): String? =
             if (map.containsKey(key)) map[key] as String? else defValue
         override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
-        override fun getInt(key: String?, defValue: Int): Int = (map[key] as? Int) ?: defValue
-        override fun getLong(key: String?, defValue: Long): Long = (map[key] as? Long) ?: defValue
-        override fun getFloat(key: String?, defValue: Float): Float = (map[key] as? Float) ?: defValue
-        override fun getBoolean(key: String?, defValue: Boolean): Boolean = (map[key] as? Boolean) ?: defValue
+        override fun getInt(key: String?, defValue: Int): Int =
+            if (map.containsKey(key)) map[key] as Int else defValue
+        override fun getLong(key: String?, defValue: Long): Long =
+            if (map.containsKey(key)) map[key] as Long else defValue
+        override fun getFloat(key: String?, defValue: Float): Float =
+            if (map.containsKey(key)) map[key] as Float else defValue
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean =
+            if (map.containsKey(key)) map[key] as Boolean else defValue
         override fun contains(key: String?): Boolean = map.containsKey(key)
         override fun edit(): SharedPreferences.Editor = throw UnsupportedOperationException()
         override fun registerOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
