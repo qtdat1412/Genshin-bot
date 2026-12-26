@@ -4,6 +4,7 @@ import android.content.Context
 
 enum class MacroSection(val title: String) {
     DIALOG_AND_COLLECT("Hội thoại & Nhặt"),
+    MULTI_TAP("Lặp chạm"),
     WOODCUTTING("Chặt gỗ"),
     RESIN_FARM("Xả nhựa")
 }
@@ -34,6 +35,13 @@ enum class MacroMode(
             TapStep(0.73f, 0.52f, 260L, 110L)
         )
     ),
+    MULTI_TAP(
+        label = "Lặp chạm nhanh",
+        section = MacroSection.MULTI_TAP,
+        subGroup = "Chế tạo / Nấu ăn / Nhận thưởng",
+        loopDelayMs = 40L,
+        steps = MultiTapConfig().toSteps()
+    ),
     WOOD_HIT_3(
         label = "Đánh thường (3 nhát)",
         section = MacroSection.WOODCUTTING,
@@ -51,10 +59,12 @@ enum class MacroMode(
 
     fun resolveSteps(context: Context): List<TapStep> {
         return when (this) {
+            DIALOG_SKIP -> SmartSkipLootStore.load(context).scaleSteps(steps)
             COLLECT_TAP -> {
                 val (ix, iy) = ButtonCoordsStore.get(context, BotButton.INTERACT)
-                listOf(TapStep(ix, iy, 260L, 110L))
+                SmartSkipLootStore.load(context).scaleSteps(listOf(TapStep(ix, iy, 260L, 110L)))
             }
+            MULTI_TAP -> MultiTapStore.load(context).toSteps()
             WOOD_HIT_3 -> {
                 val (ax, ay) = ButtonCoordsStore.get(context, BotButton.ATTACK)
                 WoodcuttingConfig(attackBtnX = ax, attackBtnY = ay, useGadgetInstead = false).toSteps()
@@ -63,7 +73,22 @@ enum class MacroMode(
                 val (gx, gy) = ButtonCoordsStore.get(context, BotButton.GADGET)
                 WoodcuttingConfig(gadgetBtnX = gx, gadgetBtnY = gy, useGadgetInstead = true).toSteps()
             }
-            else -> steps
+        }
+    }
+
+    fun resolveLoopDelayMs(context: Context): Long {
+        return when (this) {
+            DIALOG_SKIP, COLLECT_TAP -> SmartSkipLootStore.load(context).scaleLoopDelay(loopDelayMs)
+            MULTI_TAP -> 40L
+            else -> loopDelayMs
+        }
+    }
+
+    fun checkModeAutoStop(context: Context, completedLoops: Int): String? {
+        return when (this) {
+            DIALOG_SKIP, COLLECT_TAP -> SmartSkipLootStore.load(context).checkAutoStop(this, completedLoops)
+            MULTI_TAP -> MultiTapStore.load(context).checkAutoStop(completedLoops)
+            else -> null
         }
     }
 }
