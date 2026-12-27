@@ -24,7 +24,13 @@ class UnifiedFeaturesIntegrationTest {
         )
         val keyHandler = HardwareKeyStopHandler()
         val gameGuard = ForegroundGameGuard()
-        val humanCfg = HumanizedInputConfig(enabled = true, maxOffsetPx = 8, timingJitterRatio = 0.08f)
+        val humanCfg = HumanizedInputConfig(
+            enabled = true,
+            minOffsetPx = 4,
+            maxOffsetPx = 8,
+            minTimingJitterPct = 0.05f,
+            maxTimingJitterPct = 0.10f
+        )
         val rng = Random(20261227L)
 
         // NV2 learns Electro Q sample; NV4 stays unlearned (falls back to 7-element detector)
