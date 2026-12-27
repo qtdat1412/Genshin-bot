@@ -15,8 +15,10 @@ enum class RotationActionKind(
 ) {
     TAP_E("E", "Chạm E", 550, 200, 3000, 50, "ms"),
     HOLD_E("HE", "Giữ E", 1000, 300, 5000, 100, "ms"),
-    BURST_Q("Q", "Bấm Q", 1600, 800, 3500, 100, "ms"),
+    BURST_Q("Q", "Bấm Q", 2000, 800, 3500, 100, "ms"),
+    QUICK_BURST_Q("QQ", "Q nhanh", 1000, 500, 2500, 100, "ms"),
     ATTACK_N("N", "Đánh thường", 3, 1, 20, 1, "phát"),
+    HOLD_ATTACK("HA", "Giữ đánh", 2600, 300, 6000, 100, "ms"),
     DASH("D", "Lướt", 350, 150, 2000, 50, "ms"),
     WAIT("W", "Chờ", 500, 50, 10000, 50, "ms");
 
@@ -84,7 +86,7 @@ data class CustomRotation(
 object RotationCompiler {
     const val ATTACK_GAP_MS = 330L
     const val HOLD_AFTER_MS = 350L
-    const val SWITCH_WAIT_MS = 380L
+    const val SWITCH_WAIT_MS = ResinDomainConfig.MIN_POST_SWITCH_DELAY_MS
     const val BURST_FALLBACK_MS = 280L
 
     /**
@@ -97,7 +99,7 @@ object RotationCompiler {
         for (raw in rotation.steps.take(CustomRotationStore.MAX_STEPS)) {
             val step = raw.normalized()
             if (step.slot != active) {
-                val btn = ResinDomainConfig.slotButtonFor(active, step.slot) ?: continue
+                val btn = MobilePartySlotMapper.slotButtonFor(active, step.slot) ?: continue
                 out += ResinAction("Sang NV${step.slot}", btn, SWITCH_WAIT_MS, slot = step.slot)
                 active = step.slot
             }
@@ -119,11 +121,28 @@ object RotationCompiler {
                         type = ResinActionType.CHECK_BURST_Q,
                         burstWaitMs = p,
                         fallbackWaitMs = BURST_FALLBACK_MS,
-                        slot = active
+                        slot = active,
+                        isQuickBurst = false
+                    )
+                RotationActionKind.QUICK_BURST_Q ->
+                    out += ResinAction(
+                        name = "$tag Q nhanh",
+                        button = BotButton.BURST_Q,
+                        delayMs = p,
+                        type = ResinActionType.CHECK_BURST_Q,
+                        burstWaitMs = p,
+                        fallbackWaitMs = BURST_FALLBACK_MS,
+                        slot = active,
+                        isQuickBurst = true
                     )
                 RotationActionKind.ATTACK_N -> repeat(step.param) { i ->
                     out += ResinAction("$tag Đánh ${i + 1}", BotButton.ATTACK, ATTACK_GAP_MS, slot = active)
                 }
+                RotationActionKind.HOLD_ATTACK ->
+                    out += ResinAction(
+                        "$tag Giữ đánh", BotButton.ATTACK, HOLD_AFTER_MS,
+                        holdMs = p, type = ResinActionType.HOLD, slot = active
+                    )
                 RotationActionKind.DASH ->
                     out += ResinAction("$tag Lướt", BotButton.ATTACK, p, type = ResinActionType.DASH, slot = active)
                 RotationActionKind.WAIT ->
@@ -134,15 +153,15 @@ object RotationCompiler {
             }
         }
         if (active != 1) {
-            ResinDomainConfig.slotButtonFor(active, 1)?.let { btn ->
+            MobilePartySlotMapper.slotButtonFor(active, 1)?.let { btn ->
                 out += ResinAction("Về NV1", btn, SWITCH_WAIT_MS, slot = 1)
             }
         }
-        return out
+        return ResinDomainConfig.enforceAnimationLocks(out)
     }
 
     fun plan(rotation: CustomRotation): ResinPlan =
-        ResinPlan("custom:${rotation.id}", rotation.name, compile(rotation))
+        ResinPlan("custom:${rotation.id}", rotation.name, compile(rotation), startActiveSlot = 1)
 
     /** Thời lượng ước tính (không tính jitter / thời gian chạm). */
     fun estimatedDurationMs(rotation: CustomRotation): Long =
@@ -254,7 +273,6 @@ object CustomRotationStore {
         )
     }
 
-    /** Thêm mới hoặc thay thế theo id. Đầy [MAX_ROTATIONS] thì bỏ qua bản mới. */
     fun upsert(existing: List<CustomRotation>, rotation: CustomRotation): List<CustomRotation> {
         val clean = rotation.normalized()
         if (clean.steps.isEmpty()) return existing
@@ -273,33 +291,45 @@ object CustomRotationStore {
         return existing + src.copy(id = nextId(existing), name = copyName)
     }
 
-    /** Nhân bản từ 1 trong 2 preset gốc (Mavuika / Flins) sang combo tùy biến để người dùng sửa tiếp. */
-    fun fromPreset(existing: List<CustomRotation>, team: ResinTeam): CustomRotation {
+    /** Nhân bản từ 1 trong 2 preset gốc (Mavuika / Flins) theo đúng ánh xạ ô hiện tại để người dùng sửa tiếp. */
+    fun fromPreset(
+        existing: List<CustomRotation>,
+        team: ResinTeam,
+        mapping: TeamSlotMapping = TeamSlotMapping.DEFAULT,
+        mavuikaSpinHoldMs: Long = ResinDomainConfig.DEFAULT_MAVUIKA_SPIN_HOLD_MS
+    ): CustomRotation {
+        val m = mapping.sanitized()
+        val s0 = m.slotForRole(0)
+        val s1 = m.slotForRole(1)
+        val s2 = m.slotForRole(2)
+        val s3 = m.slotForRole(3)
         val steps = when (team) {
+            // Mavuika (s0) -> Xilonen (s1) -> Citlali (s2) -> Bennett (s3) -> Mavuika (s0)
             ResinTeam.MAVUIKA -> listOf(
-                RotationStep(1, RotationActionKind.TAP_E, 520),
-                RotationStep(2, RotationActionKind.TAP_E, 550),
-                RotationStep(2, RotationActionKind.ATTACK_N, 3),
-                RotationStep(4, RotationActionKind.TAP_E, 580),
-                RotationStep(4, RotationActionKind.BURST_Q, 1550),
-                RotationStep(3, RotationActionKind.TAP_E, 620),
-                RotationStep(3, RotationActionKind.BURST_Q, 1800),
-                RotationStep(1, RotationActionKind.BURST_Q, 2000),
-                RotationStep(1, RotationActionKind.ATTACK_N, 8)
+                RotationStep(s0, RotationActionKind.TAP_E, 520),
+                RotationStep(s1, RotationActionKind.TAP_E, 520),
+                RotationStep(s1, RotationActionKind.ATTACK_N, 3),
+                RotationStep(s2, RotationActionKind.TAP_E, 580),
+                RotationStep(s2, RotationActionKind.BURST_Q, 2000),
+                RotationStep(s3, RotationActionKind.BURST_Q, 2000),
+                RotationStep(s0, RotationActionKind.BURST_Q, 2000),
+                RotationStep(s0, RotationActionKind.HOLD_ATTACK, mavuikaSpinHoldMs.toInt())
             )
+            // Flins (s0) -> Aino (s1) -> Ineffa (s2) -> Sucrose (s3) -> Flins (s0)
             ResinTeam.FLINS -> listOf(
-                RotationStep(2, RotationActionKind.TAP_E, 600),
-                RotationStep(2, RotationActionKind.BURST_Q, 1750),
-                RotationStep(4, RotationActionKind.TAP_E, 600),
-                RotationStep(4, RotationActionKind.BURST_Q, 1550),
-                RotationStep(3, RotationActionKind.TAP_E, 720),
-                RotationStep(1, RotationActionKind.TAP_E, 420),
-                RotationStep(1, RotationActionKind.TAP_E, 480),
-                RotationStep(1, RotationActionKind.BURST_Q, 1150),
-                RotationStep(1, RotationActionKind.ATTACK_N, 10),
-                RotationStep(1, RotationActionKind.TAP_E, 480),
-                RotationStep(1, RotationActionKind.BURST_Q, 1150),
-                RotationStep(1, RotationActionKind.ATTACK_N, 3)
+                RotationStep(s1, RotationActionKind.TAP_E, 450),
+                RotationStep(s1, RotationActionKind.TAP_E, 520),
+                RotationStep(s1, RotationActionKind.BURST_Q, 2000),
+                RotationStep(s2, RotationActionKind.TAP_E, 580),
+                RotationStep(s3, RotationActionKind.TAP_E, 620),
+                RotationStep(s3, RotationActionKind.BURST_Q, 2000),
+                RotationStep(s0, RotationActionKind.TAP_E, 450),
+                RotationStep(s0, RotationActionKind.ATTACK_N, 3),
+                RotationStep(s0, RotationActionKind.QUICK_BURST_Q, 1000),
+                RotationStep(s0, RotationActionKind.TAP_E, 450),
+                RotationStep(s0, RotationActionKind.ATTACK_N, 2),
+                RotationStep(s0, RotationActionKind.QUICK_BURST_Q, 1000),
+                RotationStep(s0, RotationActionKind.ATTACK_N, 2)
             )
         }
         val baseName = "${team.displayName} (sao)"

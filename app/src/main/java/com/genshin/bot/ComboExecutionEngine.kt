@@ -168,9 +168,12 @@ class ComboExecutionEngine(
     }
 
     fun startPlan(plan: ResinPlan, nowMs: Long, presetTeam: ResinTeam? = null): Int {
+        val lockedSteps = ResinDomainConfig.enforceAnimationLocks(
+            ResinDomainConfig.withSlots(plan.steps, startActive = plan.startActiveSlot)
+        )
         activeTeam = presetTeam
-        activePlan = plan
-        steps = ResinDomainConfig.withSlots(plan.steps)
+        activePlan = plan.copy(steps = lockedSteps)
+        steps = lockedSteps
         currentStepIndex = 0
         pausedByAccessibilityLoss = false
         frameDropGuard.reset()
@@ -224,6 +227,25 @@ class ComboExecutionEngine(
         )
     }
 
+    /** Tính ngưỡng delay tối thiểu an toàn cho bước hiện tại để Humanized jitter không cắt phạm animation lock. */
+    fun minSafeStepDelayMs(stepIndex: Int = currentStepIndex): Long {
+        val step = steps.getOrNull(stepIndex) ?: return FrameDropGuard.MIN_STEP_DELAY_MS
+        val nextIsSwitch = steps.getOrNull(stepIndex + 1)?.let {
+            MobilePartySlotMapper.isSwitchButton(it.button)
+        } == true
+        return when {
+            MobilePartySlotMapper.isSwitchButton(step.button) -> ResinDomainConfig.MIN_POST_SWITCH_DELAY_MS
+            step.button == BotButton.BURST_Q || step.type == ResinActionType.CHECK_BURST_Q -> {
+                if (step.isQuickBurst && !nextIsSwitch) {
+                    ResinDomainConfig.QUICK_BURST_WAIT_MS
+                } else {
+                    ResinDomainConfig.FULL_BURST_WAIT_MS
+                }
+            }
+            else -> FrameDropGuard.MIN_STEP_DELAY_MS
+        }
+    }
+
     fun onStepFinished(
         token: Int,
         outcome: GestureOutcome,
@@ -237,12 +259,13 @@ class ComboExecutionEngine(
             return StepAdvanceDecision.Ignored
         }
         val stepName = steps.getOrNull(currentStepIndex)?.name ?: "Bước ${currentStepIndex + 1}"
+        val lockedBaseDelay = baseDelayMs.coerceAtLeast(minSafeStepDelayMs(currentStepIndex))
         val timing = frameDropGuard.onGestureResult(
             stepName = stepName,
             outcome = outcome,
             expectedGestureMs = expectedGestureMs,
             actualElapsedMs = actualElapsedMs,
-            baseDelayMs = baseDelayMs
+            baseDelayMs = lockedBaseDelay
         )
         val elapsed = session.elapsedMs(nowMs)
         if (timing.lagDriftMs > 0L) {

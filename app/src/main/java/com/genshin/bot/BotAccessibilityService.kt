@@ -127,7 +127,6 @@ class BotAccessibilityService : AccessibilityService() {
         )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && actualDuration > HOLD_CHUNK_MS + 250L) {
-            // Chia nhỏ nhịp giữ dài (VD Trọng kích Mavuika 2.6s) bằng continueStroke để Vol-/Dừng nhả tay nhanh.
             val startElapsedMs = SystemClock.elapsedRealtime()
             val finish = guardedOutcome(actualDuration + GESTURE_WATCHDOG_MARGIN_MS, startElapsedMs, onDone)
             dispatchChunkedHold(x, y, actualDuration, HOLD_CHUNK_MS, shouldContinue, finish)
@@ -151,9 +150,13 @@ class BotAccessibilityService : AccessibilityService() {
         onDone: ((GestureOutcome, Long) -> Unit)? = null
     ) {
         val (width, height) = ScreenMetrics.realSize(this)
-        val cfg = humanizedInputConfig.copy(
-            maxOffsetPx = minOf(humanizedInputConfig.maxOffsetPx, jitterPx.coerceAtLeast(0))
-        )
+        val cfg = if (jitterPx <= 0) {
+            HumanizedInputConfig(enabled = false)
+        } else {
+            humanizedInputConfig.copy(
+                maxOffsetPx = minOf(humanizedInputConfig.maxOffsetPx, jitterPx)
+            )
+        }
         val points = HumanizedInputEngine.buildJoystickPathPoints(
             startXPct = startXPct,
             startYPct = startYPct,
@@ -177,70 +180,72 @@ class BotAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Kéo rồi giữ (joystick) theo đường cong Bézier tự nhiên. Chia giữ thành các đoạn
-     * continueStroke ~600ms để bấm Dừng/Vol- nhả joystick sạch ngay lập tức.
+     * Đẩy Joystick tiến thẳng chuẩn 2 pha cho Android / HyperOS:
+     * 1) Vuốt thẳng đứng 120ms từ đúng tọa độ tâm Joystick lên đỉnh (x, apexY).
+     * 2) Giữ liên tục tại đỉnh với vi chuyển động 1.5px trong suốt [holdMs].
+     * TẮT hoàn toàn HumanizedInput để game không nuốt cử chỉ hoặc chạy chệch hướng.
      */
-    fun dragAndHoldPercent(
-        startXPct: Float,
-        startYPct: Float,
-        endXPct: Float,
-        endYPct: Float,
+    fun pushJoystickForwardPercent(
+        centerXPct: Float,
+        centerYPct: Float,
+        apexYPct: Float,
         holdMs: Long,
-        dragMs: Long = 160L,
-        jitterPx: Int = 6,
+        swipeMs: Long = JoystickGesturePlanner.DEFAULT_SWIPE_MS,
         shouldContinue: () -> Boolean = { true },
         onDone: ((GestureOutcome, Long) -> Unit)? = null
     ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            swipePercent(startXPct, startYPct, endXPct, endYPct, dragMs + holdMs, jitterPx, onDone)
-            return
-        }
         val (width, height) = ScreenMetrics.realSize(this)
-        val cfg = humanizedInputConfig
-        val points = HumanizedInputEngine.buildJoystickPathPoints(
-            startXPct = startXPct,
-            startYPct = startYPct,
-            endXPct = endXPct,
-            endYPct = endYPct,
+        val plan = JoystickGesturePlanner.buildPushPlan(
+            centerXPct = centerXPct,
+            centerYPct = centerYPct,
+            apexYPct = apexYPct,
             screenWidth = width,
             screenHeight = height,
-            config = if (jitterPx <= 0 && !cfg.enabled) cfg.copy(enabled = false) else cfg
+            holdDurationMs = holdMs,
+            swipeDurationMs = swipeMs,
+            chunkMs = JoystickGesturePlanner.DEFAULT_HOLD_CHUNK_MS
         )
-        val endPoint = points.last()
-        val endX = endPoint.first
-        val endY = endPoint.second
 
-        val safeDragMs = HumanizedInputEngine.jitterDurationMs(
-            baseMs = dragMs,
-            minMs = 60L,
-            maxMs = MAX_STROKE_MS,
-            config = cfg
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            // shortcut: API 24-25 lacks continueStroke, falls back to single straight swipe.
+            val fallbackPath = Path().apply {
+                moveTo(plan.centerX, plan.centerY)
+                lineTo(plan.apexX, plan.apexY)
+            }
+            val totalMs = (plan.swipeDurationMs + plan.totalHoldDurationMs).coerceIn(100L, MAX_STROKE_MS)
+            val stroke = GestureDescription.StrokeDescription(fallbackPath, 0L, totalMs)
+            val gesture = GestureDescription.Builder().addStroke(stroke).build()
+            dispatchSafe(gesture, totalMs, onDone)
+            return
+        }
+
+        val swipePath = Path().apply {
+            moveTo(plan.centerX, plan.centerY)
+            lineTo(plan.apexX, plan.apexY)
+        }
+        val firstStroke = GestureDescription.StrokeDescription(
+            swipePath,
+            0L,
+            plan.swipeDurationMs,
+            true
         )
-        val safeHoldMs = HumanizedInputEngine.jitterDurationMs(
-            baseMs = holdMs,
-            minMs = 100L,
-            maxMs = MAX_STROKE_MS,
-            config = cfg
-        )
-        val dragPath = buildPathFromPoints(points)
-        val firstStroke = GestureDescription.StrokeDescription(dragPath, 0L, safeDragMs, true)
         val firstGesture = GestureDescription.Builder().addStroke(firstStroke).build()
-
         val startElapsedMs = SystemClock.elapsedRealtime()
-        val finish = guardedOutcome(safeDragMs + safeHoldMs + GESTURE_WATCHDOG_MARGIN_MS, startElapsedMs, onDone)
+        val finish = guardedOutcome(
+            plan.swipeDurationMs + plan.totalHoldDurationMs + GESTURE_WATCHDOG_MARGIN_MS,
+            startElapsedMs,
+            onDone
+        )
 
         val dispatched = runCatching {
             dispatchGesture(
                 firstGesture,
                 object : GestureResultCallback() {
                     override fun onCompleted(gestureDescription: GestureDescription?) {
-                        continueHoldChunks(
+                        dispatchPlannedJoystickChunks(
                             prevStroke = firstStroke,
-                            x = endX,
-                            baseY = endY,
-                            atAltY = false,
-                            remainingMs = safeHoldMs,
-                            chunkMs = DRAG_HOLD_CHUNK_MS,
+                            chunks = plan.holdChunks,
+                            index = 0,
                             shouldContinue = shouldContinue,
                             finish = finish
                         )
@@ -259,6 +264,88 @@ class BotAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** Giữ tương thích với mọi lời gọi cũ: uỷ quyền trực tiếp sang [pushJoystickForwardPercent] (tắt HumanizedInput). */
+    fun dragAndHoldPercent(
+        startXPct: Float,
+        startYPct: Float,
+        @Suppress("UNUSED_PARAMETER") endXPct: Float,
+        endYPct: Float,
+        holdMs: Long,
+        dragMs: Long = JoystickGesturePlanner.DEFAULT_SWIPE_MS,
+        @Suppress("UNUSED_PARAMETER") jitterPx: Int = 0,
+        shouldContinue: () -> Boolean = { true },
+        onDone: ((GestureOutcome, Long) -> Unit)? = null
+    ) {
+        pushJoystickForwardPercent(
+            centerXPct = startXPct,
+            centerYPct = startYPct,
+            apexYPct = endYPct,
+            holdMs = holdMs,
+            swipeMs = dragMs,
+            shouldContinue = shouldContinue,
+            onDone = onDone
+        )
+    }
+
+    private fun dispatchPlannedJoystickChunks(
+        prevStroke: GestureDescription.StrokeDescription,
+        chunks: List<JoystickHoldChunk>,
+        index: Int,
+        shouldContinue: () -> Boolean,
+        finish: (GestureOutcome) -> Unit
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || index >= chunks.size) {
+            finish(GestureOutcome.COMPLETED)
+            return
+        }
+        val chunk = chunks[index]
+        val keepGoing = shouldContinue()
+        val path = Path().apply {
+            moveTo(chunk.fromX, chunk.fromY)
+            lineTo(chunk.toX, chunk.toY)
+        }
+        val duration = if (keepGoing) chunk.durationMs else 20L
+        val willContinue = keepGoing && chunk.willContinue
+        val nextStroke = prevStroke.continueStroke(path, 0L, duration, willContinue)
+        val nextGesture = GestureDescription.Builder().addStroke(nextStroke).build()
+
+        val ok = runCatching {
+            dispatchGesture(
+                nextGesture,
+                object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        if (willContinue) {
+                            dispatchPlannedJoystickChunks(
+                                prevStroke = nextStroke,
+                                chunks = chunks,
+                                index = index + 1,
+                                shouldContinue = shouldContinue,
+                                finish = finish
+                            )
+                        } else {
+                            finish(GestureOutcome.COMPLETED)
+                        }
+                    }
+
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        finish(GestureOutcome.CANCELLED)
+                    }
+                },
+                null
+            )
+        }.getOrDefault(false)
+
+        if (!ok) {
+            if (!willContinue) {
+                dispatchReleaseWithRetry(nextGesture, duration, retriesLeft = 1) { outcome ->
+                    finish(outcome)
+                }
+            } else {
+                finish(GestureOutcome.DISPATCH_FAILED)
+            }
+        }
+    }
+
     private fun dispatchChunkedHold(
         x: Float,
         y: Float,
@@ -274,7 +361,7 @@ class BotAccessibilityService : AccessibilityService() {
         val firstMs = minOf(totalMs, chunkMs)
         val remaining = (totalMs - firstMs).coerceAtLeast(0L)
         val willContinue = remaining > 0L && shouldContinue()
-        val altY = (y - 1f).coerceAtLeast(1f)
+        val altY = (y - 1.5f).coerceAtLeast(1f)
         val path = Path().apply {
             moveTo(x, y)
             lineTo(x, altY)
@@ -328,7 +415,7 @@ class BotAccessibilityService : AccessibilityService() {
             finish(GestureOutcome.COMPLETED)
             return
         }
-        val altY = (baseY - 1f).coerceAtLeast(1f)
+        val altY = (baseY - 1.5f).coerceAtLeast(1f)
         val fromY = if (atAltY) altY else baseY
         val toY = if (atAltY) baseY else altY
         val path = Path().apply {
@@ -341,7 +428,6 @@ class BotAccessibilityService : AccessibilityService() {
         val nextRemaining: Long
         val willContinue: Boolean
         if (!keepGoing) {
-            // Đã bấm Dừng/Tạm dừng: gửi đoạn ngắn 20ms với willContinue=false để nhả ngón tay sạch.
             stepMs = 20L
             nextRemaining = 0L
             willContinue = false
@@ -478,7 +564,6 @@ class BotAccessibilityService : AccessibilityService() {
         private const val GESTURE_WATCHDOG_MARGIN_MS = 2_500L
         private const val RELEASE_RETRY_DELAY_MS = 90L
         private const val MAX_STROKE_MS = 60_000L
-        private const val DRAG_HOLD_CHUNK_MS = 600L
         private const val HOLD_CHUNK_MS = 650L
 
         @Volatile

@@ -16,9 +16,23 @@ enum class BotButton(
     BURST_Q("btn_burst_q", "Q", 0.650f, 0.855f, "#D97706"),
     INTERACT("btn_interact", "T.Tác", 0.730f, 0.520f, "#059669"),
     GADGET("btn_gadget", "Đ.Cụ", 0.330f, 0.890f, "#7C3AED"),
-    SLOT_1("btn_slot_1", "S1", 0.890f, 0.250f, "#0891B2"),
-    SLOT_2("btn_slot_2", "S2", 0.890f, 0.350f, "#0891B2"),
-    SLOT_3("btn_slot_3", "S3", 0.890f, 0.450f, "#0891B2")
+    SLOT_1("btn_slot_1", "Đổi 1", 0.890f, 0.250f, "#0891B2"),
+    SLOT_2("btn_slot_2", "Đổi 2", 0.890f, 0.350f, "#0891B2"),
+    SLOT_3("btn_slot_3", "Đổi 3", 0.890f, 0.450f, "#0891B2")
+}
+
+/** Tọa độ bổ sung cho chu trình tự nhận thưởng Bí cảnh (Nhựa Cô Đặc / Nguyên Chất / Khiêu chiến lại). */
+enum class DomainExtraButton(
+    val key: String,
+    val shortLabel: String,
+    val detailLabel: String,
+    val defaultX: Float,
+    val defaultY: Float,
+    val badgeColorHex: String
+) {
+    CONDENSED_RESIN("btn_condensed_resin", "N.CôĐặc", "Nút Nhựa Cô Đặc (40)", 0.380f, 0.720f, "#8B5CF6"),
+    ORIGINAL_RESIN("btn_original_resin", "N.Thường", "Nút Nhựa Nguyên Chất (20)", 0.620f, 0.720f, "#0284C7"),
+    CONTINUE_CHALLENGE("btn_continue_challenge", "ĐánhLại", "Nút Khiêu chiến lại", 0.640f, 0.880f, "#16A34A")
 }
 
 enum class ScreenAspectPreset(val label: String) {
@@ -32,7 +46,7 @@ object ButtonCoordsStore {
     const val MIN_PCT = 0.01f
     const val MAX_PCT = 0.99f
 
-    // Nút Lướt không nằm trong 9 nút chuẩn: lưu riêng để không làm rối giao diện 9 nút cơ bản.
+    // Nút Lướt lưu riêng để giữ nguyên bộ 9 nút cơ bản.
     const val DASH_KEY = "btn_dash"
     const val DASH_DEFAULT_X = 0.915f
     const val DASH_DEFAULT_Y = 0.865f
@@ -43,9 +57,13 @@ object ButtonCoordsStore {
     @Volatile
     private var cachedDash: Pair<Float, Float>? = null
 
+    @Volatile
+    private var cachedExtras: Map<DomainExtraButton, Pair<Float, Float>>? = null
+
     fun clearCache() {
         cachedCoords = null
         cachedDash = null
+        cachedExtras = null
     }
 
     fun normalizeCoord(
@@ -115,6 +133,16 @@ object ButtonCoordsStore {
         return normalizeCoord(rawX, rawY, DASH_DEFAULT_X, DASH_DEFAULT_Y)
     }
 
+    fun readExtraFrom(prefs: SharedPreferences, button: DomainExtraButton): Pair<Float, Float> {
+        val rawX = SafePrefs.getFloatSafe(prefs, "${button.key}_x", button.defaultX)
+        val rawY = SafePrefs.getFloatSafe(prefs, "${button.key}_y", button.defaultY)
+        return normalizeCoord(rawX, rawY, button.defaultX, button.defaultY)
+    }
+
+    fun readAllExtrasFrom(prefs: SharedPreferences): Map<DomainExtraButton, Pair<Float, Float>> {
+        return DomainExtraButton.entries.associateWith { btn -> readExtraFrom(prefs, btn) }
+    }
+
     fun getDash(context: Context): Pair<Float, Float> {
         cachedDash?.let { return it }
         val loaded = runCatching {
@@ -133,6 +161,52 @@ object ButtonCoordsStore {
                 .putFloat("${DASH_KEY}_x", nx)
                 .putFloat("${DASH_KEY}_y", ny)
                 .apply()
+        }
+    }
+
+    fun getExtra(context: Context, button: DomainExtraButton): Pair<Float, Float> {
+        cachedExtras?.get(button)?.let { return it }
+        return getAllExtras(context)[button]
+            ?: normalizeCoord(button.defaultX, button.defaultY, button.defaultX, button.defaultY)
+    }
+
+    fun getAllExtras(context: Context): Map<DomainExtraButton, Pair<Float, Float>> {
+        cachedExtras?.let { return it }
+        val loaded = runCatching {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            readAllExtrasFrom(prefs)
+        }.getOrElse {
+            DomainExtraButton.entries.associateWith { btn -> btn.defaultX to btn.defaultY }
+        }
+        cachedExtras = loaded
+        return loaded
+    }
+
+    fun setExtra(context: Context, button: DomainExtraButton, x: Float, y: Float) {
+        val (nx, ny) = normalizeCoord(x, y, button.defaultX, button.defaultY)
+        cachedExtras = cachedExtras?.toMutableMap()?.apply { put(button, nx to ny) }
+        runCatching {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putFloat("${button.key}_x", nx)
+                .putFloat("${button.key}_y", ny)
+                .apply()
+        }
+    }
+
+    fun saveAllExtras(context: Context, extras: Map<DomainExtraButton, Pair<Float, Float>>) {
+        val normalized = DomainExtraButton.entries.associateWith { btn ->
+            val raw = extras[btn] ?: (btn.defaultX to btn.defaultY)
+            normalizeCoord(raw.first, raw.second, btn.defaultX, btn.defaultY)
+        }
+        cachedExtras = normalized
+        runCatching {
+            val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            normalized.forEach { (btn, pair) ->
+                editor.putFloat("${btn.key}_x", pair.first)
+                editor.putFloat("${btn.key}_y", pair.second)
+            }
+            editor.apply()
         }
     }
 
@@ -233,6 +307,7 @@ object ButtonCoordsStore {
     fun resetAll(context: Context) {
         cachedCoords = BotButton.entries.associateWith { btn -> btn.defaultX to btn.defaultY }
         cachedDash = DASH_DEFAULT_X to DASH_DEFAULT_Y
+        cachedExtras = DomainExtraButton.entries.associateWith { btn -> btn.defaultX to btn.defaultY }
         runCatching {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()

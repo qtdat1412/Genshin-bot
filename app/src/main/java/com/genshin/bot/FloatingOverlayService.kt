@@ -155,13 +155,16 @@ class FloatingOverlayService : Service() {
     private var selectedSection = MacroSection.entries.first()
     private var uiAlphaPercent = OverlayPrefsState.DEFAULT_PANEL_ALPHA
 
-    // Resin & Custom Rotation + Live Q
+    // Resin & Custom Rotation + Live Q + Closed-loop Domain Farm
     private var resinEnabled = false
     private var selectedResinTeam: ResinTeam? = null
     private var selectedCustomRotationId: String? = null
     private var customRotations: List<CustomRotation> = emptyList()
     private var editingRotationDraft: CustomRotation? = null
     private var learnedQSamples: Array<LearnedBurstSample?> = arrayOfNulls(4)
+    private var domainFarmConfig = DomainFarmConfig.DEFAULT
+    private var rotationsInCurrentClear = 0
+    private var completedDomainClears = 0
     private var resinFirstEntryFromDoor = true
     private var resinFirstGuideDismissed = false
 
@@ -377,7 +380,55 @@ class FloatingOverlayService : Service() {
             val custom = customRotations.firstOrNull { it.id == cid }
             if (custom != null) return RotationCompiler.plan(custom)
         }
-        return selectedResinTeam?.let { ResinDomainConfig.presetPlan(it) }
+        return selectedResinTeam?.let { team ->
+            ResinDomainConfig.presetPlan(
+                team = team,
+                mapping = domainFarmConfig.mappingFor(team),
+                mavuikaSpinHoldMs = domainFarmConfig.mavuikaSpinHoldMs
+            )
+        }
+    }
+
+    /** Chạy thử 1 lượt đẩy Joystick thẳng tới chìa để căn nhanh thời gian chạy mà không vào đánh. */
+    private fun testWalkToKeyOnce() {
+        val svc = BotAccessibilityService.instance
+        if (svc == null) {
+            logAndRefresh("Chưa bật Trợ năng — vào app bật bước 2")
+            Toast.makeText(this, "Chưa bật dịch vụ Trợ năng", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (session.isActive) {
+            stopBot("Dừng để test chạy tới chìa")
+        }
+        val moveMs = if (resinFirstEntryFromDoor) {
+            domainFarmConfig.doorWalkToKeyMs
+        } else {
+            domainFarmConfig.retryWalkToKeyMs
+        }
+        val label = if (resinFirstEntryFromDoor) "Vào đầu" else "Đánh lại"
+        collapsePanel()
+        logAndRefresh("Test chạy tới chìa ($label: ${moveMs}ms)")
+        Toast.makeText(this, "Đẩy Joystick ${moveMs}ms...", Toast.LENGTH_SHORT).show()
+        layoutHandler.postDelayed({
+            if (isServiceDestroyed) return@postDelayed
+            val activeSvc = BotAccessibilityService.instance ?: return@postDelayed
+            val (jx, jy) = ButtonCoordsStore.get(this, BotButton.JOYSTICK)
+            val (_, endY) = ResinDomainConfig.computeJoystickDragTarget(jx, jy)
+            activeSvc.pushJoystickForwardPercent(
+                centerXPct = jx,
+                centerYPct = jy,
+                apexYPct = endY,
+                holdMs = moveMs,
+                swipeMs = JoystickGesturePlanner.DEFAULT_SWIPE_MS,
+                shouldContinue = { !isServiceDestroyed && !session.isActive }
+            ) { outcome, _ ->
+                layoutHandler.post {
+                    if (!isServiceDestroyed) {
+                        logAndRefresh("Xong test chạy chìa (${outcome.name})")
+                    }
+                }
+            }
+        }, 350L)
     }
 
     private fun startResinPlan(plan: ResinPlan) {
@@ -394,9 +445,14 @@ class FloatingOverlayService : Service() {
         runningResinMode = true
         pausedMacroByAccLoss = false
         pausedMacroStepIndex = 0
+        rotationsInCurrentClear = 0
+        completedDomainClears = 0
         nextRunAtMs = 0L
         handler.removeCallbacksAndMessages(null)
         val token = comboEngine.startPlan(plan, nowMs(), presetTeam = presetTeam)
+        if (domainFarmConfig.claimMode != DomainClaimMode.MANUAL) {
+            session.domainClaimCountOverride = 0
+        }
         runToken = token
         foregroundGameGuard.onSessionStarted()
 
@@ -404,11 +460,12 @@ class FloatingOverlayService : Service() {
         modeSwitches.values.forEach { it.isChecked = false }
         suppressSwitchEvents = false
 
-        val moveDuration = if (resinFirstEntryFromDoor) {
+        val fromDoor = resinFirstEntryFromDoor
+        val moveDuration = if (fromDoor) {
             resinFirstEntryFromDoor = false
-            ResinDomainConfig.DOOR_TO_KEY_MS
+            domainFarmConfig.doorWalkToKeyMs
         } else {
-            ResinDomainConfig.RETRY_TO_KEY_MS
+            domainFarmConfig.retryWalkToKeyMs
         }
 
         collapsePanel()
@@ -421,7 +478,7 @@ class FloatingOverlayService : Service() {
                 pauseForAccessibilityLoss()
                 return@postDelayed
             }
-            runOpenKeyThenCombo(plan, moveDuration, token)
+            runOpenKeyThenCombo(plan, moveDuration, token, isDoorEntry = fromDoor)
         }, 400L)
     }
 
@@ -431,7 +488,8 @@ class FloatingOverlayService : Service() {
     private fun runOpenKeyThenCombo(
         plan: ResinPlan,
         moveDuration: Long,
-        token: Int
+        token: Int,
+        isDoorEntry: Boolean = false
     ) {
         if (!resinAlive(token)) return
 
@@ -472,16 +530,14 @@ class FloatingOverlayService : Service() {
                     pauseForAccessibilityLoss()
                 } else if (moveDuration > 0L) {
                     val (jx, jy) = ButtonCoordsStore.get(this, BotButton.JOYSTICK)
-                    val (endX, endY) = ResinDomainConfig.computeJoystickDragTarget(jx, jy)
-                    logAndRefresh("Di chuyển tới chìa (${moveDuration}ms)")
-                    svc.dragAndHoldPercent(
-                        startXPct = jx,
-                        startYPct = jy,
-                        endXPct = endX,
-                        endYPct = endY,
+                    val (_, endY) = ResinDomainConfig.computeJoystickDragTarget(jx, jy)
+                    logAndRefresh("Đẩy Joystick tới chìa (${moveDuration}ms)")
+                    svc.pushJoystickForwardPercent(
+                        centerXPct = jx,
+                        centerYPct = jy,
+                        apexYPct = endY,
                         holdMs = moveDuration,
-                        dragMs = 140L,
-                        jitterPx = 0,
+                        swipeMs = JoystickGesturePlanner.DEFAULT_SWIPE_MS,
                         shouldContinue = { resinAlive(token) }
                     ) { _, _ -> afterMove() }
                 } else {
@@ -490,7 +546,7 @@ class FloatingOverlayService : Service() {
             }
         }
 
-        if (moveDuration >= ResinDomainConfig.DOOR_TO_KEY_MS) {
+        if (isDoorEntry) {
             val svc = BotAccessibilityService.instance
             if (svc == null) {
                 pauseForAccessibilityLoss()
@@ -506,6 +562,95 @@ class FloatingOverlayService : Service() {
             }
         } else {
             doMove()
+        }
+    }
+
+    /**
+     * Chu trình tự nhận thưởng cuối trận & Khiêu chiến lại:
+     * Đẩy Joystick tới Cây Cổ Thụ -> Bấm Tương tác -> Chờ popup 1200ms -> Chạm Nhựa Cô Đặc / Nguyên Chất
+     * -> Chờ hoạt ảnh nhận thưởng -> Kiểm tra hết lượt Nhựa -> Bấm Khiêu chiến lại -> Tải lại sàn đấu.
+     */
+    private fun runDomainClaimThenNextRun(plan: ResinPlan, token: Int) {
+        if (!resinAlive(token)) return
+        val cfg = domainFarmConfig.sanitized()
+        val steps = DomainClaimPlanner.buildSteps(cfg, continueNextRun = true)
+        if (steps.isEmpty()) {
+            scheduleResinLoop(plan, token, ResinDomainConfig.LOOP_COOLDOWN_MS)
+            return
+        }
+        executeClaimSteps(plan, token, steps, index = 0)
+    }
+
+    private fun executeClaimSteps(
+        plan: ResinPlan,
+        token: Int,
+        claimSteps: List<DomainClaimStep>,
+        index: Int
+    ) {
+        if (!resinAlive(token)) return
+        if (index >= claimSteps.size) {
+            rotationsInCurrentClear = 0
+            runOpenKeyThenCombo(plan, domainFarmConfig.retryWalkToKeyMs, token, isDoorEntry = false)
+            return
+        }
+        val svc = BotAccessibilityService.instance
+        if (svc == null) {
+            pauseForAccessibilityLoss()
+            return
+        }
+        when (val s = claimSteps[index]) {
+            is DomainClaimStep.WalkToTree -> {
+                val (jx, jy) = ButtonCoordsStore.get(this, BotButton.JOYSTICK)
+                val (_, endY) = ResinDomainConfig.computeJoystickDragTarget(jx, jy)
+                logAndRefresh("Chạy tới Cây Cổ Thụ (${s.holdMs}ms)")
+                svc.pushJoystickForwardPercent(
+                    centerXPct = jx,
+                    centerYPct = jy,
+                    apexYPct = endY,
+                    holdMs = s.holdMs,
+                    swipeMs = JoystickGesturePlanner.DEFAULT_SWIPE_MS,
+                    shouldContinue = { resinAlive(token) }
+                ) { _, _ ->
+                    if (!resinAlive(token)) return@pushJoystickForwardPercent
+                    handler.postDelayed({ executeClaimSteps(plan, token, claimSteps, index + 1) }, s.settleAfterMs)
+                }
+            }
+            is DomainClaimStep.TapInteractTree -> {
+                val (ix, iy) = ButtonCoordsStore.get(this, BotButton.INTERACT)
+                logAndRefresh("Mở Cây Cổ Thụ (chờ ${s.waitPopupMs}ms)")
+                svc.tapPercent(ix, iy, jitterPx = 4) { _, _ ->
+                    if (!resinAlive(token)) return@tapPercent
+                    handler.postDelayed({ executeClaimSteps(plan, token, claimSteps, index + 1) }, s.waitPopupMs)
+                }
+            }
+            is DomainClaimStep.TapResinChoice -> {
+                val (rx, ry) = ButtonCoordsStore.getExtra(this, s.extraButton)
+                logAndRefresh("Nhận thưởng: ${s.extraButton.detailLabel}")
+                svc.tapPercent(rx, ry, jitterPx = 5) { _, _ ->
+                    if (!resinAlive(token)) return@tapPercent
+                    completedDomainClears++
+                    session.domainClaimCountOverride = completedDomainClears
+                    refreshPanelInfo()
+                    handler.postDelayed({
+                        if (!resinAlive(token)) return@postDelayed
+                        val stopReason = session.checkAutoStop(nowMs())
+                        if (stopReason != null) {
+                            stopBot(stopReason)
+                            Toast.makeText(this, stopReason, Toast.LENGTH_LONG).show()
+                        } else {
+                            executeClaimSteps(plan, token, claimSteps, index + 1)
+                        }
+                    }, s.waitRewardAnimMs)
+                }
+            }
+            is DomainClaimStep.TapContinueChallenge -> {
+                val (cx, cy) = ButtonCoordsStore.getExtra(this, DomainExtraButton.CONTINUE_CHALLENGE)
+                logAndRefresh("Khiêu chiến lại (lượt #${completedDomainClears + 1})")
+                svc.tapPercent(cx, cy, jitterPx = 5) { _, _ ->
+                    if (!resinAlive(token)) return@tapPercent
+                    handler.postDelayed({ executeClaimSteps(plan, token, claimSteps, index + 1) }, s.waitArenaReloadMs)
+                }
+            }
         }
     }
 
@@ -560,6 +705,7 @@ class FloatingOverlayService : Service() {
                     return
                 }
                 val step = decision.action
+                val minSafeDelay = comboEngine.minSafeStepDelayMs(decision.stepIndex)
                 val completeStep: (GestureOutcome, Long, Long, Long) -> Unit = { outcome, expectedMs, elapsedMs, baseWait ->
                     if (!isServiceDestroyed && runningResinMode) {
                         val waitWithJitter = if (step.type == ResinActionType.WAIT) {
@@ -567,7 +713,7 @@ class FloatingOverlayService : Service() {
                         } else {
                             HumanizedInputEngine.jitterDurationMs(
                                 baseMs = baseWait,
-                                minMs = 80L,
+                                minMs = minSafeDelay,
                                 config = BotAccessibilityService.humanizedInputConfig
                             )
                         }
@@ -593,8 +739,17 @@ class FloatingOverlayService : Service() {
                                 handler.postDelayed({ runResinSteps(plan, token) }, adv.delayMs)
                             }
                             is StepAdvanceDecision.WaitThenNextLoop -> {
+                                rotationsInCurrentClear++
                                 refreshPanelInfo()
-                                scheduleResinLoop(plan, token, adv.delayMs)
+                                val cfg = domainFarmConfig.sanitized()
+                                if (cfg.claimMode != DomainClaimMode.MANUAL &&
+                                    rotationsInCurrentClear >= cfg.combatRotationsPerRun
+                                ) {
+                                    rotationsInCurrentClear = 0
+                                    handler.postDelayed({ runDomainClaimThenNextRun(plan, token) }, adv.delayMs)
+                                } else {
+                                    scheduleResinLoop(plan, token, adv.delayMs)
+                                }
                             }
                         }
                     }
@@ -627,30 +782,37 @@ class FloatingOverlayService : Service() {
                     }
                     ResinActionType.CHECK_BURST_Q -> {
                         val (xPct, yPct) = ButtonCoordsStore.get(this, step.button)
-                        val learned = if (step.slot in 1..4) learnedQSamples[step.slot - 1] else null
-                        val burstStatus = ScreenCaptureService.instance?.inspectBurst(xPct, yPct, learned)
-                        session.recordBurstCheck(burstStatus)
-                        when {
-                            burstStatus?.ready == true -> {
-                                val src = if (burstStatus.usedLearnedSample) "mẫu NV${step.slot}" else burstStatus.reason
-                                logAndRefresh("${step.name}: Đầy ($src, S=${"%.2f".format(burstStatus.avgRingSat)})")
-                                service.tapPercent(xPct, yPct) { outcome, elapsedMs ->
-                                    completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.burstWaitMs)
-                                }
+                        if (domainFarmConfig.bypassBurstColorCheck) {
+                            logAndRefresh("${step.name} (theo nhịp ${step.burstWaitMs}ms)")
+                            service.tapPercent(xPct, yPct) { outcome, elapsedMs ->
+                                completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.burstWaitMs)
                             }
-                            burstStatus == null -> {
-                                logAndRefresh("${step.name}: Bấm thẳng (Soi Q tắt)")
-                                service.tapPercent(xPct, yPct) { outcome, elapsedMs ->
-                                    completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.delayMs)
+                        } else {
+                            val learned = if (step.slot in 1..4) learnedQSamples[step.slot - 1] else null
+                            val burstStatus = ScreenCaptureService.instance?.inspectBurst(xPct, yPct, learned)
+                            session.recordBurstCheck(burstStatus)
+                            when {
+                                burstStatus?.ready == true -> {
+                                    val src = if (burstStatus.usedLearnedSample) "mẫu NV${step.slot}" else burstStatus.reason
+                                    logAndRefresh("${step.name}: Đầy ($src, S=${"%.2f".format(burstStatus.avgRingSat)})")
+                                    service.tapPercent(xPct, yPct) { outcome, elapsedMs ->
+                                        completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.burstWaitMs)
+                                    }
                                 }
-                            }
-                            else -> {
-                                logAndRefresh(
-                                    "${step.name}: Chưa đầy (${burstStatus.reason}, S=${"%.2f".format(burstStatus.avgRingSat)} V=${"%.2f".format(burstStatus.avgRingVal)})"
-                                )
-                                val (fx, fy) = ButtonCoordsStore.get(this, step.fallbackButton)
-                                service.tapPercent(fx, fy) { outcome, elapsedMs ->
-                                    completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.fallbackWaitMs)
+                                burstStatus == null -> {
+                                    logAndRefresh("${step.name}: Bấm thẳng (Soi Q tắt)")
+                                    service.tapPercent(xPct, yPct) { outcome, elapsedMs ->
+                                        completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.burstWaitMs)
+                                    }
+                                }
+                                else -> {
+                                    logAndRefresh(
+                                        "${step.name}: Chưa đầy (${burstStatus.reason}, S=${"%.2f".format(burstStatus.avgRingSat)} V=${"%.2f".format(burstStatus.avgRingVal)})"
+                                    )
+                                    val (fx, fy) = ButtonCoordsStore.get(this, step.fallbackButton)
+                                    service.tapPercent(fx, fy) { outcome, elapsedMs ->
+                                        completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.fallbackWaitMs)
+                                    }
                                 }
                             }
                         }
@@ -884,6 +1046,7 @@ class FloatingOverlayService : Service() {
         learnedQSamples = BurstSampleStore.load(this)
         smartSkipLootConfig = SmartSkipLootStore.load(this)
         multiTapConfig = MultiTapStore.load(this)
+        domainFarmConfig = DomainFarmStore.load(this)
         syncAccessibilityRuntimeConfig()
     }
 
@@ -1277,15 +1440,25 @@ class FloatingOverlayService : Service() {
 
         val draftCoords = ButtonCoordsStore.getAll(this).toMutableMap()
         var draftDash = ButtonCoordsStore.getDash(this)
+        val draftExtras = ButtonCoordsStore.getAllExtras(this).toMutableMap()
         val markerViews = mutableMapOf<BotButton, View>()
+        val extraMarkerViews = mutableMapOf<DomainExtraButton, View>()
         var dashMarkerView: View? = null
         val markerSize = UiTheme.dp(40, density)
 
+        fun describeButton(btn: BotButton): String = when (btn) {
+            BotButton.JOYSTICK -> "Tâm Joystick"
+            BotButton.SLOT_1 -> "Đổi 1 (trên)"
+            BotButton.SLOT_2 -> "Đổi 2 (giữa)"
+            BotButton.SLOT_3 -> "Đổi 3 (dưới)"
+            else -> btn.shortLabel
+        }
+
         val coordHintTv = TextView(this).apply {
             text = if (editable) {
-                "Kéo chấm tròn vào tâm từng nút"
+                "Kéo chấm tròn vào đúng Tâm Joystick, 3 nút Đổi & nút Nhựa"
             } else {
-                "Xem thử tọa độ 9 nút + Lướt"
+                "Xem tọa độ Tâm Joystick, 3 nút Đổi & nút Nhựa"
             }
             textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
@@ -1378,6 +1551,11 @@ class FloatingOverlayService : Service() {
                 dv.x = (draftDash.first * rw) - rootLoc[0] - markerSize / 2f
                 dv.y = (draftDash.second * rh) - rootLoc[1] - markerSize / 2f
             }
+            extraMarkerViews.forEach { (eb, ev) ->
+                val (px, py) = draftExtras[eb] ?: (eb.defaultX to eb.defaultY)
+                ev.x = (px * rw) - rootLoc[0] - markerSize / 2f
+                ev.y = (py * rh) - rootLoc[1] - markerSize / 2f
+            }
             val (jx, jy) = draftCoords[BotButton.JOYSTICK]
                 ?: (BotButton.JOYSTICK.defaultX to BotButton.JOYSTICK.defaultY)
             val (tx, ty) = ResinDomainConfig.computeJoystickDragTarget(jx, jy)
@@ -1391,6 +1569,7 @@ class FloatingOverlayService : Service() {
                 makeBarBtn("Lưu", UiTheme.ACCENT, UiTheme.ACCENT_PRESSED, Color.TRANSPARENT, UiTheme.ON_ACCENT) {
                     ButtonCoordsStore.saveAll(this, draftCoords)
                     ButtonCoordsStore.setDash(this, draftDash.first, draftDash.second)
+                    ButtonCoordsStore.saveAllExtras(this, draftExtras)
                     logAndRefresh("Đã lưu tọa độ các nút")
                     Toast.makeText(this, "Đã lưu tọa độ các nút", Toast.LENGTH_SHORT).show()
                     closeMarkerOverlay(reopenPanel = true)
@@ -1402,6 +1581,9 @@ class FloatingOverlayService : Service() {
                         draftCoords[btn] = btn.defaultX to btn.defaultY
                     }
                     draftDash = ButtonCoordsStore.DASH_DEFAULT_X to ButtonCoordsStore.DASH_DEFAULT_Y
+                    DomainExtraButton.entries.forEach { eb ->
+                        draftExtras[eb] = eb.defaultX to eb.defaultY
+                    }
                     placeMarkers()
                     coordHintTv.text = "Đã đặt lại mặc định • bấm Lưu để giữ"
                 }
@@ -1503,7 +1685,7 @@ class FloatingOverlayService : Service() {
                             v.bringToFront()
                             topBar.bringToFront()
                             val cur = draftCoords[btn] ?: (btn.defaultX to btn.defaultY)
-                            coordHintTv.text = "${btn.shortLabel}: (${"%.3f".format(cur.first)}, ${"%.3f".format(cur.second)})"
+                            coordHintTv.text = "${describeButton(btn)}: (${"%.3f".format(cur.first)}, ${"%.3f".format(cur.second)})"
                             true
                         }
                         MotionEvent.ACTION_MOVE -> {
@@ -1525,7 +1707,7 @@ class FloatingOverlayService : Service() {
                                 dragTargetView.x = (tx * rw) - rootLoc[0] - dragTargetView.width / 2f
                                 dragTargetView.y = (ty * rh) - rootLoc[1] - dragTargetView.height / 2f
                             }
-                            coordHintTv.text = "${btn.shortLabel}: (${"%.3f".format(px)}, ${"%.3f".format(py)})"
+                            coordHintTv.text = "${describeButton(btn)}: (${"%.3f".format(px)}, ${"%.3f".format(py)})"
                             true
                         }
                         MotionEvent.ACTION_UP -> true
@@ -1535,7 +1717,7 @@ class FloatingOverlayService : Service() {
             } else {
                 marker.setOnClickListener {
                     val cur = draftCoords[btn] ?: (btn.defaultX to btn.defaultY)
-                    coordHintTv.text = "${btn.shortLabel}: (${"%.3f".format(cur.first)}, ${"%.3f".format(cur.second)})"
+                    coordHintTv.text = "${describeButton(btn)}: (${"%.3f".format(cur.first)}, ${"%.3f".format(cur.second)})"
                 }
             }
 
@@ -1616,6 +1798,85 @@ class FloatingOverlayService : Service() {
         }
         dashMarkerView = dashMarker
         root.addView(dashMarker)
+
+        // 3 chấm nút tự nhận thưởng Bí cảnh: Nhựa Cô Đặc (40), Nhựa Nguyên Chất (20), Khiêu chiến lại
+        DomainExtraButton.entries.forEach { eb ->
+            val ebBase = Color.parseColor(eb.badgeColorHex)
+            val ebFill = Color.argb(190, Color.red(ebBase), Color.green(ebBase), Color.blue(ebBase))
+            val ebMarker = FrameLayout(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(ebFill)
+                    setStroke((1.6f * density).toInt().coerceAtLeast(1), Color.WHITE)
+                }
+                layoutParams = FrameLayout.LayoutParams(markerSize, markerSize)
+            }
+            ebMarker.addView(TextView(this).apply {
+                text = eb.shortLabel
+                textSize = 8.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                maxLines = 1
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            })
+            ebMarker.addView(View(this).apply {
+                val dotPx = (3.5f * density).toInt().coerceAtLeast(3)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.WHITE)
+                }
+                layoutParams = FrameLayout.LayoutParams(dotPx, dotPx, Gravity.CENTER)
+            })
+            if (editable) {
+                var grabDx = 0f
+                var grabDy = 0f
+                val rootLoc = IntArray(2)
+                ebMarker.setOnTouchListener { v, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            root.getLocationOnScreen(rootLoc)
+                            grabDx = event.rawX - (v.x + rootLoc[0])
+                            grabDy = event.rawY - (v.y + rootLoc[1])
+                            v.bringToFront()
+                            topBar.bringToFront()
+                            val cur = draftExtras[eb] ?: (eb.defaultX to eb.defaultY)
+                            coordHintTv.text = "${eb.detailLabel}: (${"%.3f".format(cur.first)}, ${"%.3f".format(cur.second)})"
+                            true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            val (rw, rh) = getRealScreenSize()
+                            val newX = (event.rawX - rootLoc[0] - grabDx)
+                                .coerceIn(-markerSize / 2f, (root.width - markerSize / 2f).coerceAtLeast(0f))
+                            val newY = (event.rawY - rootLoc[1] - grabDy)
+                                .coerceIn(-markerSize / 2f, (root.height - markerSize / 2f).coerceAtLeast(0f))
+                            v.x = newX
+                            v.y = newY
+                            val centerRawX = newX + rootLoc[0] + markerSize / 2f
+                            val centerRawY = newY + rootLoc[1] + markerSize / 2f
+                            val norm = ButtonCoordsStore.fromScreenPixel(
+                                centerRawX, centerRawY, rw, rh, eb.defaultX, eb.defaultY
+                            )
+                            draftExtras[eb] = norm
+                            coordHintTv.text = "${eb.detailLabel}: (${"%.3f".format(norm.first)}, ${"%.3f".format(norm.second)})"
+                            true
+                        }
+                        MotionEvent.ACTION_UP -> true
+                        else -> false
+                    }
+                }
+            } else {
+                ebMarker.setOnClickListener {
+                    val cur = draftExtras[eb] ?: (eb.defaultX to eb.defaultY)
+                    coordHintTv.text = "${eb.detailLabel}: (${"%.3f".format(cur.first)}, ${"%.3f".format(cur.second)})"
+                }
+            }
+            extraMarkerViews[eb] = ebMarker
+            root.addView(ebMarker)
+        }
 
         root.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
             if (r - l != oldR - oldL || b - t != oldB - oldT) {
@@ -3331,7 +3592,12 @@ class FloatingOverlayService : Service() {
                 logAndRefresh("Đã nhân bản ${selectedCustom.name}")
                 rightContentContainer.post { rebuildRightContent(density) }
             } else if (presetTeam != null) {
-                val cloned = CustomRotationStore.fromPreset(customRotations, presetTeam)
+                val cloned = CustomRotationStore.fromPreset(
+                    existing = customRotations,
+                    team = presetTeam,
+                    mapping = domainFarmConfig.mappingFor(presetTeam),
+                    mavuikaSpinHoldMs = domainFarmConfig.mavuikaSpinHoldMs
+                )
                 customRotations = CustomRotationStore.upsert(customRotations, cloned)
                 CustomRotationStore.save(this, customRotations)
                 saveResinSelectionPrefs(team = null, customId = cloned.id)
@@ -3371,16 +3637,22 @@ class FloatingOverlayService : Service() {
         rotActionRow.addView(btnDelRot)
         rightContentContainer.addView(rotActionRow)
 
+        rightContentContainer.addView(buildTeamSlotAndQModeCard(density))
         rightContentContainer.addView(buildLiveQCalibrationCard(density))
+        rightContentContainer.addView(buildDomainMoveAndClaimCard(density))
 
         val plan = currentSelectedResinPlan() ?: return
 
+        val activePresetTeam = selectedResinTeam ?: ResinTeam.MAVUIKA
         val noticeText = if (selectedCustom != null) {
             val preview = selectedCustom.steps.take(4).joinToString(" → ") { it.label() }
             val more = if (selectedCustom.steps.size > 4) " …" else ""
             "${ResinDomainConfig.NOTICE_MESSAGE}\n$preview$more"
         } else {
-            ResinDomainConfig.getNoticeForTeam(selectedResinTeam ?: ResinTeam.MAVUIKA)
+            ResinDomainConfig.getNoticeForTeam(
+                activePresetTeam,
+                domainFarmConfig.mappingFor(activePresetTeam)
+            )
         }
         val noticeBox = TextView(this).apply {
             text = noticeText
@@ -3434,6 +3706,303 @@ class FloatingOverlayService : Service() {
             }
         }
         rightContentContainer.addView(btnStart)
+    }
+
+    /** Thẻ ánh xạ vị trí ô 1..4 trong game + thời lượng Trọng kích Mavuika + công tắc Bỏ qua soi màu Q. */
+    private fun buildTeamSlotAndQModeCard(density: Float): LinearLayout {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(UiTheme.dp(8, density), UiTheme.dp(6, density), UiTheme.dp(8, density), UiTheme.dp(6, density))
+            background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 8f, density)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = UiTheme.dp(6, density) }
+        }
+
+        val activePreset = if (selectedCustomRotationId == null) selectedResinTeam else null
+        if (activePreset != null) {
+            val mapping = domainFarmConfig.mappingFor(activePreset)
+            val headerRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = UiTheme.dp(4, density) }
+            }
+            headerRow.addView(TextView(this).apply {
+                text = "Ánh xạ ô nhân vật trong game (chạm để đổi ô 1–4)"
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(UiTheme.TEXT_SECONDARY)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            if (mapping != TeamSlotMapping.DEFAULT) {
+                headerRow.addView(TextView(this).apply {
+                    text = "Mặc định"
+                    textSize = 9.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(UiTheme.ACCENT)
+                    setPadding(UiTheme.dp(5, density), UiTheme.dp(2, density), UiTheme.dp(5, density), UiTheme.dp(2, density))
+                    background = UiTheme.interactiveButtonBg(UiTheme.ACCENT_SUBTLE, UiTheme.BORDER, UiTheme.ACCENT, 5f, density)
+                    setOnClickListener {
+                        domainFarmConfig = domainFarmConfig.withMapping(activePreset, TeamSlotMapping.DEFAULT).sanitized()
+                        DomainFarmStore.save(this@FloatingOverlayService, domainFarmConfig)
+                        rightContentContainer.post { rebuildRightContent(density) }
+                    }
+                })
+            }
+            card.addView(headerRow)
+
+            // 2x2 grid gọn gàng để tên nhân vật không bị tràn trên cả màn dọc và ngang
+            for (rowIdx in 0..1) {
+                val slotRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = UiTheme.dp(4, density) }
+                }
+                for (colIdx in 0..1) {
+                    val roleIdx = rowIdx * 2 + colIdx
+                    val roleName = activePreset.roleNames[roleIdx]
+                    val slotNum = mapping.slotForRole(roleIdx)
+                    slotRow.addView(
+                        makeChip(
+                            label = "$roleName: Ô$slotNum",
+                            selected = true,
+                            density = density,
+                            endMarginDp = if (colIdx == 0) 4 else 0
+                        ) {
+                            if (runningResinMode) stopBot("Đổi ánh xạ ô ${activePreset.displayName}")
+                            val nextMap = mapping.cycleRoleSlot(roleIdx)
+                            domainFarmConfig = domainFarmConfig.withMapping(activePreset, nextMap).sanitized()
+                            DomainFarmStore.save(this@FloatingOverlayService, domainFarmConfig)
+                            rightContentContainer.post { rebuildRightContent(density) }
+                        }
+                    )
+                }
+                card.addView(slotRow)
+            }
+
+            if (activePreset == ResinTeam.MAVUIKA) {
+                val spinRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = UiTheme.dp(4, density) }
+                }
+                spinRow.addView(TextView(this).apply {
+                    text = "Giữ Trọng kích:"
+                    textSize = 10.5f
+                    setTextColor(UiTheme.TEXT_MUTED)
+                    layoutParams = LinearLayout.LayoutParams(UiTheme.dp(82, density), LinearLayout.LayoutParams.WRAP_CONTENT)
+                })
+                spinRow.addView(makeStepSmallBtn("-200", density) {
+                    domainFarmConfig = domainFarmConfig.copy(
+                        mavuikaSpinHoldMs = domainFarmConfig.mavuikaSpinHoldMs - 200L
+                    ).sanitized()
+                    DomainFarmStore.save(this@FloatingOverlayService, domainFarmConfig)
+                    rightContentContainer.post { rebuildRightContent(density) }
+                })
+                spinRow.addView(TextView(this).apply {
+                    text = "${domainFarmConfig.mavuikaSpinHoldMs} ms"
+                    textSize = 10.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(UiTheme.TEXT_PRIMARY)
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                spinRow.addView(makeStepSmallBtn("+200", density) {
+                    domainFarmConfig = domainFarmConfig.copy(
+                        mavuikaSpinHoldMs = domainFarmConfig.mavuikaSpinHoldMs + 200L
+                    ).sanitized()
+                    DomainFarmStore.save(this@FloatingOverlayService, domainFarmConfig)
+                    rightContentContainer.post { rebuildRightContent(density) }
+                })
+                card.addView(spinRow)
+            }
+        }
+
+        card.addView(createStyledSwitch("Bỏ qua soi màu Q (bấm theo nhịp)").apply {
+            textSize = 11f
+            isChecked = domainFarmConfig.bypassBurstColorCheck
+            setOnCheckedChangeListener { _, isChecked ->
+                domainFarmConfig = domainFarmConfig.copy(bypassBurstColorCheck = isChecked).sanitized()
+                DomainFarmStore.save(this@FloatingOverlayService, domainFarmConfig)
+                logAndRefresh(
+                    if (isChecked) "Bật Bỏ qua soi màu Q (bấm theo nhịp chuẩn)"
+                    else "Tắt Bỏ qua soi màu Q (dùng Soi Q / mẫu đã học)"
+                )
+            }
+        })
+
+        return card
+    }
+
+    /** Thẻ chỉnh thời gian chạy tới chìa (Vào đầu / Đánh lại), Test chạy chìa & Tự nhận thưởng Nhựa Cô Đặc. */
+    private fun buildDomainMoveAndClaimCard(density: Float): LinearLayout {
+        val cfg = domainFarmConfig.sanitized()
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(UiTheme.dp(8, density), UiTheme.dp(6, density), UiTheme.dp(8, density), UiTheme.dp(6, density))
+            background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 8f, density)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = UiTheme.dp(6, density) }
+        }
+
+        card.addView(TextView(this).apply {
+            text = "Di chuyển chìa & Tự nhận thưởng (${cfg.claimMode.shortLabel})"
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(UiTheme.TEXT_SECONDARY)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, 0, 0, UiTheme.dp(4, density))
+        })
+
+        fun addMsAdjustRow(title: String, currentMs: Long, onUpdate: (Long) -> Unit) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = UiTheme.dp(4, density) }
+            }
+            row.addView(TextView(this).apply {
+                text = title
+                textSize = 10.5f
+                setTextColor(UiTheme.TEXT_MUTED)
+                maxLines = 1
+                layoutParams = LinearLayout.LayoutParams(UiTheme.dp(66, density), LinearLayout.LayoutParams.WRAP_CONTENT)
+            })
+            row.addView(makeStepSmallBtn("-200", density) { onUpdate(currentMs - 200L) })
+            row.addView(TextView(this).apply {
+                text = "$currentMs ms"
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(UiTheme.TEXT_PRIMARY)
+                gravity = Gravity.CENTER
+                maxLines = 1
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(makeStepSmallBtn("+200", density) { onUpdate(currentMs + 200L) })
+            card.addView(row)
+        }
+
+        addMsAdjustRow("Vào đầu:", cfg.doorWalkToKeyMs) { next ->
+            domainFarmConfig = domainFarmConfig.copy(doorWalkToKeyMs = next).sanitized()
+            DomainFarmStore.save(this, domainFarmConfig)
+            rightContentContainer.post { rebuildRightContent(density) }
+        }
+        addMsAdjustRow("Đánh lại:", cfg.retryWalkToKeyMs) { next ->
+            domainFarmConfig = domainFarmConfig.copy(retryWalkToKeyMs = next).sanitized()
+            DomainFarmStore.save(this, domainFarmConfig)
+            rightContentContainer.post { rebuildRightContent(density) }
+        }
+
+        val testRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = UiTheme.dp(6, density) }
+        }
+        testRow.addView(makeMiniBtn("Căn Tâm Joystick", density, endMarginDp = 4) {
+            openMarkerOverlay(editable = true)
+        })
+        testRow.addView(makeMiniBtn("Test chạy tới chìa", density, endMarginDp = 0, accent = true) {
+            testWalkToKeyOnce()
+        })
+        card.addView(testRow)
+
+        val claimRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = if (cfg.claimMode != DomainClaimMode.MANUAL) UiTheme.dp(5, density) else 0 }
+        }
+        DomainClaimMode.entries.forEachIndexed { idx, mode ->
+            claimRow.addView(
+                makeChip(
+                    label = mode.shortLabel,
+                    selected = cfg.claimMode == mode,
+                    density = density,
+                    endMarginDp = if (idx < DomainClaimMode.entries.lastIndex) 4 else 0
+                ) {
+                    domainFarmConfig = domainFarmConfig.copy(claimMode = mode).sanitized()
+                    DomainFarmStore.save(this, domainFarmConfig)
+                    if (mode == DomainClaimMode.CONDENSED_40 && session.resinBudgetConfig.costMode != ResinCostMode.CONDENSED_40) {
+                        session.resinBudgetConfig = session.resinBudgetConfig.copy(costMode = ResinCostMode.CONDENSED_40)
+                        saveSafetyAndResinPrefs()
+                    } else if (mode == DomainClaimMode.ORIGINAL_20 && session.resinBudgetConfig.costMode != ResinCostMode.ORIGINAL_20) {
+                        session.resinBudgetConfig = session.resinBudgetConfig.copy(costMode = ResinCostMode.ORIGINAL_20)
+                        saveSafetyAndResinPrefs()
+                    }
+                    rightContentContainer.post { rebuildRightContent(density) }
+                }
+            )
+        }
+        card.addView(claimRow)
+
+        if (cfg.claimMode != DomainClaimMode.MANUAL) {
+            val rotCountRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = UiTheme.dp(4, density) }
+            }
+            rotCountRow.addView(TextView(this).apply {
+                text = "Combo/trận:"
+                textSize = 10.5f
+                setTextColor(UiTheme.TEXT_MUTED)
+                layoutParams = LinearLayout.LayoutParams(UiTheme.dp(66, density), LinearLayout.LayoutParams.WRAP_CONTENT)
+            })
+            rotCountRow.addView(makeStepSmallBtn("-1", density) {
+                domainFarmConfig = domainFarmConfig.copy(
+                    combatRotationsPerRun = cfg.combatRotationsPerRun - 1
+                ).sanitized()
+                DomainFarmStore.save(this, domainFarmConfig)
+                rightContentContainer.post { rebuildRightContent(density) }
+            })
+            rotCountRow.addView(TextView(this).apply {
+                text = "${cfg.combatRotationsPerRun} vòng"
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(UiTheme.TEXT_PRIMARY)
+                gravity = Gravity.CENTER
+                maxLines = 1
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            rotCountRow.addView(makeStepSmallBtn("+1", density) {
+                domainFarmConfig = domainFarmConfig.copy(
+                    combatRotationsPerRun = cfg.combatRotationsPerRun + 1
+                ).sanitized()
+                DomainFarmStore.save(this, domainFarmConfig)
+                rightContentContainer.post { rebuildRightContent(density) }
+            })
+            card.addView(rotCountRow)
+
+            addMsAdjustRow("Tới Cây:", cfg.walkToTreeMs) { next ->
+                domainFarmConfig = domainFarmConfig.copy(walkToTreeMs = next).sanitized()
+                DomainFarmStore.save(this, domainFarmConfig)
+                rightContentContainer.post { rebuildRightContent(density) }
+            }
+        }
+
+        return card
     }
 
     private fun buildLiveQCalibrationCard(density: Float): LinearLayout {
@@ -3637,7 +4206,7 @@ class FloatingOverlayService : Service() {
             }
             val paramHint = when (step.kind) {
                 RotationActionKind.ATTACK_N -> "Số đòn:"
-                RotationActionKind.HOLD_E -> "Giữ nút:"
+                RotationActionKind.HOLD_E, RotationActionKind.HOLD_ATTACK -> "Giữ nút:"
                 RotationActionKind.WAIT -> "Đợi:"
                 else -> "Chờ sau:"
             }
@@ -4044,6 +4613,7 @@ class FloatingOverlayService : Service() {
     }
 
     private fun publishLiveStats() {
+        val resinRuns = session.domainClaimCountOverride ?: session.loopCount
         LiveSessionStatsHolder.update(
             SessionLiveSnapshot(
                 state = session.state,
@@ -4055,7 +4625,8 @@ class FloatingOverlayService : Service() {
                 burstCheckReady = session.burstCheckReady,
                 resinBudget = session.resinBudgetConfig,
                 batteryReading = thermalWatchdog.latestReading,
-                thermalState = thermalWatchdog.state
+                thermalState = thermalWatchdog.state,
+                resinClaimsCompleted = resinRuns
             )
         )
     }
@@ -4072,8 +4643,9 @@ class FloatingOverlayService : Service() {
         val qPart = if (session.burstCheckTotal > 0) {
             " • Q:${session.burstRecognitionRatePercent()}%"
         } else ""
+        val resinRuns = session.domainClaimCountOverride ?: session.loopCount
         val resinPart = if (session.resinBudgetConfig.enabled) {
-            " • Nhựa:${session.resinBudgetConfig.remainingResin(session.loopCount)}"
+            " • Nhựa:${session.resinBudgetConfig.remainingResin(resinRuns)}"
         } else ""
         val batPart = thermalWatchdog.latestReading?.let { " • ${it.shortLabel()}" } ?: ""
         panelStatsText.text = "$stateLabel • Lượt:${session.loopCount} • $elapsedStr$qPart$resinPart$batPart"

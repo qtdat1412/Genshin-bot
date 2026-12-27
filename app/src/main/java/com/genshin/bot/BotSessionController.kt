@@ -53,6 +53,8 @@ class BotSessionController(
 
     var autoStopConfig: AutoStopConfig = AutoStopConfig()
     var resinBudgetConfig: ResinBudgetConfig = ResinBudgetConfig.DEFAULT
+    /** Khi bật tự nhận thưởng Bí cảnh, đếm lượt Nhựa theo số lần mở Cây Cổ Thụ thực tế thay vì số vòng combo. */
+    var domainClaimCountOverride: Int? = null
 
     private var startedAtMs: Long = 0L
     private var pausedAtMs: Long = 0L
@@ -77,6 +79,7 @@ class BotSessionController(
         burstCheckTotal = 0
         burstCheckValid = 0
         burstCheckReady = 0
+        domainClaimCountOverride = null
         startedAtMs = nowMs
         pausedAtMs = 0L
         accumulatedActiveMs = 0L
@@ -159,7 +162,8 @@ class BotSessionController(
 
     fun checkAutoStop(nowMs: Long): String? {
         if (state != BotRunState.RUNNING) return null
-        val resinReason = resinBudgetConfig.checkResinStop(loopCount)
+        val resinRuns = domainClaimCountOverride ?: loopCount
+        val resinReason = resinBudgetConfig.checkResinStop(resinRuns)
         if (resinReason != null) {
             return resinReason
         }

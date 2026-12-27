@@ -60,7 +60,8 @@ data class SessionLiveSnapshot(
     val burstCheckReady: Int = 0,
     val resinBudget: ResinBudgetConfig = ResinBudgetConfig.DEFAULT,
     val batteryReading: BatteryReading? = null,
-    val thermalState: ThermalGuardState = ThermalGuardState.NORMAL
+    val thermalState: ThermalGuardState = ThermalGuardState.NORMAL,
+    val resinClaimsCompleted: Int = completedLoops
 ) {
     val burstRecognitionRatePct: Int
         get() = if (burstCheckTotal <= 0) 0 else ((burstCheckValid * 100) / burstCheckTotal).coerceIn(0, 100)
@@ -69,7 +70,7 @@ data class SessionLiveSnapshot(
         val elapsedStr = BotSessionController.formatDuration(elapsedMs)
         val qPart = if (burstCheckTotal > 0) " • Soi Q: $burstRecognitionRatePct% ($burstCheckReady/$burstCheckTotal)" else ""
         val resinPart = if (resinBudget.enabled) {
-            " • Nhựa còn: ${resinBudget.remainingResin(completedLoops)} (${resinBudget.remainingRuns(completedLoops)} lượt)"
+            " • Nhựa còn: ${resinBudget.remainingResin(resinClaimsCompleted)} (${resinBudget.remainingRuns(resinClaimsCompleted)} lượt)"
         } else {
             ""
         }

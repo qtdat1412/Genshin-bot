@@ -111,8 +111,8 @@ class ComboInterruptionStressTest {
 
         assertEquals(totalSteps, executedNames.size)
         assertEquals(ResinDomainConfig.getCombo(ResinTeam.MAVUIKA).map { it.name }, executedNames)
-        // Exact party rotation preserved across Pause/Resume: #1 -> #2 -> #4 -> #3 -> #1
-        assertEquals(listOf(1, 2, 4, 3, 1), visitedChars)
+        // Exact party rotation preserved across Pause/Resume: #1 -> #2 -> #3 -> #4 -> #1
+        assertEquals(listOf(1, 2, 3, 4, 1), visitedChars)
         assertEquals(0, engine.currentStepIndex)
     }
 
@@ -148,7 +148,7 @@ class ComboInterruptionStressTest {
         assertTrue(loop2.isResumingMidLoop)
         assertEquals(5, loop2.stepIndex)
 
-        // Execute 8 more steps (through Aino Q, Sucrose E, Về Flins, Flins E1/E2/Q1, Flins đánh 1)
+        // Execute 8 more steps (through Sucrose E/Q, Về Flins, Flins E1, Flins N1..N3)
         repeat(8) {
             val disp = engine.nextAction(token2, now, accessibilityAvailable = true) as StepDispatchDecision.Execute
             if (disp.action.button in setOf(BotButton.SLOT_1, BotButton.SLOT_2, BotButton.SLOT_3)) {
@@ -159,7 +159,7 @@ class ComboInterruptionStressTest {
             engine.onStepFinished(token2, GestureOutcome.COMPLETED, 75L, 75L, disp.action.delayMs, now)
         }
         assertEquals(13, engine.currentStepIndex)
-        assertEquals(listOf(1, 2, 4, 3, 1), visited)
+        assertEquals(listOf(1, 2, 3, 4, 1), visited)
 
         // Pause #2 -> then STOP while paused
         assertTrue(engine.pause(now))
@@ -172,13 +172,13 @@ class ComboInterruptionStressTest {
         assertEquals(ResumeDecision.NotPaused, engine.resume(now + 300L, accessibilityAvailable = true))
         assertEquals(StepDispatchDecision.Ignored, engine.nextAction(token2, now + 300L, accessibilityAvailable = true))
 
-        // Fresh start begins cleanly from step 0 (Sang Ineffa)
+        // Fresh start begins cleanly from step 0 (Sang Aino)
         val token3 = engine.startCombo(ResinTeam.FLINS, now + 1_000L)
         val freshLoop = engine.beginLoop(token3, now + 1_000L, accessibilityAvailable = true) as LoopStartDecision.Proceed
         assertFalse(freshLoop.isResumingMidLoop)
         assertEquals(0, freshLoop.stepIndex)
         val firstAction = engine.nextAction(token3, now + 1_000L, accessibilityAvailable = true) as StepDispatchDecision.Execute
-        assertEquals("Sang Ineffa", firstAction.action.name)
+        assertEquals("Sang Aino", firstAction.action.name)
     }
 
     @Test

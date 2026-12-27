@@ -18,7 +18,7 @@
 }
 -keep enum com.genshin.bot.** { *; }
 
-# Keep configuration, backup, catalog, custom rotation, live Q, multi-tap, and runtime state models
+# Keep configuration, backup, catalog, custom rotation, live Q, multi-tap, domain claim, and runtime models
 -keep class com.genshin.bot.AutoStopConfig { *; }
 -keep class com.genshin.bot.BatteryReading { *; }
 -keep class com.genshin.bot.BotConfigSnapshot { *; }
@@ -27,8 +27,11 @@
 -keep class com.genshin.bot.BurstThresholds { *; }
 -keep class com.genshin.bot.CatalogItem { *; }
 -keep class com.genshin.bot.CustomRotation { *; }
+-keep class com.genshin.bot.DomainFarmConfig { *; }
 -keep class com.genshin.bot.EmergencyKeyConfig { *; }
 -keep class com.genshin.bot.HumanizedInputConfig { *; }
+-keep class com.genshin.bot.JoystickHoldChunk { *; }
+-keep class com.genshin.bot.JoystickPushPlan { *; }
 -keep class com.genshin.bot.LearnedBurstSample { *; }
 -keep class com.genshin.bot.MultiTapConfig { *; }
 -keep class com.genshin.bot.OverlayGeometry { *; }
@@ -45,5 +48,6 @@
 -keep class com.genshin.bot.SessionLiveSnapshot { *; }
 -keep class com.genshin.bot.SmartSkipLootConfig { *; }
 -keep class com.genshin.bot.TapStep { *; }
+-keep class com.genshin.bot.TeamSlotMapping { *; }
 -keep class com.genshin.bot.ThermalBatteryConfig { *; }
 -keep class com.genshin.bot.WoodcuttingConfig { *; }

@@ -12,6 +12,8 @@ data class BotConfigSnapshot(
     val autoStop: AutoStopConfig = AutoStopConfig(),
     val buttons: Map<BotButton, Pair<Float, Float>> = BotButton.entries.associateWith { it.defaultX to it.defaultY },
     val dashCoord: Pair<Float, Float> = ButtonCoordsStore.DASH_DEFAULT_X to ButtonCoordsStore.DASH_DEFAULT_Y,
+    val extraButtons: Map<DomainExtraButton, Pair<Float, Float>> =
+        DomainExtraButton.entries.associateWith { it.defaultX to it.defaultY },
     val burstThresholds: BurstThresholds = BurstThresholds.DEFAULT,
     val humanizedInputEnabled: Boolean = true,
     val thermalBattery: ThermalBatteryConfig = ThermalBatteryConfig.DEFAULT,
@@ -20,7 +22,8 @@ data class BotConfigSnapshot(
     val customRotations: List<CustomRotation> = emptyList(),
     val learnedQSamples: List<LearnedBurstSample?> = List(4) { null },
     val smartSkipLoot: SmartSkipLootConfig = SmartSkipLootConfig(),
-    val multiTap: MultiTapConfig = MultiTapConfig()
+    val multiTap: MultiTapConfig = MultiTapConfig(),
+    val domainFarm: DomainFarmConfig = DomainFarmConfig.DEFAULT
 )
 
 sealed class ConfigImportResult {
@@ -118,8 +121,8 @@ object BurstThresholdsStore {
 
 /**
  * Sao lưu & khôi phục toàn bộ cấu hình GenshinBot dưới dạng chuỗi JSON thuần Kotlin
- * (hỗ trợ 9 nút + Lướt, ngưỡng soi Q, mẫu màu Live Q NV1-NV4, Combo tùy biến, Smart Skip/Loot,
- * Multi-Tap, tự dừng, bảo vệ nhiệt/pin, Nhựa, thao tác tự nhiên và phím Vol-; tương thích ngược v1).
+ * (hỗ trợ 9 nút + Lướt + 3 nút Nhựa/Đánh lại, ngưỡng soi Q, mẫu màu Live Q NV1-NV4, Combo tùy biến,
+ * cấu hình Bí cảnh/ánh xạ ô 1-4, Smart Skip/Loot, Multi-Tap, tự dừng & bảo vệ; tương thích ngược v1).
  */
 object BotConfigBackup {
     const val CURRENT_SCHEMA_VERSION = 1
@@ -143,6 +146,7 @@ object BotConfigBackup {
             autoStop = overlayState.autoStopConfig,
             buttons = ButtonCoordsStore.getAll(context),
             dashCoord = ButtonCoordsStore.getDash(context),
+            extraButtons = ButtonCoordsStore.getAllExtras(context),
             burstThresholds = BurstThresholdsStore.get(context),
             humanizedInputEnabled = overlayState.humanizedInputEnabled,
             thermalBattery = overlayState.thermalBatteryConfig,
@@ -151,14 +155,17 @@ object BotConfigBackup {
             customRotations = rotations,
             learnedQSamples = List(4) { idx -> qSamples.getOrNull(idx) },
             smartSkipLoot = SmartSkipLootStore.load(context),
-            multiTap = MultiTapStore.load(context)
+            multiTap = MultiTapStore.load(context),
+            domainFarm = DomainFarmStore.load(context)
         )
     }
 
     fun applyToContext(context: Context, snapshot: BotConfigSnapshot) {
         ButtonCoordsStore.saveAll(context, snapshot.buttons)
         ButtonCoordsStore.setDash(context, snapshot.dashCoord.first, snapshot.dashCoord.second)
+        ButtonCoordsStore.saveAllExtras(context, snapshot.extraButtons)
         BurstThresholdsStore.save(context, snapshot.burstThresholds)
+        DomainFarmStore.save(context, snapshot.domainFarm)
 
         val cleanRotations = snapshot.customRotations
             .take(CustomRotationStore.MAX_ROTATIONS)
@@ -243,6 +250,10 @@ object BotConfigBackup {
             ButtonCoordsStore.DASH_DEFAULT_X,
             ButtonCoordsStore.DASH_DEFAULT_Y
         )
+        val cleanExtras = DomainExtraButton.entries.associateWith { btn ->
+            val raw = snapshot.extraButtons[btn] ?: (btn.defaultX to btn.defaultY)
+            ButtonCoordsStore.normalizeCoord(raw.first, raw.second, btn.defaultX, btn.defaultY)
+        }
         val cleanThresholds = BurstThresholdsStore.sanitize(snapshot.burstThresholds)
         val cleanAlpha = snapshot.panelAlpha.coerceIn(
             OverlayPrefsState.MIN_PANEL_ALPHA,
@@ -267,6 +278,7 @@ object BotConfigBackup {
         )
         val cleanMultiTap = snapshot.multiTap.normalized()
         val cleanMultiPts = cleanMultiTap.normalizedPoints()
+        val cleanDomain = snapshot.domainFarm.sanitized()
 
         fun fmt(v: Float): String = String.format(Locale.US, "%.4f", v)
 
@@ -303,6 +315,24 @@ object BotConfigBackup {
             }
             appendLine("  },")
             appendLine("  \"dashCoord\": { \"x\": ${fmt(cleanDash.first)}, \"y\": ${fmt(cleanDash.second)} },")
+            appendLine("  \"extraButtons\": {")
+            DomainExtraButton.entries.forEachIndexed { idx, btn ->
+                val (x, y) = cleanExtras.getValue(btn)
+                val comma = if (idx < DomainExtraButton.entries.lastIndex) "," else ""
+                appendLine("    \"${btn.key}\": { \"x\": ${fmt(x)}, \"y\": ${fmt(y)} }$comma")
+            }
+            appendLine("  },")
+            appendLine("  \"domainFarm\": {")
+            appendLine("    \"doorWalkToKeyMs\": ${cleanDomain.doorWalkToKeyMs},")
+            appendLine("    \"retryWalkToKeyMs\": ${cleanDomain.retryWalkToKeyMs},")
+            appendLine("    \"walkToTreeMs\": ${cleanDomain.walkToTreeMs},")
+            appendLine("    \"claimMode\": \"${cleanDomain.claimMode.code}\",")
+            appendLine("    \"combatRotationsPerRun\": ${cleanDomain.combatRotationsPerRun},")
+            appendLine("    \"bypassBurstColorCheck\": ${cleanDomain.bypassBurstColorCheck},")
+            appendLine("    \"mavuikaSpinHoldMs\": ${cleanDomain.mavuikaSpinHoldMs},")
+            appendLine("    \"mavuikaSlotMapping\": \"${cleanDomain.mavuikaSlotMapping.encode()}\",")
+            appendLine("    \"flinsSlotMapping\": \"${cleanDomain.flinsSlotMapping.encode()}\"")
+            appendLine("  },")
             appendLine("  \"burstThresholds\": {")
             appendLine("    \"minColoredSat\": ${fmt(cleanThresholds.minColoredSat)},")
             appendLine("    \"minColoredVal\": ${fmt(cleanThresholds.minColoredVal)},")
@@ -388,6 +418,8 @@ object BotConfigBackup {
         val hasRecognizedSection = listOf(
             "buttons",
             "dashCoord",
+            "extraButtons",
+            "domainFarm",
             "burstThresholds",
             "selectedTeam",
             "selectedCustomRotationId",
@@ -459,7 +491,7 @@ object BotConfigBackup {
             }
         }
 
-        // 5. Parse 9 buttons (accepts both btn.key and btn.name for backward compatibility)
+        // 5. Parse 9 buttons (accepts both btn.key and btn.name; ignores legacy btn_slot_4 / SLOT_4 cleanly)
         val buttonsMap = mutableMapOf<BotButton, Pair<Float, Float>>()
         val buttonsRaw = root["buttons"]
         if (buttonsRaw == null) {
@@ -492,7 +524,7 @@ object BotConfigBackup {
             if (clampedCount > 0) warnings.add("Đã kẹp biên an toàn cho $clampedCount nút vượt khung")
         }
 
-        // 5b. Parse dashCoord (optional for backward compatibility — zero warning when omitted)
+        // 5b. Parse dashCoord (optional — zero warning when omitted)
         val dashCoord: Pair<Float, Float> = when (val dashRaw = root["dashCoord"]) {
             null -> ButtonCoordsStore.DASH_DEFAULT_X to ButtonCoordsStore.DASH_DEFAULT_Y
             is Map<*, *> -> {
@@ -503,6 +535,47 @@ object BotConfigBackup {
             else -> {
                 warnings.add("Trường dashCoord sai kiểu — giữ tọa độ Lướt mặc định")
                 ButtonCoordsStore.DASH_DEFAULT_X to ButtonCoordsStore.DASH_DEFAULT_Y
+            }
+        }
+
+        // 5c. Parse extraButtons (Condensed / Original / Continue Challenge; optional — zero warning when omitted)
+        val extraButtonsMap = mutableMapOf<DomainExtraButton, Pair<Float, Float>>()
+        when (val extraRaw = root["extraButtons"]) {
+            null -> DomainExtraButton.entries.forEach { extraButtonsMap[it] = it.defaultX to it.defaultY }
+            is Map<*, *> -> {
+                for (btn in DomainExtraButton.entries) {
+                    val entry = (extraRaw[btn.key] ?: extraRaw[btn.name]) as? Map<*, *>
+                    val rx = (entry?.get("x") as? Number)?.toFloat() ?: btn.defaultX
+                    val ry = (entry?.get("y") as? Number)?.toFloat() ?: btn.defaultY
+                    extraButtonsMap[btn] = ButtonCoordsStore.normalizeCoord(rx, ry, btn.defaultX, btn.defaultY)
+                }
+            }
+            else -> {
+                warnings.add("Trường extraButtons sai kiểu — dùng tọa độ nhận thưởng mặc định")
+                DomainExtraButton.entries.forEach { extraButtonsMap[it] = it.defaultX to it.defaultY }
+            }
+        }
+
+        // 5d. Parse domainFarm (optional — zero warning when omitted)
+        val domainFarm: DomainFarmConfig = when (val dfRaw = root["domainFarm"]) {
+            null -> DomainFarmConfig.DEFAULT
+            is Map<*, *> -> {
+                val def = DomainFarmConfig.DEFAULT
+                DomainFarmConfig(
+                    doorWalkToKeyMs = (dfRaw["doorWalkToKeyMs"] as? Number)?.toLong() ?: def.doorWalkToKeyMs,
+                    retryWalkToKeyMs = (dfRaw["retryWalkToKeyMs"] as? Number)?.toLong() ?: def.retryWalkToKeyMs,
+                    walkToTreeMs = (dfRaw["walkToTreeMs"] as? Number)?.toLong() ?: def.walkToTreeMs,
+                    claimMode = DomainClaimMode.fromCode(dfRaw["claimMode"] as? String),
+                    combatRotationsPerRun = (dfRaw["combatRotationsPerRun"] as? Number)?.toInt() ?: def.combatRotationsPerRun,
+                    bypassBurstColorCheck = (dfRaw["bypassBurstColorCheck"] as? Boolean) ?: def.bypassBurstColorCheck,
+                    mavuikaSpinHoldMs = (dfRaw["mavuikaSpinHoldMs"] as? Number)?.toLong() ?: def.mavuikaSpinHoldMs,
+                    mavuikaSlotMapping = TeamSlotMapping.decode(dfRaw["mavuikaSlotMapping"] as? String),
+                    flinsSlotMapping = TeamSlotMapping.decode(dfRaw["flinsSlotMapping"] as? String)
+                ).sanitized()
+            }
+            else -> {
+                warnings.add("Trường domainFarm sai kiểu — dùng mặc định Bí cảnh")
+                DomainFarmConfig.DEFAULT
             }
         }
 
@@ -735,6 +808,7 @@ object BotConfigBackup {
                 autoStop = autoStop,
                 buttons = buttonsMap,
                 dashCoord = dashCoord,
+                extraButtons = extraButtonsMap,
                 burstThresholds = thresholds,
                 humanizedInputEnabled = humanizedInputEnabled,
                 thermalBattery = thermalBattery,
@@ -743,7 +817,8 @@ object BotConfigBackup {
                 customRotations = customRotations,
                 learnedQSamples = learnedQSamples,
                 smartSkipLoot = smartSkipLoot,
-                multiTap = multiTap
+                multiTap = multiTap,
+                domainFarm = domainFarm
             ),
             warnings = warnings
         )

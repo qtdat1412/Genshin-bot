@@ -40,19 +40,130 @@ data class HumanizedInputConfig(
     }
 }
 
+/** Một nhịp giữ vi chuyển động 1-2px tại đỉnh Joystick để Android/HyperOS không cắt cử chỉ giữ. */
+data class JoystickHoldChunk(
+    val fromX: Float,
+    val fromY: Float,
+    val toX: Float,
+    val toY: Float,
+    val durationMs: Long,
+    val willContinue: Boolean
+)
+
 /**
- * Bộ tạo thao tác tự nhiên (Humanized Input) thuần Kotlin, hỗ trợ truyền Random(seed) để test xác định:
- * - Lệch tâm nút trong vòng an toàn (±6–12px) có kẹp biên màn hình
- * - Lệch thời lượng giữ/delay ngẫu nhiên (±5%–12%)
- * - Đường vuốt joystick mượt nhiều điểm trung gian theo cung cong nhẹ thay vì đường thẳng cứng
+ * Kế hoạch cử chỉ đẩy Joystick 2 pha chuẩn cho Genshin Mobile (Android / HyperOS):
+ * - Pha 1: vuốt thẳng đứng đúng 120ms từ tâm Joystick (centerX, centerY) lên đỉnh (centerX, apexY).
+ * - Pha 2: giữ liên tục tại đỉnh kèm vi chuyển động 1-2px trong suốt holdDurationMs.
+ * TUYỆT ĐỐI không áp dụng HumanizedInput lên tọa độ hay thời lượng Joystick.
+ */
+data class JoystickPushPlan(
+    val centerX: Float,
+    val centerY: Float,
+    val apexX: Float,
+    val apexY: Float,
+    val altApexY: Float,
+    val swipeDurationMs: Long,
+    val totalHoldDurationMs: Long,
+    val holdChunks: List<JoystickHoldChunk>
+)
+
+object JoystickGesturePlanner {
+    const val DEFAULT_SWIPE_MS = 120L
+    const val DEFAULT_HOLD_CHUNK_MS = 250L
+    const val MICRO_MOVE_PX = 1.5f
+    private const val MAX_HOLD_MS = 60_000L
+
+    fun buildPushPlan(
+        centerXPct: Float,
+        centerYPct: Float,
+        apexYPct: Float,
+        screenWidth: Int,
+        screenHeight: Int,
+        holdDurationMs: Long,
+        swipeDurationMs: Long = DEFAULT_SWIPE_MS,
+        chunkMs: Long = DEFAULT_HOLD_CHUNK_MS
+    ): JoystickPushPlan {
+        val safeW = screenWidth.coerceAtLeast(10)
+        val safeH = screenHeight.coerceAtLeast(10)
+        val maxY = (safeH - 2).coerceAtLeast(2).toFloat()
+
+        // Tọa độ tuyệt đối từ tâm Joystick, jitterX = 0, jitterY = 0 (không qua HumanizedInput).
+        val (cx, cy) = ButtonCoordsStore.toScreenPixel(
+            xPct = centerXPct,
+            yPct = centerYPct,
+            screenWidth = safeW,
+            screenHeight = safeH,
+            jitterX = 0,
+            jitterY = 0,
+            fallbackX = BotButton.JOYSTICK.defaultX,
+            fallbackY = BotButton.JOYSTICK.defaultY
+        )
+        val (_, rawApexY) = ButtonCoordsStore.toScreenPixel(
+            xPct = centerXPct,
+            yPct = apexYPct,
+            screenWidth = safeW,
+            screenHeight = safeH,
+            jitterX = 0,
+            jitterY = 0,
+            fallbackX = BotButton.JOYSTICK.defaultX,
+            fallbackY = (BotButton.JOYSTICK.defaultY - ResinDomainConfig.JOYSTICK_DRAG_UP_PCT).coerceAtLeast(0.05f)
+        )
+        // Đảm bảo điểm đỉnh luôn nằm phía trên tâm Joystick.
+        val apexY = minOf(rawApexY, (cy - 24f).coerceAtLeast(2f)).coerceIn(2f, maxY)
+        // Vi chuyển động 1.5px quanh điểm đỉnh để bộ lọc cảm ứng HyperOS luôn nhận sự kiện MOVE sống.
+        val altApexY = if (apexY - MICRO_MOVE_PX >= 1f) {
+            apexY - MICRO_MOVE_PX
+        } else {
+            (apexY + MICRO_MOVE_PX).coerceAtMost(maxY)
+        }
+
+        val safeSwipeMs = swipeDurationMs.coerceIn(60L, 400L)
+        val safeHoldMs = holdDurationMs.coerceIn(60L, MAX_HOLD_MS)
+        val safeChunkMs = chunkMs.coerceIn(80L, 600L)
+
+        val chunks = ArrayList<JoystickHoldChunk>()
+        var remaining = safeHoldMs
+        var atAlt = false
+        while (remaining > 0L) {
+            val step = if (remaining <= safeChunkMs + 30L) remaining else safeChunkMs
+            val nextRem = remaining - step
+            val fromY = if (atAlt) altApexY else apexY
+            val toY = if (atAlt) apexY else altApexY
+            chunks.add(
+                JoystickHoldChunk(
+                    fromX = cx,
+                    fromY = fromY,
+                    toX = cx,
+                    toY = toY,
+                    durationMs = step,
+                    willContinue = nextRem > 0L
+                )
+            )
+            atAlt = !atAlt
+            remaining = nextRem
+        }
+
+        return JoystickPushPlan(
+            centerX = cx,
+            centerY = cy,
+            apexX = cx,
+            apexY = apexY,
+            altApexY = altApexY,
+            swipeDurationMs = safeSwipeMs,
+            totalHoldDurationMs = safeHoldMs,
+            holdChunks = chunks
+        )
+    }
+}
+
+/**
+ * Bộ tạo thao tác tự nhiên (Humanized Input) cho các nút chạm kỹ năng / hội thoại:
+ * - Lệch tâm nút trong vòng an toàn có kẹp biên màn hình
+ * - Lệch thời lượng giữ/delay ngẫu nhiên
+ * Lưu ý: Cử chỉ đẩy giữ Joystick dùng [JoystickGesturePlanner] riêng và tắt hoàn toàn nhiễu này.
  */
 object HumanizedInputEngine {
 
-    /**
-     * Tính tọa độ pixel chạm/giữ quanh tâm nút. Khi bật humanized, cộng độ lệch ngẫu nhiên trong
-     * khoảng minOffsetPx..maxOffsetPx (giới hạn thêm bởi maxAllowedRadiusPx nếu nút nhỏ) và
-     * luôn kẹp chặt trong biên màn hình (1..width-2) x (1..height-2).
-     */
     fun computeTapPoint(
         xPct: Float,
         yPct: Float,
@@ -74,10 +185,6 @@ object HumanizedInputEngine {
         return ButtonCoordsStore.toScreenPixel(xPct, yPct, screenWidth, screenHeight, dx, dy)
     }
 
-    /**
-     * Áp dụng độ lệch thời lượng ngẫu nhiên trong khoảng ±(minTimingJitterPct..maxTimingJitterPct)
-     * (mặc định ±5%..12%). Khi tắt humanized, trả về chính xác baseMs (kẹp tối thiểu minMs).
-     */
     fun jitterDurationMs(
         baseMs: Long,
         minMs: Long = 50L,
@@ -99,10 +206,6 @@ object HumanizedInputEngine {
         return (clampedBase + delta).coerceIn(safeMin, safeMax)
     }
 
-    /**
-     * Tạo chuỗi điểm trung gian mượt cho đường vuốt joystick (quadratic Bézier cong nhẹ)
-     * thay vì đường thẳng tuyệt đối, mọi điểm đều được kẹp chặt trong biên màn hình.
-     */
     fun buildJoystickPathPoints(
         startXPct: Float,
         startYPct: Float,
@@ -149,7 +252,6 @@ object HumanizedInputEngine {
             return listOf(sx to sy, ex to ey)
         }
 
-        // Vector pháp tuyến tạo độ cong nhẹ 4%..10% chiều dài kéo (tối đa 24px)
         val nx = -dy / dist
         val ny = dx / dist
         val bowMagnitude = (dist * (0.04f + random.nextFloat() * 0.06f)).coerceIn(4f, 24f)
