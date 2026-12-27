@@ -10,10 +10,10 @@ enum class BotButton(
     val defaultY: Float,
     val badgeColorHex: String
 ) {
-    JOYSTICK("btn_joystick", "Cần đi", 0.165f, 0.755f, "#E11D48"),
+    JOYSTICK("btn_joystick", "Cần đi", 0.190f, 0.750f, "#E11D48"),
     ATTACK("btn_attack", "Đánh", 0.800f, 0.770f, "#DC2626"),
     SKILL_E("btn_skill_e", "E", 0.725f, 0.855f, "#2563EB"),
-    BURST_Q("btn_burst_q", "Q", 0.650f, 0.855f, "#D97706"),
+    BURST_Q("btn_burst_q", "Q", 0.655f, 0.865f, "#F59E0B"),
     INTERACT("btn_interact", "T.Tác", 0.730f, 0.520f, "#059669"),
     GADGET("btn_gadget", "Đ.Cụ", 0.330f, 0.890f, "#7C3AED"),
     SLOT_1("btn_slot_1", "Đổi 1", 0.890f, 0.250f, "#0891B2"),
@@ -30,9 +30,9 @@ enum class DomainExtraButton(
     val defaultY: Float,
     val badgeColorHex: String
 ) {
-    CONDENSED_RESIN("btn_condensed_resin", "N.CôĐặc", "Nút Nhựa Cô Đặc (40)", 0.380f, 0.720f, "#8B5CF6"),
-    ORIGINAL_RESIN("btn_original_resin", "N.Thường", "Nút Nhựa Nguyên Chất (20)", 0.620f, 0.720f, "#0284C7"),
-    CONTINUE_CHALLENGE("btn_continue_challenge", "ĐánhLại", "Nút Khiêu chiến lại", 0.640f, 0.880f, "#16A34A")
+    CONDENSED_RESIN("btn_condensed_resin", "N.CôĐặc", "Nút Nhựa Cô Đặc (40)", 0.660f, 0.585f, "#8B5CF6"),
+    ORIGINAL_RESIN("btn_original_resin", "N.Thường", "Nút Nhựa Nguyên Chất (20)", 0.660f, 0.450f, "#0284C7"),
+    CONTINUE_CHALLENGE("btn_continue_challenge", "ĐánhLại", "Tiếp Tục Khiêu Chiến", 0.595f, 0.885f, "#16A34A")
 }
 
 enum class ScreenAspectPreset(val label: String) {
@@ -281,15 +281,15 @@ object ButtonCoordsStore {
                 BotButton.SLOT_3 to (0.895f to 0.450f)
             )
             ScreenAspectPreset.RATIO_20_9 -> mapOf(
-                BotButton.JOYSTICK to (0.170f to 0.755f),
-                BotButton.ATTACK to (0.795f to 0.770f),
-                BotButton.SKILL_E to (0.720f to 0.855f),
-                BotButton.BURST_Q to (0.645f to 0.855f),
-                BotButton.INTERACT to (0.725f to 0.520f),
-                BotButton.GADGET to (0.335f to 0.890f),
-                BotButton.SLOT_1 to (0.885f to 0.250f),
-                BotButton.SLOT_2 to (0.885f to 0.350f),
-                BotButton.SLOT_3 to (0.885f to 0.450f)
+                BotButton.JOYSTICK to (0.190f to 0.750f),
+                BotButton.ATTACK to (0.800f to 0.770f),
+                BotButton.SKILL_E to (0.725f to 0.855f),
+                BotButton.BURST_Q to (0.655f to 0.865f),
+                BotButton.INTERACT to (0.730f to 0.520f),
+                BotButton.GADGET to (0.330f to 0.890f),
+                BotButton.SLOT_1 to (0.890f to 0.250f),
+                BotButton.SLOT_2 to (0.890f to 0.350f),
+                BotButton.SLOT_3 to (0.890f to 0.450f)
             )
         }
         return BotButton.entries.associateWith { btn ->
@@ -298,21 +298,50 @@ object ButtonCoordsStore {
         }
     }
 
+    fun standard20x9Coords(): Map<BotButton, Pair<Float, Float>> =
+        presetCoords(ScreenAspectPreset.RATIO_20_9)
+
+    fun standard20x9ExtraCoords(): Map<DomainExtraButton, Pair<Float, Float>> =
+        DomainExtraButton.entries.associateWith { eb ->
+            normalizeCoord(eb.defaultX, eb.defaultY, eb.defaultX, eb.defaultY)
+        }
+
     fun applyPreset(context: Context, preset: ScreenAspectPreset): Map<BotButton, Pair<Float, Float>> {
         val coords = presetCoords(preset)
         saveAll(context, coords)
         return coords
     }
 
-    fun resetAll(context: Context) {
-        cachedCoords = BotButton.entries.associateWith { btn -> btn.defaultX to btn.defaultY }
-        cachedDash = DASH_DEFAULT_X to DASH_DEFAULT_Y
-        cachedExtras = DomainExtraButton.entries.associateWith { btn -> btn.defaultX to btn.defaultY }
-        runCatching {
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .clear()
-                .apply()
+    /** Ghi đè sạch mọi tọa độ cũ trong SharedPreferences bằng bộ tọa độ chuẩn 20:9 mới (không cần xóa data app). */
+    fun writeStandard20x9To(editor: SharedPreferences.Editor) {
+        val buttons = standard20x9Coords()
+        val extras = standard20x9ExtraCoords()
+        editor.clear()
+        buttons.forEach { (btn, pair) ->
+            editor.putFloat("${btn.key}_x", pair.first)
+            editor.putFloat("${btn.key}_y", pair.second)
         }
+        editor.putFloat("${DASH_KEY}_x", DASH_DEFAULT_X)
+        editor.putFloat("${DASH_KEY}_y", DASH_DEFAULT_Y)
+        extras.forEach { (eb, pair) ->
+            editor.putFloat("${eb.key}_x", pair.first)
+            editor.putFloat("${eb.key}_y", pair.second)
+        }
+        editor.apply()
+    }
+
+    fun resetToStandard20x9(context: Context) {
+        cachedCoords = standard20x9Coords()
+        cachedDash = DASH_DEFAULT_X to DASH_DEFAULT_Y
+        cachedExtras = standard20x9ExtraCoords()
+        runCatching {
+            writeStandard20x9To(
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            )
+        }
+    }
+
+    fun resetAll(context: Context) {
+        resetToStandard20x9(context)
     }
 }

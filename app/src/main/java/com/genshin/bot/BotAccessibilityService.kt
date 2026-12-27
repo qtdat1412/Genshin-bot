@@ -208,11 +208,13 @@ class BotAccessibilityService : AccessibilityService() {
         )
         onPlanReady?.invoke(plan)
 
+        val strokes = buildVerticalJoystickStrokes(plan)
+
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             // shortcut: API 24-25 lacks continueStroke, falls back to single straight swipe.
             val fallbackPath = Path().apply {
-                moveTo(plan.centerX, plan.centerY)
-                lineTo(plan.apexX, plan.apexY)
+                moveTo(strokes.phase1StartX, strokes.phase1StartY)
+                lineTo(strokes.phase1EndX, strokes.phase1EndY)
             }
             val totalMs = (plan.swipeDurationMs + plan.totalHoldDurationMs).coerceIn(100L, MAX_STROKE_MS)
             val stroke = GestureDescription.StrokeDescription(fallbackPath, 0L, totalMs)
@@ -222,8 +224,8 @@ class BotAccessibilityService : AccessibilityService() {
         }
 
         val swipePath = Path().apply {
-            moveTo(plan.centerX, plan.centerY)
-            lineTo(plan.apexX, plan.apexY)
+            moveTo(strokes.phase1StartX, strokes.phase1StartY)
+            lineTo(strokes.phase1EndX, strokes.phase1EndY)
         }
         val stroke1 = GestureDescription.StrokeDescription(
             swipePath,
@@ -245,8 +247,8 @@ class BotAccessibilityService : AccessibilityService() {
                 object : GestureResultCallback() {
                     override fun onCompleted(gestureDescription: GestureDescription?) {
                         val holdPath = Path().apply {
-                            moveTo(plan.apexX, plan.apexY)
-                            lineTo(plan.apexX, plan.altApexY)
+                            moveTo(strokes.phase2StartX, strokes.phase2StartY)
+                            lineTo(strokes.phase2EndX, strokes.phase2EndY)
                         }
                         val keepHolding = shouldContinue()
                         val phase2Duration = if (keepHolding) plan.totalHoldDurationMs else 20L
@@ -531,11 +533,37 @@ class BotAccessibilityService : AccessibilityService() {
         }
     }
 
+    data class JoystickVerticalStrokes(
+        val phase1StartX: Float,
+        val phase1StartY: Float,
+        val phase1EndX: Float,
+        val phase1EndY: Float,
+        val phase2StartX: Float,
+        val phase2StartY: Float,
+        val phase2EndX: Float,
+        val phase2EndY: Float
+    )
+
     companion object {
         private const val GESTURE_WATCHDOG_MARGIN_MS = 2_500L
         private const val RELEASE_RETRY_DELAY_MS = 90L
         private const val MAX_STROKE_MS = 60_000L
         private const val HOLD_CHUNK_MS = 650L
+
+        /** Khóa cứng trục X tuyệt đối (x_end == x_start == centerX) cho cả 2 pha continueStroke của Joystick. */
+        fun buildVerticalJoystickStrokes(plan: JoystickPushPlan): JoystickVerticalStrokes {
+            val fixedX = plan.centerX
+            return JoystickVerticalStrokes(
+                phase1StartX = fixedX,
+                phase1StartY = plan.centerY,
+                phase1EndX = fixedX,
+                phase1EndY = plan.apexY,
+                phase2StartX = fixedX,
+                phase2StartY = plan.apexY,
+                phase2EndX = fixedX,
+                phase2EndY = plan.altApexY
+            )
+        }
 
         @Volatile
         var instance: BotAccessibilityService? = null

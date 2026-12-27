@@ -262,16 +262,49 @@ class ComboExecutionEngine(
             MobilePartySlotMapper.isSwitchButton(it.button)
         } == true
         return when {
-            MobilePartySlotMapper.isSwitchButton(step.button) -> ResinDomainConfig.MIN_POST_SWITCH_DELAY_MS
+            MobilePartySlotMapper.isSwitchButton(step.button) -> ResinDomainConfig.SWITCH_DELAY_MS
             step.button == BotButton.BURST_Q || step.type == ResinActionType.CHECK_BURST_Q -> {
                 if (step.isQuickBurst && !nextIsSwitch) {
-                    ResinDomainConfig.QUICK_BURST_WAIT_MS
+                    ResinDomainConfig.QUICK_BURST_LOCK_MS
                 } else {
-                    ResinDomainConfig.FULL_BURST_WAIT_MS
+                    ResinDomainConfig.FULL_BURST_LOCK_MS
                 }
             }
             else -> FrameDropGuard.MIN_STEP_DELAY_MS
         }
+    }
+
+    /**
+     * Định dạng dòng mini-log rõ ràng cho bước đang thực thi:
+     * - Bước đổi nhân vật: `[Slot 1->4 | UI_3] Aino: E -> E -> Q`
+     * - Bước kỹ năng đứng sân: `[Slot 4] Aino Q (theo nhịp 2100ms)`
+     */
+    fun formatStepExecutionLog(
+        stepIndex: Int,
+        action: ResinAction,
+        suffix: String? = null
+    ): String {
+        if (MobilePartySlotMapper.isSwitchButton(action.button)) {
+            val fromSlot = activeSlot
+            val toSlot = if (action.slot in 1..4) {
+                action.slot
+            } else {
+                MobilePartySlotMapper.nextActiveSlot(fromSlot, action.button)
+            }
+            val upcoming = ArrayList<ResinAction>(16)
+            var idx = stepIndex + 1
+            while (idx < steps.size && !MobilePartySlotMapper.isSwitchButton(steps[idx].button)) {
+                upcoming += steps[idx]
+                idx++
+            }
+            val charName = action.actorName.ifBlank {
+                action.name.removePrefix("Sang ").removePrefix("Về ").trim()
+            }
+            return formatSwitchLogLine(fromSlot, toSlot, action.button, charName, upcoming)
+        }
+        val slotNum = if (action.slot in 1..4) action.slot else activeSlot
+        val tail = if (suffix.isNullOrBlank()) "" else " $suffix"
+        return "[Slot $slotNum] ${action.name}$tail"
     }
 
     fun onStepFinished(
@@ -415,5 +448,58 @@ class ComboExecutionEngine(
         if (!session.isPaused || !pausedByAccessibilityLoss) return false
         session.appendLog("Trợ năng đã bật lại — bấm Tiếp tục")
         return true
+    }
+
+    companion object {
+        private fun inferShortToken(step: ResinAction): String {
+            if (step.shortToken.isNotBlank()) return step.shortToken
+            return when {
+                step.type == ResinActionType.WAIT -> "Wait"
+                step.type == ResinActionType.DASH -> "Dash"
+                step.type == ResinActionType.HOLD && step.button == BotButton.ATTACK -> "CA"
+                step.type == ResinActionType.HOLD && step.button == BotButton.SKILL_E -> "HoldE"
+                step.button == BotButton.SKILL_E -> "E"
+                step.button == BotButton.BURST_Q && step.isQuickBurst -> "Mini-Q"
+                step.button == BotButton.BURST_Q -> "Q"
+                step.button == BotButton.ATTACK -> "NA"
+                else -> step.button.shortLabel
+            }
+        }
+
+        fun summarizeActionTokens(actions: List<ResinAction>): String {
+            if (actions.isEmpty()) return ""
+            val rawTokens = actions.map { inferShortToken(it) }
+            val grouped = ArrayList<String>(rawTokens.size)
+            var i = 0
+            while (i < rawTokens.size) {
+                val tok = rawTokens[i]
+                if (tok == "NA") {
+                    var count = 1
+                    while (i + count < rawTokens.size && rawTokens[i + count] == "NA") count++
+                    grouped += if (count == 1) "NA" else "${count}NA"
+                    i += count
+                } else {
+                    grouped += tok
+                    i++
+                }
+            }
+            return grouped.joinToString(" -> ")
+        }
+
+        fun formatSwitchLogLine(
+            fromSlot: Int,
+            toSlot: Int,
+            uiButton: BotButton,
+            charName: String,
+            upcomingActions: List<ResinAction>
+        ): String {
+            val uiTag = MobilePartySlotMapper.uiLabel(uiButton) ?: uiButton.shortLabel
+            val chain = summarizeActionTokens(upcomingActions)
+            return if (chain.isEmpty()) {
+                "[Slot $fromSlot->$toSlot | $uiTag] $charName"
+            } else {
+                "[Slot $fromSlot->$toSlot | $uiTag] $charName: $chain"
+            }
+        }
     }
 }

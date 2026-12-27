@@ -4,8 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 
 enum class ResinTeam(val displayName: String, val roleNames: List<String>) {
-    MAVUIKA("Mavuika", listOf("Mavuika", "Xilonen", "Citlali", "Bennett")),
-    FLINS("Flins", listOf("Flins", "Aino", "Ineffa", "Sucrose"))
+    MAVUIKA("Mavuika", listOf("Mavuika", "Xilonen", "Bennett", "Citlali")),
+    FLINS("Flins", listOf("Flins", "Ineffa", "Sucrose", "Aino"))
 }
 
 enum class ResinActionType {
@@ -62,6 +62,13 @@ object MobilePartySlotMapper {
 
     fun isSwitchButton(button: BotButton): Boolean =
         button == BotButton.SLOT_1 || button == BotButton.SLOT_2 || button == BotButton.SLOT_3
+
+    fun uiLabel(button: BotButton): String? = when (button) {
+        BotButton.SLOT_1 -> "UI_1"
+        BotButton.SLOT_2 -> "UI_2"
+        BotButton.SLOT_3 -> "UI_3"
+        else -> null
+    }
 
     fun nextActiveSlot(activeSlot: Int, button: BotButton): Int {
         val safeActive = activeSlot.coerceIn(1, 4)
@@ -144,7 +151,8 @@ data class DomainFarmConfig(
     val bypassBurstColorCheck: Boolean = true,
     val mavuikaSpinHoldMs: Long = ResinDomainConfig.DEFAULT_MAVUIKA_SPIN_HOLD_MS,
     val mavuikaSlotMapping: TeamSlotMapping = TeamSlotMapping.DEFAULT,
-    val flinsSlotMapping: TeamSlotMapping = TeamSlotMapping.DEFAULT
+    val flinsSlotMapping: TeamSlotMapping = TeamSlotMapping.DEFAULT,
+    val rewardAnimWaitMs: Long = ResinDomainConfig.REWARD_ANIM_WAIT_MS
 ) {
     fun sanitized(): DomainFarmConfig = DomainFarmConfig(
         autoDismissLeyLineDisorder = autoDismissLeyLineDisorder,
@@ -156,8 +164,13 @@ data class DomainFarmConfig(
         bypassBurstColorCheck = bypassBurstColorCheck,
         mavuikaSpinHoldMs = mavuikaSpinHoldMs.coerceIn(MIN_SPIN_HOLD_MS, MAX_SPIN_HOLD_MS),
         mavuikaSlotMapping = mavuikaSlotMapping.sanitized(),
-        flinsSlotMapping = flinsSlotMapping.sanitized()
+        flinsSlotMapping = flinsSlotMapping.sanitized(),
+        rewardAnimWaitMs = rewardAnimWaitMs.coerceIn(MIN_REWARD_WAIT_MS, MAX_REWARD_WAIT_MS)
     )
+
+    /** Khi người dùng chưa học bất kỳ mẫu màu Q nào, mặc định BẬT bỏ qua soi màu Q để không làm gãy combo. */
+    fun withDefaultBypassWhenUnlearned(hasAnyLearnedQSample: Boolean): DomainFarmConfig =
+        if (!hasAnyLearnedQSample && !bypassBurstColorCheck) copy(bypassBurstColorCheck = true) else this
 
     fun mappingFor(team: ResinTeam): TeamSlotMapping = when (team) {
         ResinTeam.MAVUIKA -> mavuikaSlotMapping.sanitized()
@@ -177,6 +190,8 @@ data class DomainFarmConfig(
         const val DEFAULT_ROTATIONS_PER_RUN = 2
         const val MIN_SPIN_HOLD_MS = 800L
         const val MAX_SPIN_HOLD_MS = 5_000L
+        const val MIN_REWARD_WAIT_MS = 800L
+        const val MAX_REWARD_WAIT_MS = 8_000L
         val DEFAULT = DomainFarmConfig()
     }
 }
@@ -184,15 +199,16 @@ data class DomainFarmConfig(
 object DomainFarmStore {
     const val PREFS_NAME = "genshin_bot_domain_farm"
     const val KEY_AUTO_DISMISS_LEY_LINE = "auto_dismiss_ley_line_disorder"
-    const val KEY_DOOR_WALK_MS = "door_walk_to_key_ms"
-    const val KEY_RETRY_WALK_MS = "retry_walk_to_key_ms"
+    const val KEY_DOOR_WALK_MS = "door_walk_to_key_ms_v2"
+    const val KEY_RETRY_WALK_MS = "retry_walk_to_key_ms_v2"
     const val KEY_TREE_WALK_MS = "walk_to_tree_ms"
     const val KEY_CLAIM_MODE = "domain_claim_mode"
     const val KEY_ROTATIONS_PER_RUN = "combat_rotations_per_run"
     const val KEY_BYPASS_BURST_CHECK = "bypass_burst_color_check"
     const val KEY_MAVUIKA_SPIN_MS = "mavuika_spin_hold_ms"
-    const val KEY_MAVUIKA_SLOTS = "mavuika_slot_mapping"
-    const val KEY_FLINS_SLOTS = "flins_slot_mapping"
+    const val KEY_MAVUIKA_SLOTS = "mavuika_slot_mapping_v2"
+    const val KEY_FLINS_SLOTS = "flins_slot_mapping_v2"
+    const val KEY_REWARD_ANIM_WAIT_MS = "reward_anim_wait_ms_v2"
 
     fun loadFrom(prefs: SharedPreferences): DomainFarmConfig {
         val d = DomainFarmConfig.DEFAULT
@@ -206,6 +222,7 @@ object DomainFarmStore {
         val spinMs = SafePrefs.getIntSafe(prefs, KEY_MAVUIKA_SPIN_MS, d.mavuikaSpinHoldMs.toInt()).toLong()
         val mavSlots = TeamSlotMapping.decode(SafePrefs.getStringSafe(prefs, KEY_MAVUIKA_SLOTS, null))
         val flinsSlots = TeamSlotMapping.decode(SafePrefs.getStringSafe(prefs, KEY_FLINS_SLOTS, null))
+        val rewardWaitMs = SafePrefs.getIntSafe(prefs, KEY_REWARD_ANIM_WAIT_MS, d.rewardAnimWaitMs.toInt()).toLong()
         return DomainFarmConfig(
             autoDismissLeyLineDisorder = autoDismiss,
             doorWalkToKeyMs = doorMs,
@@ -216,7 +233,8 @@ object DomainFarmStore {
             bypassBurstColorCheck = bypass,
             mavuikaSpinHoldMs = spinMs,
             mavuikaSlotMapping = mavSlots,
-            flinsSlotMapping = flinsSlots
+            flinsSlotMapping = flinsSlots,
+            rewardAnimWaitMs = rewardWaitMs
         ).sanitized()
     }
 
@@ -239,6 +257,7 @@ object DomainFarmStore {
                 .putInt(KEY_MAVUIKA_SPIN_MS, c.mavuikaSpinHoldMs.toInt())
                 .putString(KEY_MAVUIKA_SLOTS, c.mavuikaSlotMapping.encode())
                 .putString(KEY_FLINS_SLOTS, c.flinsSlotMapping.encode())
+                .putInt(KEY_REWARD_ANIM_WAIT_MS, c.rewardAnimWaitMs.toInt())
                 .apply()
         }
     }
@@ -315,7 +334,7 @@ object DomainClaimPlanner {
         list += DomainClaimStep.TapInteractTree(waitPopupMs = ResinDomainConfig.CLAIM_POPUP_WAIT_MS)
         list += DomainClaimStep.TapResinChoice(
             extraButton = resinBtn,
-            waitRewardAnimMs = ResinDomainConfig.REWARD_ANIM_WAIT_MS
+            waitRewardAnimMs = clean.rewardAnimWaitMs
         )
         if (continueNextRun) {
             list += DomainClaimStep.TapContinueChallenge(
@@ -338,8 +357,11 @@ data class ResinAction(
     val fallbackWaitMs: Long = 300L,
     /** Nhân vật đang đứng sân (1..4) khi thực hiện bước này; 0 = tự suy ra từ startActiveSlot. */
     val slot: Int = 0,
-    /** true = Q nhịp nhanh (~1000ms, VD Flins); false = Q hoạt ảnh dài (~2000ms). */
-    val isQuickBurst: Boolean = false
+    /** true = Q nhịp nhanh (~950ms, VD Mini-Burst Flins); false = Q hoạt ảnh dài (~2100ms). */
+    val isQuickBurst: Boolean = false,
+    /** Tên nhân vật & ký hiệu ngắn để ghi mini-log dạng [Slot 1->4 | UI_3] Aino: E -> E -> Q. */
+    val actorName: String = "",
+    val shortToken: String = ""
 )
 
 /** Một combo sẵn sàng chạy (preset hoặc tùy biến), đã gắn nhân vật cho từng bước. */
@@ -365,20 +387,23 @@ object ResinDomainConfig {
     const val DISMISS_POPUP_TAP_GAP_MS = 350L
     const val DISMISS_POPUP_AFTER_WAIT_MS = 450L
     const val JOYSTICK_DRAG_UP_PCT = 0.22f
-    const val DOOR_TO_KEY_MS = 4200L
-    const val RETRY_TO_KEY_MS = 1800L
+    const val DOOR_TO_KEY_MS = 2600L
+    const val RETRY_TO_KEY_MS = 1600L
     const val DEFAULT_WALK_TO_TREE_MS = 3200L
     const val AFTER_KEY_TAP_WAIT_MS = 950L
     const val CLAIM_POPUP_WAIT_MS = 1200L
-    const val REWARD_ANIM_WAIT_MS = 3800L
+    const val REWARD_ANIM_WAIT_MS = 2200L
     const val ARENA_RELOAD_WAIT_MS = 3500L
     const val LOOP_COOLDOWN_MS = 380L
 
-    // Hằng số chống khóa hoạt ảnh (Animation Lock)
-    const val MIN_POST_SWITCH_DELAY_MS = 420L
+    // Hằng số chống khóa hoạt ảnh (Animation Lock) thực chiến
+    const val SWITCH_DELAY_MS = 450L
+    const val MIN_POST_SWITCH_DELAY_MS = SWITCH_DELAY_MS
     const val DOUBLE_SKILL_E_GAP_MS = 450L
-    const val FULL_BURST_WAIT_MS = 2000L
-    const val QUICK_BURST_WAIT_MS = 1000L
+    const val FULL_BURST_LOCK_MS = 2100L
+    const val FULL_BURST_WAIT_MS = FULL_BURST_LOCK_MS
+    const val QUICK_BURST_LOCK_MS = 950L
+    const val QUICK_BURST_WAIT_MS = QUICK_BURST_LOCK_MS
     const val DEFAULT_MAVUIKA_SPIN_HOLD_MS = 2600L
 
     fun getNoticeForTeam(
@@ -481,143 +506,166 @@ object ResinDomainConfig {
             out += ResinAction(
                 name = label,
                 button = btn,
-                delayMs = MIN_POST_SWITCH_DELAY_MS,
-                slot = active
+                delayMs = SWITCH_DELAY_MS,
+                slot = active,
+                actorName = team.roleNames[roleIndex]
             )
         }
 
         when (team) {
-            // Mặc định: Ô1=Mavuika -> Ô2=Xilonen -> Ô3=Citlali -> Ô4=Bennett -> Ô1=Mavuika
+            // Mặc định Mavuika Melt: 1=Mavuika -> 2=Xilonen -> 3=Bennett -> 4=Citlali -> 1=Mavuika
+            // Citlali đi ngay sau Bennett để xóa ấn Hỏa 2U của Bennett và cấp ấn Băng tươi cho Mavuika Q + Trọng kích Tan Chảy.
             ResinTeam.MAVUIKA -> {
                 val safeSpinMs = mavuikaSpinHoldMs.coerceIn(
                     DomainFarmConfig.MIN_SPIN_HOLD_MS,
                     DomainFarmConfig.MAX_SPIN_HOLD_MS
                 )
-                // 1. Mavuika (đang đứng sân): chạm E
-                out += ResinAction("Mavuika E", BotButton.SKILL_E, 520L, slot = active)
+                // 1. Mavuika (đang đứng sân): chạm E dựng vòng Hỏa & tích Chiến Ý
+                out += ResinAction("Mavuika E", BotButton.SKILL_E, 520L, slot = active, actorName = "Mavuika", shortToken = "E")
 
-                // 2. Đổi Xilonen: chạm E -> Đánh thường x3
+                // 2. Đổi Xilonen: chạm E + 3NA kích hoạt Bức Tranh Dũng Sĩ & giảm kháng
                 switchToRole(1, "Sang Xilonen")
-                out += ResinAction("Xilonen E", BotButton.SKILL_E, 520L, slot = active)
-                out += ResinAction("Xilonen N1", BotButton.ATTACK, 320L, slot = active)
-                out += ResinAction("Xilonen N2", BotButton.ATTACK, 320L, slot = active)
-                out += ResinAction("Xilonen N3", BotButton.ATTACK, 360L, slot = active)
+                out += ResinAction("Xilonen E", BotButton.SKILL_E, 520L, slot = active, actorName = "Xilonen", shortToken = "E")
+                out += ResinAction("Xilonen N1", BotButton.ATTACK, 320L, slot = active, actorName = "Xilonen", shortToken = "NA")
+                out += ResinAction("Xilonen N2", BotButton.ATTACK, 320L, slot = active, actorName = "Xilonen", shortToken = "NA")
+                out += ResinAction("Xilonen N3", BotButton.ATTACK, 360L, slot = active, actorName = "Xilonen", shortToken = "NA")
 
-                // 3. Đổi Citlali: chạm E -> Q (full burst)
-                switchToRole(2, "Sang Citlali")
-                out += ResinAction("Citlali E", BotButton.SKILL_E, 580L, slot = active)
-                out += ResinAction(
-                    name = "Citlali Q",
-                    button = BotButton.BURST_Q,
-                    delayMs = FULL_BURST_WAIT_MS,
-                    type = ResinActionType.CHECK_BURST_Q,
-                    burstWaitMs = FULL_BURST_WAIT_MS,
-                    fallbackWaitMs = 280L,
-                    slot = active,
-                    isQuickBurst = false
-                )
-
-                // 4. Đổi Bennett: chạm Q (full burst)
-                switchToRole(3, "Sang Bennett")
+                // 3. Đổi Bennett: chạm E + Q buff ATK & nạp hạt Hỏa
+                switchToRole(2, "Sang Bennett")
+                out += ResinAction("Bennett E", BotButton.SKILL_E, 500L, slot = active, actorName = "Bennett", shortToken = "E")
                 out += ResinAction(
                     name = "Bennett Q",
                     button = BotButton.BURST_Q,
-                    delayMs = FULL_BURST_WAIT_MS,
+                    delayMs = FULL_BURST_LOCK_MS,
                     type = ResinActionType.CHECK_BURST_Q,
-                    burstWaitMs = FULL_BURST_WAIT_MS,
+                    burstWaitMs = FULL_BURST_LOCK_MS,
                     fallbackWaitMs = 280L,
                     slot = active,
-                    isQuickBurst = false
+                    isQuickBurst = false,
+                    actorName = "Bennett",
+                    shortToken = "Q"
                 )
 
-                // 5. Đổi Mavuika: chạm Q (full burst) -> Giữ trọng kích xoay 2 vòng
+                // 4. Đổi Citlali: chạm E + Q tạo khiên & áp ấn Băng đè lên Hỏa trước khi Mavuika ra sân
+                switchToRole(3, "Sang Citlali")
+                out += ResinAction("Citlali E", BotButton.SKILL_E, 580L, slot = active, actorName = "Citlali", shortToken = "E")
+                out += ResinAction(
+                    name = "Citlali Q",
+                    button = BotButton.BURST_Q,
+                    delayMs = FULL_BURST_LOCK_MS,
+                    type = ResinActionType.CHECK_BURST_Q,
+                    burstWaitMs = FULL_BURST_LOCK_MS,
+                    fallbackWaitMs = 280L,
+                    slot = active,
+                    isQuickBurst = false,
+                    actorName = "Citlali",
+                    shortToken = "Q"
+                )
+
+                // 5. Đổi về Mavuika: chạm Q nổ Tan Chảy Thuận + giữ Trọng kích xoay xe
                 switchToRole(0, "Về Mavuika")
                 out += ResinAction(
                     name = "Mavuika Q",
                     button = BotButton.BURST_Q,
-                    delayMs = FULL_BURST_WAIT_MS,
+                    delayMs = FULL_BURST_LOCK_MS,
                     type = ResinActionType.CHECK_BURST_Q,
-                    burstWaitMs = FULL_BURST_WAIT_MS,
+                    burstWaitMs = FULL_BURST_LOCK_MS,
                     fallbackWaitMs = 280L,
                     slot = active,
-                    isQuickBurst = false
+                    isQuickBurst = false,
+                    actorName = "Mavuika",
+                    shortToken = "Q"
                 )
                 out += ResinAction(
                     name = "Mavuika Trọng kích",
                     button = BotButton.ATTACK,
-                    delayMs = 320L,
+                    delayMs = 360L,
                     holdMs = safeSpinMs,
                     type = ResinActionType.HOLD,
-                    slot = active
+                    slot = active,
+                    actorName = "Mavuika",
+                    shortToken = "CA"
                 )
             }
 
-            // Mặc định: Ô1=Flins -> Ô2=Aino -> Ô3=Ineffa -> Ô4=Sucrose -> Ô1=Flins
+            // Mặc định Flins Lunar-Charged theo đội hình: 1=Flins, 2=Ineffa, 3=Sucrose, 4=Aino
+            // Thứ tự ra sân: Flins(1) -> Ineffa(2)[UI_1] -> Aino(4)[UI_3] -> Sucrose(3)[UI_3] -> Flins(1)[UI_1]
             ResinTeam.FLINS -> {
-                // 1. Flins đứng sân ban đầu -> đổi ngay sang Aino: chạm E -> chờ 450ms -> chạm E lần 2 -> Q (full burst)
-                switchToRole(1, "Sang Aino")
-                out += ResinAction("Aino E1", BotButton.SKILL_E, DOUBLE_SKILL_E_GAP_MS, slot = active)
-                out += ResinAction("Aino E2", BotButton.SKILL_E, 520L, slot = active)
+                // 1. Đổi sang Ineffa (roleIndex=1, mặc định Ô2): chạm E đặt triệu hồi Lôi & khiên
+                switchToRole(1, "Sang Ineffa")
+                out += ResinAction("Ineffa E", BotButton.SKILL_E, 580L, slot = active, actorName = "Ineffa", shortToken = "E")
+
+                // 2. Đổi sang Aino (roleIndex=3, mặc định Ô4): E -> E -> Q cấp Thủy diện rộng kích Nguyệt Điện Cảm
+                switchToRole(3, "Sang Aino")
+                out += ResinAction("Aino E1", BotButton.SKILL_E, DOUBLE_SKILL_E_GAP_MS, slot = active, actorName = "Aino", shortToken = "E")
+                out += ResinAction("Aino E2", BotButton.SKILL_E, 500L, slot = active, actorName = "Aino", shortToken = "E")
                 out += ResinAction(
                     name = "Aino Q",
                     button = BotButton.BURST_Q,
-                    delayMs = FULL_BURST_WAIT_MS,
+                    delayMs = FULL_BURST_LOCK_MS,
                     type = ResinActionType.CHECK_BURST_Q,
-                    burstWaitMs = FULL_BURST_WAIT_MS,
+                    burstWaitMs = FULL_BURST_LOCK_MS,
                     fallbackWaitMs = 280L,
                     slot = active,
-                    isQuickBurst = false
+                    isQuickBurst = false,
+                    actorName = "Aino",
+                    shortToken = "Q"
                 )
 
-                // 2. Đổi Ineffa: chạm E
-                switchToRole(2, "Sang Ineffa")
-                out += ResinAction("Ineffa E", BotButton.SKILL_E, 580L, slot = active)
-
-                // 3. Đổi Sucrose: chạm E (khuếch tán) -> Q (full burst)
-                switchToRole(3, "Sang Sucrose")
-                out += ResinAction("Sucrose E", BotButton.SKILL_E, 620L, slot = active)
+                // 3. Đổi sang Sucrose (roleIndex=2, mặc định Ô3): E + Q gom quái, giảm kháng Bóng Hình Màu Xanh & buff TTNT
+                switchToRole(2, "Sang Sucrose")
+                out += ResinAction("Sucrose E", BotButton.SKILL_E, 600L, slot = active, actorName = "Sucrose", shortToken = "E")
                 out += ResinAction(
                     name = "Sucrose Q",
                     button = BotButton.BURST_Q,
-                    delayMs = FULL_BURST_WAIT_MS,
+                    delayMs = FULL_BURST_LOCK_MS,
                     type = ResinActionType.CHECK_BURST_Q,
-                    burstWaitMs = FULL_BURST_WAIT_MS,
+                    burstWaitMs = FULL_BURST_LOCK_MS,
                     fallbackWaitMs = 280L,
                     slot = active,
-                    isQuickBurst = false
+                    isQuickBurst = false,
+                    actorName = "Sucrose",
+                    shortToken = "Q"
                 )
 
-                // 4. Đổi Flins: E -> Đánh thường x3 -> Q (quick) -> E -> Đánh thường x2 -> Q (quick) -> Đánh thường x2
+                // 4. Đổi về Flins (roleIndex=0, mặc định Ô1):
+                // E (vào trạng thái Manifest Flame) -> E1 (Spearstorm #1 mở khóa Mini-Q) + 2NA + Mini-Q1
+                // -> 6NA (đánh Lôi chờ hồi 6s CD Spearstorm) -> E2 (Spearstorm #2) + 2NA + Mini-Q2
                 switchToRole(0, "Về Flins")
-                out += ResinAction("Flins E1", BotButton.SKILL_E, DOUBLE_SKILL_E_GAP_MS, slot = active)
-                out += ResinAction("Flins N1", BotButton.ATTACK, 320L, slot = active)
-                out += ResinAction("Flins N2", BotButton.ATTACK, 320L, slot = active)
-                out += ResinAction("Flins N3", BotButton.ATTACK, 350L, slot = active)
+                out += ResinAction("Flins E (Trạng thái)", BotButton.SKILL_E, 500L, slot = active, actorName = "Flins", shortToken = "E")
+                out += ResinAction("Flins E1", BotButton.SKILL_E, 500L, slot = active, actorName = "Flins", shortToken = "E")
+                out += ResinAction("Flins N1", BotButton.ATTACK, 360L, slot = active, actorName = "Flins", shortToken = "NA")
+                out += ResinAction("Flins N2", BotButton.ATTACK, 360L, slot = active, actorName = "Flins", shortToken = "NA")
                 out += ResinAction(
                     name = "Flins Q1",
                     button = BotButton.BURST_Q,
-                    delayMs = QUICK_BURST_WAIT_MS,
+                    delayMs = QUICK_BURST_LOCK_MS,
                     type = ResinActionType.CHECK_BURST_Q,
-                    burstWaitMs = QUICK_BURST_WAIT_MS,
+                    burstWaitMs = QUICK_BURST_LOCK_MS,
                     fallbackWaitMs = 260L,
                     slot = active,
-                    isQuickBurst = true
+                    isQuickBurst = true,
+                    actorName = "Flins",
+                    shortToken = "Mini-Q"
                 )
-                out += ResinAction("Flins E2", BotButton.SKILL_E, DOUBLE_SKILL_E_GAP_MS, slot = active)
-                out += ResinAction("Flins N4", BotButton.ATTACK, 320L, slot = active)
-                out += ResinAction("Flins N5", BotButton.ATTACK, 350L, slot = active)
+                for (naIdx in 3..8) {
+                    out += ResinAction("Flins N$naIdx", BotButton.ATTACK, 540L, slot = active, actorName = "Flins", shortToken = "NA")
+                }
+                out += ResinAction("Flins E2", BotButton.SKILL_E, 500L, slot = active, actorName = "Flins", shortToken = "E")
+                out += ResinAction("Flins N9", BotButton.ATTACK, 360L, slot = active, actorName = "Flins", shortToken = "NA")
+                out += ResinAction("Flins N10", BotButton.ATTACK, 380L, slot = active, actorName = "Flins", shortToken = "NA")
                 out += ResinAction(
                     name = "Flins Q2",
                     button = BotButton.BURST_Q,
-                    delayMs = QUICK_BURST_WAIT_MS,
+                    delayMs = QUICK_BURST_LOCK_MS,
                     type = ResinActionType.CHECK_BURST_Q,
-                    burstWaitMs = QUICK_BURST_WAIT_MS,
+                    burstWaitMs = QUICK_BURST_LOCK_MS,
                     fallbackWaitMs = 260L,
                     slot = active,
-                    isQuickBurst = true
+                    isQuickBurst = true,
+                    actorName = "Flins",
+                    shortToken = "Mini-Q"
                 )
-                out += ResinAction("Flins N6", BotButton.ATTACK, 320L, slot = active)
-                out += ResinAction("Flins N7", BotButton.ATTACK, 360L, slot = active)
             }
         }
         return enforceAnimationLocks(out)

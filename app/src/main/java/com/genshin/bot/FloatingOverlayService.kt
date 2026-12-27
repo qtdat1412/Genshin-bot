@@ -778,12 +778,12 @@ class FloatingOverlayService : Service() {
 
                 when (step.type) {
                     ResinActionType.WAIT -> {
-                        logAndRefresh(step.name)
+                        logAndRefresh(comboEngine.formatStepExecutionLog(decision.stepIndex, step))
                         completeStep(GestureOutcome.COMPLETED, 0L, 0L, step.delayMs)
                     }
                     ResinActionType.DASH -> {
                         val (dx, dy) = ButtonCoordsStore.getDash(this)
-                        logAndRefresh(step.name)
+                        logAndRefresh(comboEngine.formatStepExecutionLog(decision.stepIndex, step))
                         service.tapPercent(dx, dy) { outcome, elapsedMs ->
                             completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.delayMs)
                         }
@@ -791,7 +791,7 @@ class FloatingOverlayService : Service() {
                     ResinActionType.HOLD -> {
                         val (xPct, yPct) = ButtonCoordsStore.get(this, step.button)
                         val safeHoldMs = step.holdMs.coerceAtLeast(200L)
-                        logAndRefresh("${step.name} (${safeHoldMs}ms)")
+                        logAndRefresh(comboEngine.formatStepExecutionLog(decision.stepIndex, step, "(${safeHoldMs}ms)"))
                         service.holdPercent(
                             xPct = xPct,
                             yPct = yPct,
@@ -804,7 +804,13 @@ class FloatingOverlayService : Service() {
                     ResinActionType.CHECK_BURST_Q -> {
                         val (xPct, yPct) = ButtonCoordsStore.get(this, step.button)
                         if (domainFarmConfig.bypassBurstColorCheck) {
-                            logAndRefresh("${step.name} (theo nhịp ${step.burstWaitMs}ms)")
+                            logAndRefresh(
+                                comboEngine.formatStepExecutionLog(
+                                    decision.stepIndex,
+                                    step,
+                                    "(theo nhịp ${step.burstWaitMs}ms)"
+                                )
+                            )
                             service.tapPercent(xPct, yPct) { outcome, elapsedMs ->
                                 completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.burstWaitMs)
                             }
@@ -815,20 +821,36 @@ class FloatingOverlayService : Service() {
                             when {
                                 burstStatus?.ready == true -> {
                                     val src = if (burstStatus.usedLearnedSample) "mẫu NV${step.slot}" else burstStatus.reason
-                                    logAndRefresh("${step.name}: Đầy ($src, S=${"%.2f".format(burstStatus.avgRingSat)})")
+                                    logAndRefresh(
+                                        comboEngine.formatStepExecutionLog(
+                                            decision.stepIndex,
+                                            step,
+                                            "Đầy ($src, S=${"%.2f".format(burstStatus.avgRingSat)})"
+                                        )
+                                    )
                                     service.tapPercent(xPct, yPct) { outcome, elapsedMs ->
                                         completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.burstWaitMs)
                                     }
                                 }
                                 burstStatus == null -> {
-                                    logAndRefresh("${step.name}: Bấm thẳng (Soi Q tắt)")
+                                    logAndRefresh(
+                                        comboEngine.formatStepExecutionLog(
+                                            decision.stepIndex,
+                                            step,
+                                            "Bấm thẳng (Soi Q tắt)"
+                                        )
+                                    )
                                     service.tapPercent(xPct, yPct) { outcome, elapsedMs ->
                                         completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.burstWaitMs)
                                     }
                                 }
                                 else -> {
                                     logAndRefresh(
-                                        "${step.name}: Chưa đầy (${burstStatus.reason}, S=${"%.2f".format(burstStatus.avgRingSat)} V=${"%.2f".format(burstStatus.avgRingVal)})"
+                                        comboEngine.formatStepExecutionLog(
+                                            decision.stepIndex,
+                                            step,
+                                            "Chưa đầy (${burstStatus.reason}, S=${"%.2f".format(burstStatus.avgRingSat)} V=${"%.2f".format(burstStatus.avgRingVal)})"
+                                        )
                                     )
                                     val (fx, fy) = ButtonCoordsStore.get(this, step.fallbackButton)
                                     service.tapPercent(fx, fy) { outcome, elapsedMs ->
@@ -840,7 +862,7 @@ class FloatingOverlayService : Service() {
                     }
                     ResinActionType.TAP -> {
                         val (xPct, yPct) = ButtonCoordsStore.get(this, step.button)
-                        logAndRefresh(step.name)
+                        logAndRefresh(comboEngine.formatStepExecutionLog(decision.stepIndex, step))
                         service.tapPercent(xPct, yPct) { outcome, elapsedMs ->
                             completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.delayMs)
                         }
@@ -1067,7 +1089,10 @@ class FloatingOverlayService : Service() {
         learnedQSamples = BurstSampleStore.load(this)
         smartSkipLootConfig = SmartSkipLootStore.load(this)
         multiTapConfig = MultiTapStore.load(this)
+        val hasLearnedQ = learnedQSamples.any { it != null }
         domainFarmConfig = DomainFarmStore.load(this)
+            .withDefaultBypassWhenUnlearned(hasLearnedQ)
+            .sanitized()
         syncAccessibilityRuntimeConfig()
     }
 
@@ -1344,8 +1369,10 @@ class FloatingOverlayService : Service() {
     private fun clearLearnedBurstSamples(density: Float) {
         learnedQSamples = arrayOfNulls(4)
         BurstSampleStore.clearAll(this)
-        logAndRefresh("Đã xóa mẫu Q đã học — về soi 7 hệ tự động")
-        Toast.makeText(this, "Đã về soi màu 7 nguyên tố tự động", Toast.LENGTH_SHORT).show()
+        domainFarmConfig = domainFarmConfig.withDefaultBypassWhenUnlearned(hasAnyLearnedQSample = false).sanitized()
+        DomainFarmStore.save(this, domainFarmConfig)
+        logAndRefresh("Đã xóa mẫu Q — tự bật Bỏ qua soi màu Q (bấm theo nhịp)")
+        Toast.makeText(this, "Đã xóa mẫu Q & bật lại Bỏ qua soi màu Q", Toast.LENGTH_SHORT).show()
         if (selectedSection == MacroSection.RESIN_FARM && ::rightContentContainer.isInitialized) {
             rebuildRightContent(density)
         }
@@ -1419,6 +1446,27 @@ class FloatingOverlayService : Service() {
         }
     }
 
+    private fun buildFullScreenCalibrationParams(): WindowManager.LayoutParams {
+        val (rw, rh) = getRealScreenSize()
+        return WindowManager.LayoutParams(
+            rw,
+            rh,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+    }
+
     // ==================== 9-BUTTON + DASH MARKER PREVIEW & CALIBRATION ====================
     private fun openMarkerOverlay(editable: Boolean) {
         if (overlayMode != OverlayMode.NONE) {
@@ -1439,21 +1487,7 @@ class FloatingOverlayService : Service() {
         }
 
         val density = resources.displayMetrics.density
-        val overlayParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            overlayWindowType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-        }
+        val overlayParams = buildFullScreenCalibrationParams()
 
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.argb(if (editable) 90 else 55, 18, 18, 20))
@@ -1469,6 +1503,7 @@ class FloatingOverlayService : Service() {
 
         fun describeButton(btn: BotButton): String = when (btn) {
             BotButton.JOYSTICK -> "Tâm Joystick"
+            BotButton.BURST_Q -> "Nút Q (Nộ)"
             BotButton.SLOT_1 -> "Đổi 1 (trên)"
             BotButton.SLOT_2 -> "Đổi 2 (giữa)"
             BotButton.SLOT_3 -> "Đổi 3 (dưới)"
@@ -1563,25 +1598,48 @@ class FloatingOverlayService : Service() {
             val (rw, rh) = getRealScreenSize()
             val rootLoc = IntArray(2)
             root.getLocationOnScreen(rootLoc)
-            markerViews.forEach { (btn, v) ->
-                val (px, py) = draftCoords[btn] ?: (btn.defaultX to btn.defaultY)
-                v.x = (px * rw) - rootLoc[0] - markerSize / 2f
-                v.y = (py * rh) - rootLoc[1] - markerSize / 2f
-            }
-            dashMarkerView?.let { dv ->
-                dv.x = (draftDash.first * rw) - rootLoc[0] - markerSize / 2f
-                dv.y = (draftDash.second * rh) - rootLoc[1] - markerSize / 2f
-            }
             extraMarkerViews.forEach { (eb, ev) ->
                 val (px, py) = draftExtras[eb] ?: (eb.defaultX to eb.defaultY)
-                ev.x = (px * rw) - rootLoc[0] - markerSize / 2f
-                ev.y = (py * rh) - rootLoc[1] - markerSize / 2f
+                val (sx, sy) = ButtonCoordsStore.toScreenPixel(px, py, rw, rh, 0, 0, eb.defaultX, eb.defaultY)
+                ev.x = sx - rootLoc[0] - markerSize / 2f
+                ev.y = sy - rootLoc[1] - markerSize / 2f
+            }
+            dashMarkerView?.let { dv ->
+                val (sx, sy) = ButtonCoordsStore.toScreenPixel(
+                    draftDash.first, draftDash.second, rw, rh, 0, 0,
+                    ButtonCoordsStore.DASH_DEFAULT_X, ButtonCoordsStore.DASH_DEFAULT_Y
+                )
+                dv.x = sx - rootLoc[0] - markerSize / 2f
+                dv.y = sy - rootLoc[1] - markerSize / 2f
+            }
+            markerViews.forEach { (btn, v) ->
+                val (px, py) = draftCoords[btn] ?: (btn.defaultX to btn.defaultY)
+                val (sx, sy) = ButtonCoordsStore.toScreenPixel(px, py, rw, rh, 0, 0, btn.defaultX, btn.defaultY)
+                v.x = sx - rootLoc[0] - markerSize / 2f
+                v.y = sy - rootLoc[1] - markerSize / 2f
             }
             val (jx, jy) = draftCoords[BotButton.JOYSTICK]
                 ?: (BotButton.JOYSTICK.defaultX to BotButton.JOYSTICK.defaultY)
             val (tx, ty) = ResinDomainConfig.computeJoystickDragTarget(jx, jy)
-            dragTargetView.x = (tx * rw) - rootLoc[0] - dragTargetView.width / 2f
-            dragTargetView.y = (ty * rh) - rootLoc[1] - dragTargetView.height / 2f
+            val (tsx, tsy) = ButtonCoordsStore.toScreenPixel(tx, ty, rw, rh, 0, 0, tx, ty)
+            dragTargetView.x = tsx - rootLoc[0] - dragTargetView.width / 2f
+            dragTargetView.y = tsy - rootLoc[1] - dragTargetView.height / 2f
+            // Luôn nổi rõ chấm Q trên các nút khác để không bao giờ bị đè khuất
+            markerViews[BotButton.BURST_Q]?.bringToFront()
+            topBar.bringToFront()
+        }
+
+        fun applyStandard20x9ResetNow() {
+            ButtonCoordsStore.resetToStandard20x9(this)
+            draftCoords.clear()
+            draftCoords.putAll(ButtonCoordsStore.standard20x9Coords())
+            draftDash = ButtonCoordsStore.DASH_DEFAULT_X to ButtonCoordsStore.DASH_DEFAULT_Y
+            draftExtras.clear()
+            draftExtras.putAll(ButtonCoordsStore.standard20x9ExtraCoords())
+            placeMarkers()
+            coordHintTv.text = "Đã ghi đè tọa độ chuẩn 20:9 mới vào bộ nhớ!"
+            logAndRefresh("Đã reset & lưu tọa độ chuẩn 20:9 mới")
+            Toast.makeText(this, "Đã ghi đè tọa độ chuẩn 20:9 mới", Toast.LENGTH_SHORT).show()
         }
 
         mainBarRow.addView(coordHintTv)
@@ -1615,17 +1673,17 @@ class FloatingOverlayService : Service() {
                 }
             )
 
-            // 3 mẫu tỷ lệ nhanh: 16:9 / 19.5:9 / 20:9
+            // 3 mẫu tỷ lệ nhanh + nút Reset tọa độ chuẩn 20:9 mới ghi đè trực tiếp SharedPreferences
             val presetRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, UiTheme.dp(5, density), 0, 0)
             }
             presetRow.addView(TextView(this).apply {
-                text = "Tỷ lệ nhanh:"
+                text = "Tỷ lệ:"
                 textSize = 11f
                 setTextColor(UiTheme.TEXT_SECONDARY)
-                setPadding(0, 0, UiTheme.dp(4, density), 0)
+                setPadding(0, 0, UiTheme.dp(2, density), 0)
             })
             ScreenAspectPreset.entries.forEach { preset ->
                 presetRow.addView(
@@ -1639,13 +1697,33 @@ class FloatingOverlayService : Service() {
                         val coords = ButtonCoordsStore.presetCoords(preset)
                         draftCoords.clear()
                         draftCoords.putAll(coords)
+                        if (preset == ScreenAspectPreset.RATIO_20_9) {
+                            draftExtras.clear()
+                            draftExtras.putAll(ButtonCoordsStore.standard20x9ExtraCoords())
+                        }
                         placeMarkers()
                         coordHintTv.text = "Đã áp mẫu ${preset.label} • bấm Lưu để giữ"
                     }
                 )
             }
+            presetRow.addView(
+                makeBarBtn(
+                    "Reset tọa độ chuẩn 20:9 mới",
+                    UiTheme.ACCENT,
+                    UiTheme.ACCENT_PRESSED,
+                    Color.TRANSPARENT,
+                    UiTheme.ON_ACCENT
+                ) {
+                    applyStandard20x9ResetNow()
+                }
+            )
             topBar.addView(presetRow)
         } else {
+            mainBarRow.addView(
+                makeBarBtn("Reset tọa độ chuẩn 20:9 mới", UiTheme.ACCENT_SUBTLE, UiTheme.BORDER, UiTheme.ACCENT, UiTheme.ACCENT) {
+                    applyStandard20x9ResetNow()
+                }
+            )
             mainBarRow.addView(
                 makeBarBtn("Chỉnh sửa", UiTheme.ACCENT, UiTheme.ACCENT_PRESSED, Color.TRANSPARENT, UiTheme.ON_ACCENT) {
                     openMarkerOverlay(editable = true)
@@ -1659,32 +1737,31 @@ class FloatingOverlayService : Service() {
         }
         root.addView(topBar)
 
-        BotButton.entries.forEach { btn ->
-            val baseColor = Color.parseColor(btn.badgeColorHex)
-            val fillColor = Color.argb(185, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
-
-            val marker = FrameLayout(this).apply {
+        // Thêm 3 chấm nút tự nhận thưởng Bí cảnh trước để 9 nút chiến đấu (đặc biệt là chấm Q) luôn nằm lớp trên
+        DomainExtraButton.entries.forEach { eb ->
+            val ebBase = Color.parseColor(eb.badgeColorHex)
+            val ebFill = Color.argb(190, Color.red(ebBase), Color.green(ebBase), Color.blue(ebBase))
+            val ebMarker = FrameLayout(this).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(fillColor)
+                    setColor(ebFill)
                     setStroke((1.6f * density).toInt().coerceAtLeast(1), Color.WHITE)
                 }
                 layoutParams = FrameLayout.LayoutParams(markerSize, markerSize)
             }
-
-            marker.addView(TextView(this).apply {
-                text = btn.shortLabel
-                textSize = 10f
+            ebMarker.addView(TextView(this).apply {
+                text = eb.shortLabel
+                textSize = 8.5f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
+                maxLines = 1
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
                 )
             })
-
-            marker.addView(View(this).apply {
+            ebMarker.addView(View(this).apply {
                 val dotPx = (3.5f * density).toInt().coerceAtLeast(3)
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
@@ -1692,43 +1769,39 @@ class FloatingOverlayService : Service() {
                 }
                 layoutParams = FrameLayout.LayoutParams(dotPx, dotPx, Gravity.CENTER)
             })
-
             if (editable) {
-                var grabDx = 0f
-                var grabDy = 0f
+                var grabOffsetCenterX = 0f
+                var grabOffsetCenterY = 0f
                 val rootLoc = IntArray(2)
-                marker.setOnTouchListener { v, event ->
+                ebMarker.setOnTouchListener { v, event ->
                     when (event.actionMasked) {
                         MotionEvent.ACTION_DOWN -> {
                             root.getLocationOnScreen(rootLoc)
-                            grabDx = event.rawX - (v.x + rootLoc[0])
-                            grabDy = event.rawY - (v.y + rootLoc[1])
+                            val curCenterRawX = v.x + rootLoc[0] + markerSize / 2f
+                            val curCenterRawY = v.y + rootLoc[1] + markerSize / 2f
+                            grabOffsetCenterX = event.rawX - curCenterRawX
+                            grabOffsetCenterY = event.rawY - curCenterRawY
                             v.bringToFront()
+                            markerViews[BotButton.BURST_Q]?.bringToFront()
                             topBar.bringToFront()
-                            val cur = draftCoords[btn] ?: (btn.defaultX to btn.defaultY)
-                            coordHintTv.text = "${describeButton(btn)}: (${"%.3f".format(cur.first)}, ${"%.3f".format(cur.second)})"
+                            val cur = draftExtras[eb] ?: (eb.defaultX to eb.defaultY)
+                            coordHintTv.text = "${eb.detailLabel}: (${"%.3f".format(cur.first)}, ${"%.3f".format(cur.second)})"
                             true
                         }
                         MotionEvent.ACTION_MOVE -> {
+                            root.getLocationOnScreen(rootLoc)
                             val (rw, rh) = getRealScreenSize()
-                            val newX = (event.rawX - rootLoc[0] - grabDx)
-                                .coerceIn(-markerSize / 2f, (root.width - markerSize / 2f).coerceAtLeast(0f))
-                            val newY = (event.rawY - rootLoc[1] - grabDy)
-                                .coerceIn(-markerSize / 2f, (root.height - markerSize / 2f).coerceAtLeast(0f))
-                            v.x = newX
-                            v.y = newY
-                            val centerRawX = newX + rootLoc[0] + markerSize / 2f
-                            val centerRawY = newY + rootLoc[1] + markerSize / 2f
-                            val (px, py) = ButtonCoordsStore.fromScreenPixel(
-                                centerRawX, centerRawY, rw, rh, btn.defaultX, btn.defaultY
+                            val centerRawX = (event.rawX - grabOffsetCenterX)
+                                .coerceIn(1f, (rw - 1).coerceAtLeast(1).toFloat())
+                            val centerRawY = (event.rawY - grabOffsetCenterY)
+                                .coerceIn(1f, (rh - 1).coerceAtLeast(1).toFloat())
+                            v.x = centerRawX - rootLoc[0] - markerSize / 2f
+                            v.y = centerRawY - rootLoc[1] - markerSize / 2f
+                            val norm = ButtonCoordsStore.fromScreenPixel(
+                                centerRawX, centerRawY, rw, rh, eb.defaultX, eb.defaultY
                             )
-                            draftCoords[btn] = px to py
-                            if (btn == BotButton.JOYSTICK) {
-                                val (tx, ty) = ResinDomainConfig.computeJoystickDragTarget(px, py)
-                                dragTargetView.x = (tx * rw) - rootLoc[0] - dragTargetView.width / 2f
-                                dragTargetView.y = (ty * rh) - rootLoc[1] - dragTargetView.height / 2f
-                            }
-                            coordHintTv.text = "${describeButton(btn)}: (${"%.3f".format(px)}, ${"%.3f".format(py)})"
+                            draftExtras[eb] = norm
+                            coordHintTv.text = "${eb.detailLabel}: (${"%.3f".format(norm.first)}, ${"%.3f".format(norm.second)})"
                             true
                         }
                         MotionEvent.ACTION_UP -> true
@@ -1736,14 +1809,13 @@ class FloatingOverlayService : Service() {
                     }
                 }
             } else {
-                marker.setOnClickListener {
-                    val cur = draftCoords[btn] ?: (btn.defaultX to btn.defaultY)
-                    coordHintTv.text = "${describeButton(btn)}: (${"%.3f".format(cur.first)}, ${"%.3f".format(cur.second)})"
+                ebMarker.setOnClickListener {
+                    val cur = draftExtras[eb] ?: (eb.defaultX to eb.defaultY)
+                    coordHintTv.text = "${eb.detailLabel}: (${"%.3f".format(cur.first)}, ${"%.3f".format(cur.second)})"
                 }
             }
-
-            markerViews[btn] = marker
-            root.addView(marker)
+            extraMarkerViews[eb] = ebMarker
+            root.addView(ebMarker)
         }
 
         // Chấm phụ nút Lướt (cho Combo tùy biến)
@@ -1777,30 +1849,31 @@ class FloatingOverlayService : Service() {
             layoutParams = FrameLayout.LayoutParams(dotPx, dotPx, Gravity.CENTER)
         })
         if (editable) {
-            var grabDx = 0f
-            var grabDy = 0f
+            var grabOffsetCenterX = 0f
+            var grabOffsetCenterY = 0f
             val rootLoc = IntArray(2)
             dashMarker.setOnTouchListener { v, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         root.getLocationOnScreen(rootLoc)
-                        grabDx = event.rawX - (v.x + rootLoc[0])
-                        grabDy = event.rawY - (v.y + rootLoc[1])
+                        val curCenterRawX = v.x + rootLoc[0] + markerSize / 2f
+                        val curCenterRawY = v.y + rootLoc[1] + markerSize / 2f
+                        grabOffsetCenterX = event.rawX - curCenterRawX
+                        grabOffsetCenterY = event.rawY - curCenterRawY
                         v.bringToFront()
                         topBar.bringToFront()
                         coordHintTv.text = "Lướt: (${"%.3f".format(draftDash.first)}, ${"%.3f".format(draftDash.second)})"
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
+                        root.getLocationOnScreen(rootLoc)
                         val (rw, rh) = getRealScreenSize()
-                        val newX = (event.rawX - rootLoc[0] - grabDx)
-                            .coerceIn(-markerSize / 2f, (root.width - markerSize / 2f).coerceAtLeast(0f))
-                        val newY = (event.rawY - rootLoc[1] - grabDy)
-                            .coerceIn(-markerSize / 2f, (root.height - markerSize / 2f).coerceAtLeast(0f))
-                        v.x = newX
-                        v.y = newY
-                        val centerRawX = newX + rootLoc[0] + markerSize / 2f
-                        val centerRawY = newY + rootLoc[1] + markerSize / 2f
+                        val centerRawX = (event.rawX - grabOffsetCenterX)
+                            .coerceIn(1f, (rw - 1).coerceAtLeast(1).toFloat())
+                        val centerRawY = (event.rawY - grabOffsetCenterY)
+                            .coerceIn(1f, (rh - 1).coerceAtLeast(1).toFloat())
+                        v.x = centerRawX - rootLoc[0] - markerSize / 2f
+                        v.y = centerRawY - rootLoc[1] - markerSize / 2f
                         draftDash = ButtonCoordsStore.fromScreenPixel(
                             centerRawX, centerRawY, rw, rh,
                             ButtonCoordsStore.DASH_DEFAULT_X, ButtonCoordsStore.DASH_DEFAULT_Y
@@ -1820,31 +1893,34 @@ class FloatingOverlayService : Service() {
         dashMarkerView = dashMarker
         root.addView(dashMarker)
 
-        // 3 chấm nút tự nhận thưởng Bí cảnh: Nhựa Cô Đặc (40), Nhựa Nguyên Chất (20), Khiêu chiến lại
-        DomainExtraButton.entries.forEach { eb ->
-            val ebBase = Color.parseColor(eb.badgeColorHex)
-            val ebFill = Color.argb(190, Color.red(ebBase), Color.green(ebBase), Color.blue(ebBase))
-            val ebMarker = FrameLayout(this).apply {
+        BotButton.entries.forEach { btn ->
+            val isBurstQ = btn == BotButton.BURST_Q
+            val baseColor = Color.parseColor(btn.badgeColorHex)
+            val fillColor = Color.argb(if (isBurstQ) 235 else 195, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
+            val strokeWidthPx = ((if (isBurstQ) 2.3f else 1.6f) * density).toInt().coerceAtLeast(1)
+
+            val marker = FrameLayout(this).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(ebFill)
-                    setStroke((1.6f * density).toInt().coerceAtLeast(1), Color.WHITE)
+                    setColor(fillColor)
+                    setStroke(strokeWidthPx, Color.WHITE)
                 }
                 layoutParams = FrameLayout.LayoutParams(markerSize, markerSize)
             }
-            ebMarker.addView(TextView(this).apply {
-                text = eb.shortLabel
-                textSize = 8.5f
+
+            marker.addView(TextView(this).apply {
+                text = btn.shortLabel
+                textSize = if (isBurstQ) 12f else 10f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
-                maxLines = 1
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
                 )
             })
-            ebMarker.addView(View(this).apply {
+
+            marker.addView(View(this).apply {
                 val dotPx = (3.5f * density).toInt().coerceAtLeast(3)
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
@@ -1852,37 +1928,45 @@ class FloatingOverlayService : Service() {
                 }
                 layoutParams = FrameLayout.LayoutParams(dotPx, dotPx, Gravity.CENTER)
             })
+
             if (editable) {
-                var grabDx = 0f
-                var grabDy = 0f
+                var grabOffsetCenterX = 0f
+                var grabOffsetCenterY = 0f
                 val rootLoc = IntArray(2)
-                ebMarker.setOnTouchListener { v, event ->
+                marker.setOnTouchListener { v, event ->
                     when (event.actionMasked) {
                         MotionEvent.ACTION_DOWN -> {
                             root.getLocationOnScreen(rootLoc)
-                            grabDx = event.rawX - (v.x + rootLoc[0])
-                            grabDy = event.rawY - (v.y + rootLoc[1])
+                            val curCenterRawX = v.x + rootLoc[0] + markerSize / 2f
+                            val curCenterRawY = v.y + rootLoc[1] + markerSize / 2f
+                            grabOffsetCenterX = event.rawX - curCenterRawX
+                            grabOffsetCenterY = event.rawY - curCenterRawY
                             v.bringToFront()
                             topBar.bringToFront()
-                            val cur = draftExtras[eb] ?: (eb.defaultX to eb.defaultY)
-                            coordHintTv.text = "${eb.detailLabel}: (${"%.3f".format(cur.first)}, ${"%.3f".format(cur.second)})"
+                            val cur = draftCoords[btn] ?: (btn.defaultX to btn.defaultY)
+                            coordHintTv.text = "${describeButton(btn)}: (${"%.3f".format(cur.first)}, ${"%.3f".format(cur.second)})"
                             true
                         }
                         MotionEvent.ACTION_MOVE -> {
+                            root.getLocationOnScreen(rootLoc)
                             val (rw, rh) = getRealScreenSize()
-                            val newX = (event.rawX - rootLoc[0] - grabDx)
-                                .coerceIn(-markerSize / 2f, (root.width - markerSize / 2f).coerceAtLeast(0f))
-                            val newY = (event.rawY - rootLoc[1] - grabDy)
-                                .coerceIn(-markerSize / 2f, (root.height - markerSize / 2f).coerceAtLeast(0f))
-                            v.x = newX
-                            v.y = newY
-                            val centerRawX = newX + rootLoc[0] + markerSize / 2f
-                            val centerRawY = newY + rootLoc[1] + markerSize / 2f
-                            val norm = ButtonCoordsStore.fromScreenPixel(
-                                centerRawX, centerRawY, rw, rh, eb.defaultX, eb.defaultY
+                            val centerRawX = (event.rawX - grabOffsetCenterX)
+                                .coerceIn(1f, (rw - 1).coerceAtLeast(1).toFloat())
+                            val centerRawY = (event.rawY - grabOffsetCenterY)
+                                .coerceIn(1f, (rh - 1).coerceAtLeast(1).toFloat())
+                            v.x = centerRawX - rootLoc[0] - markerSize / 2f
+                            v.y = centerRawY - rootLoc[1] - markerSize / 2f
+                            val (px, py) = ButtonCoordsStore.fromScreenPixel(
+                                centerRawX, centerRawY, rw, rh, btn.defaultX, btn.defaultY
                             )
-                            draftExtras[eb] = norm
-                            coordHintTv.text = "${eb.detailLabel}: (${"%.3f".format(norm.first)}, ${"%.3f".format(norm.second)})"
+                            draftCoords[btn] = px to py
+                            if (btn == BotButton.JOYSTICK) {
+                                val (tx, ty) = ResinDomainConfig.computeJoystickDragTarget(px, py)
+                                val (tsx, tsy) = ButtonCoordsStore.toScreenPixel(tx, ty, rw, rh, 0, 0, tx, ty)
+                                dragTargetView.x = tsx - rootLoc[0] - dragTargetView.width / 2f
+                                dragTargetView.y = tsy - rootLoc[1] - dragTargetView.height / 2f
+                            }
+                            coordHintTv.text = "${describeButton(btn)}: (${"%.3f".format(px)}, ${"%.3f".format(py)})"
                             true
                         }
                         MotionEvent.ACTION_UP -> true
@@ -1890,23 +1974,29 @@ class FloatingOverlayService : Service() {
                     }
                 }
             } else {
-                ebMarker.setOnClickListener {
-                    val cur = draftExtras[eb] ?: (eb.defaultX to eb.defaultY)
-                    coordHintTv.text = "${eb.detailLabel}: (${"%.3f".format(cur.first)}, ${"%.3f".format(cur.second)})"
+                marker.setOnClickListener {
+                    val cur = draftCoords[btn] ?: (btn.defaultX to btn.defaultY)
+                    coordHintTv.text = "${describeButton(btn)}: (${"%.3f".format(cur.first)}, ${"%.3f".format(cur.second)})"
                 }
             }
-            extraMarkerViews[eb] = ebMarker
-            root.addView(ebMarker)
+
+            markerViews[btn] = marker
+            root.addView(marker)
         }
 
         root.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
             if (r - l != oldR - oldL || b - t != oldB - oldT) {
+                val (rw, rh) = getRealScreenSize()
+                if (overlayParams.width != rw || overlayParams.height != rh) {
+                    overlayParams.width = rw
+                    overlayParams.height = rh
+                    runCatching { windowManager.updateViewLayout(root, overlayParams) }
+                }
                 topBar.layoutParams = (topBar.layoutParams as FrameLayout.LayoutParams).apply {
-                    width = OverlayGeometry.markerBarWidth(getRealScreenSize().first, density)
+                    width = OverlayGeometry.markerBarWidth(rw, density)
                 }
                 root.post {
                     placeMarkers()
-                    topBar.bringToFront()
                 }
             }
         }
@@ -1965,21 +2055,7 @@ class FloatingOverlayService : Service() {
         }
 
         val density = resources.displayMetrics.density
-        val overlayParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            overlayWindowType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-        }
+        val overlayParams = buildFullScreenCalibrationParams()
 
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.argb(85, 18, 18, 20))
@@ -2047,8 +2123,10 @@ class FloatingOverlayService : Service() {
             root.getLocationOnScreen(rootLoc)
             for (i in 0 until activeCount) {
                 val (px, py) = draftPoints[i]
-                pointViews[i].x = (px * rw) - rootLoc[0] - markerSize / 2f
-                pointViews[i].y = (py * rh) - rootLoc[1] - markerSize / 2f
+                val fallback = MultiTapConfig.DEFAULT_POINTS[i]
+                val (sx, sy) = ButtonCoordsStore.toScreenPixel(px, py, rw, rh, 0, 0, fallback.first, fallback.second)
+                pointViews[i].x = sx - rootLoc[0] - markerSize / 2f
+                pointViews[i].y = sy - rootLoc[1] - markerSize / 2f
             }
         }
 
@@ -2101,16 +2179,18 @@ class FloatingOverlayService : Service() {
                     FrameLayout.LayoutParams.MATCH_PARENT
                 )
             })
-            var grabDx = 0f
-            var grabDy = 0f
+            var grabOffsetCenterX = 0f
+            var grabOffsetCenterY = 0f
             val rootLoc = IntArray(2)
             val fallback = MultiTapConfig.DEFAULT_POINTS[idx]
             marker.setOnTouchListener { v, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         root.getLocationOnScreen(rootLoc)
-                        grabDx = event.rawX - (v.x + rootLoc[0])
-                        grabDy = event.rawY - (v.y + rootLoc[1])
+                        val curCenterRawX = v.x + rootLoc[0] + markerSize / 2f
+                        val curCenterRawY = v.y + rootLoc[1] + markerSize / 2f
+                        grabOffsetCenterX = event.rawX - curCenterRawX
+                        grabOffsetCenterY = event.rawY - curCenterRawY
                         v.bringToFront()
                         topBar.bringToFront()
                         val cur = draftPoints[idx]
@@ -2118,15 +2198,14 @@ class FloatingOverlayService : Service() {
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
+                        root.getLocationOnScreen(rootLoc)
                         val (rw, rh) = getRealScreenSize()
-                        val newX = (event.rawX - rootLoc[0] - grabDx)
-                            .coerceIn(-markerSize / 2f, (root.width - markerSize / 2f).coerceAtLeast(0f))
-                        val newY = (event.rawY - rootLoc[1] - grabDy)
-                            .coerceIn(-markerSize / 2f, (root.height - markerSize / 2f).coerceAtLeast(0f))
-                        v.x = newX
-                        v.y = newY
-                        val cx = newX + rootLoc[0] + markerSize / 2f
-                        val cy = newY + rootLoc[1] + markerSize / 2f
+                        val cx = (event.rawX - grabOffsetCenterX)
+                            .coerceIn(1f, (rw - 1).coerceAtLeast(1).toFloat())
+                        val cy = (event.rawY - grabOffsetCenterY)
+                            .coerceIn(1f, (rh - 1).coerceAtLeast(1).toFloat())
+                        v.x = cx - rootLoc[0] - markerSize / 2f
+                        v.y = cy - rootLoc[1] - markerSize / 2f
                         val norm = ButtonCoordsStore.fromScreenPixel(cx, cy, rw, rh, fallback.first, fallback.second)
                         draftPoints[idx] = norm
                         hintTv.text = "Đ${idx + 1}: (${"%.3f".format(norm.first)}, ${"%.3f".format(norm.second)})"
@@ -2142,8 +2221,14 @@ class FloatingOverlayService : Service() {
 
         root.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
             if (r - l != oldR - oldL || b - t != oldB - oldT) {
+                val (rw, rh) = getRealScreenSize()
+                if (overlayParams.width != rw || overlayParams.height != rh) {
+                    overlayParams.width = rw
+                    overlayParams.height = rh
+                    runCatching { windowManager.updateViewLayout(root, overlayParams) }
+                }
                 topBar.layoutParams = (topBar.layoutParams as FrameLayout.LayoutParams).apply {
-                    width = OverlayGeometry.markerBarWidth(getRealScreenSize().first, density)
+                    width = OverlayGeometry.markerBarWidth(rw, density)
                 }
                 root.post {
                     placePoints()
@@ -4036,6 +4121,11 @@ class FloatingOverlayService : Service() {
 
             addMsAdjustRow("Tới Cây:", cfg.walkToTreeMs) { next ->
                 domainFarmConfig = domainFarmConfig.copy(walkToTreeMs = next).sanitized()
+                DomainFarmStore.save(this, domainFarmConfig)
+                rightContentContainer.post { rebuildRightContent(density) }
+            }
+            addMsAdjustRow("Chờ thưởng:", cfg.rewardAnimWaitMs) { next ->
+                domainFarmConfig = domainFarmConfig.copy(rewardAnimWaitMs = next).sanitized()
                 DomainFarmStore.save(this, domainFarmConfig)
                 rightContentContainer.post { rebuildRightContent(density) }
             }

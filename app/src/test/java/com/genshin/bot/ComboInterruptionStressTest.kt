@@ -159,7 +159,7 @@ class ComboInterruptionStressTest {
             engine.onStepFinished(token2, GestureOutcome.COMPLETED, 75L, 75L, disp.action.delayMs, now)
         }
         assertEquals(13, engine.currentStepIndex)
-        assertEquals(listOf(1, 2, 3, 4, 1), visited)
+        assertEquals(listOf(1, 2, 4, 3, 1), visited)
 
         // Pause #2 -> then STOP while paused
         assertTrue(engine.pause(now))
@@ -172,13 +172,13 @@ class ComboInterruptionStressTest {
         assertEquals(ResumeDecision.NotPaused, engine.resume(now + 300L, accessibilityAvailable = true))
         assertEquals(StepDispatchDecision.Ignored, engine.nextAction(token2, now + 300L, accessibilityAvailable = true))
 
-        // Fresh start begins cleanly from step 0 (Sang Aino)
+        // Fresh start begins cleanly from step 0 (Sang Ineffa)
         val token3 = engine.startCombo(ResinTeam.FLINS, now + 1_000L)
         val freshLoop = engine.beginLoop(token3, now + 1_000L, accessibilityAvailable = true) as LoopStartDecision.Proceed
         assertFalse(freshLoop.isResumingMidLoop)
         assertEquals(0, freshLoop.stepIndex)
         val firstAction = engine.nextAction(token3, now + 1_000L, accessibilityAvailable = true) as StepDispatchDecision.Execute
-        assertEquals("Sang Aino", firstAction.action.name)
+        assertEquals("Sang Ineffa", firstAction.action.name)
     }
 
     @Test

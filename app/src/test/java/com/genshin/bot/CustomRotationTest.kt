@@ -180,12 +180,12 @@ class CustomRotationTest {
 
         // Kiểm tra cả 2 preset gốc cũng được gắn đúng slot 1..4 cho từng bước CHECK_BURST_Q
         val mavPlan = ResinDomainConfig.presetPlan(ResinTeam.MAVUIKA)
-        assertEquals(3, mavPlan.steps.first { it.name == "Citlali Q" }.slot)
-        assertEquals(4, mavPlan.steps.first { it.name == "Bennett Q" }.slot)
+        assertEquals(3, mavPlan.steps.first { it.name == "Bennett Q" }.slot)
+        assertEquals(4, mavPlan.steps.first { it.name == "Citlali Q" }.slot)
         assertEquals(1, mavPlan.steps.first { it.name == "Mavuika Q" }.slot)
         val flinsPlan = ResinDomainConfig.presetPlan(ResinTeam.FLINS)
-        assertEquals(2, flinsPlan.steps.first { it.name == "Aino Q" }.slot)
-        assertEquals(4, flinsPlan.steps.first { it.name == "Sucrose Q" }.slot)
+        assertEquals(4, flinsPlan.steps.first { it.name == "Aino Q" }.slot)
+        assertEquals(3, flinsPlan.steps.first { it.name == "Sucrose Q" }.slot)
         assertEquals(1, flinsPlan.steps.first { it.name == "Flins Q1" }.slot)
 
         assertNull(ResinDomainConfig.slotButtonFor(1, 1))
