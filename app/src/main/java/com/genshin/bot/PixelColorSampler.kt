@@ -117,8 +117,11 @@ object PixelColorSampler {
 
     private fun sanitizeUnit(v: Float): Float = if (v.isFinite()) v.coerceIn(0f, 1f) else 0f
 
-    private fun sanitizeHue(v: Float): Float =
-        if (v.isFinite()) ((v % 360f) + 360f) % 360f else 0f
+    private fun sanitizeHue(v: Float): Float {
+        if (!v.isFinite()) return 0f
+        val mod = v % 360f
+        return if (mod < 0f) mod + 360f else mod
+    }
 
     fun rgbToHsv(r: Int, g: Int, b: Int): FloatArray {
         val rf = r.coerceIn(0, 255) / 255f
@@ -143,9 +146,9 @@ object PixelColorSampler {
     /**
      * Đánh giá trạng thái nút Q từ mẫu tâm + vòng 8 điểm.
      *
-     * Chống nhiễu tia lửa/hiệu ứng skill: thay vì lấy 1 điểm max đơn lẻ trên vòng viền, dùng
-     * điểm cao thứ 3 (tối thiểu 3/8 cung viền có màu nguyên tố) kết hợp độ sáng cùng nguồn
-     * (tâm hoặc vòng viền) để tránh báo nhầm trên nền sáng hoặc nền tối có 1-2 hạt sáng lướt qua.
+     * Chống nhiễu tia lửa/hiệu ứng skill: yêu cầu tối thiểu 3/8 điểm viền đồng thời đạt ngưỡng màu
+     * nguyên tố (bỏ qua 1-2 tia lửa rời rạc) và ghép độ bão hòa + độ sáng trên cùng nguồn
+     * (tâm hoặc vòng viền) để tránh báo nhầm trên nền sáng trắng hoặc nền tối.
      */
     fun evaluateBurstHsv(
         centerHsv: FloatArray,
@@ -163,6 +166,7 @@ object PixelColorSampler {
         var ringValSum = 0f
         var maxRingSat = 0f
         var maxRingVal = 0f
+        var ringPairedColoredCount = 0
 
         for (i in 0 until count) {
             val hsv = ringHsvs[i]
@@ -174,6 +178,9 @@ object PixelColorSampler {
             ringValSum += v
             if (s > maxRingSat) maxRingSat = s
             if (v > maxRingVal) maxRingVal = v
+            if (s >= thresholds.minColoredSat && v >= thresholds.minColoredVal) {
+                ringPairedColoredCount++
+            }
         }
 
         val avgRingSat = if (count > 0) ringSatSum / count else cSat
@@ -190,23 +197,17 @@ object PixelColorSampler {
         } else {
             avgRingSat
         }
-        val robustRingVal = if (count >= 3) {
-            ringVals.sort()
-            ringVals[count - 3]
-        } else {
-            avgRingVal
-        }
 
         val ringEffectiveSat = maxOf(avgRingSat, robustRingSat * 0.85f)
-        val ringEffectiveVal = maxOf(avgRingVal, robustRingVal)
+        val minRingMatch = if (count >= 4) 3 else count
 
         val centerColored = cSat >= thresholds.minColoredSat && cVal >= thresholds.minColoredVal
-        val ringColored = ringEffectiveSat >= thresholds.minColoredSat &&
-            ringEffectiveVal >= thresholds.minColoredVal
+        val ringColored = count > 0 && ringPairedColoredCount >= minRingMatch
         val isElementalColored = centerColored || ringColored
 
         val centerGlow = cSat >= thresholds.minGlowSat && cVal >= thresholds.minGlowVal
-        val ringGlow = ringEffectiveSat >= thresholds.minGlowSat &&
+        val ringGlow = count > 0 &&
+            ringEffectiveSat >= thresholds.minGlowSat &&
             avgRingVal >= thresholds.minGlowVal &&
             avgRingVal >= thresholds.minGlowRingVal
         val isElementalGlow = centerGlow || ringGlow
@@ -236,42 +237,45 @@ object PixelColorSampler {
     }
 
     fun sampleAverageRgb(image: Image, xPct: Float, yPct: Float, radiusPx: Int = 2): Int? {
-        val plane = image.planes.firstOrNull() ?: return null
-        val buffer = plane.buffer
-        val pixelStride = plane.pixelStride
-        val rowStride = plane.rowStride
-        val width = image.width
-        val height = image.height
-        if (width <= 0 || height <= 0 || pixelStride <= 0 || rowStride <= 0) return null
-
-        val safeXPct = if (xPct.isFinite()) xPct.coerceIn(0f, 1f) else 0.5f
-        val safeYPct = if (yPct.isFinite()) yPct.coerceIn(0f, 1f) else 0.5f
-        val cx = (width * safeXPct).toInt().coerceIn(0, width - 1)
-        val cy = (height * safeYPct).toInt().coerceIn(0, height - 1)
-        val r = radiusPx.coerceAtLeast(0)
-        val limit = buffer.limit()
-
-        var rSum = 0L
-        var gSum = 0L
-        var bSum = 0L
-        var count = 0
-
-        for (dy in -r..r) {
-            val y = cy + dy
-            if (y !in 0 until height) continue
-            for (dx in -r..r) {
-                val x = cx + dx
-                if (x !in 0 until width) continue
-                val offset = y * rowStride + x * pixelStride
-                if (offset < 0 || offset + 2 >= limit) continue
-                rSum += buffer.get(offset).toInt() and 0xFF
-                gSum += buffer.get(offset + 1).toInt() and 0xFF
-                bSum += buffer.get(offset + 2).toInt() and 0xFF
-                count++
+        if (!xPct.isFinite() || !yPct.isFinite()) return null
+        return runCatching {
+            val plane = image.planes.firstOrNull() ?: return null
+            val buffer = plane.buffer ?: return null
+            val pixelStride = plane.pixelStride
+            val rowStride = plane.rowStride
+            val width = image.width
+            val height = image.height
+            if (width <= 0 || height <= 0 || pixelStride < 3 || rowStride < width * pixelStride) {
+                return null
             }
-        }
-        if (count == 0) return null
-        return Color.rgb((rSum / count).toInt(), (gSum / count).toInt(), (bSum / count).toInt())
+
+            val cx = (width * xPct.coerceIn(0f, 1f)).toInt().coerceIn(0, width - 1)
+            val cy = (height * yPct.coerceIn(0f, 1f)).toInt().coerceIn(0, height - 1)
+            val limit = buffer.limit()
+            val rPx = radiusPx.coerceIn(0, 8)
+
+            var rSum = 0L
+            var gSum = 0L
+            var bSum = 0L
+            var count = 0
+
+            for (dy in -rPx..rPx) {
+                val y = cy + dy
+                if (y !in 0 until height) continue
+                for (dx in -rPx..rPx) {
+                    val x = cx + dx
+                    if (x !in 0 until width) continue
+                    val offset = y * rowStride + x * pixelStride
+                    if (offset < 0 || offset + 2 >= limit) continue
+                    rSum += buffer.get(offset).toInt() and 0xFF
+                    gSum += buffer.get(offset + 1).toInt() and 0xFF
+                    bSum += buffer.get(offset + 2).toInt() and 0xFF
+                    count++
+                }
+            }
+            if (count == 0) return null
+            Color.rgb((rSum / count).toInt(), (gSum / count).toInt(), (bSum / count).toInt())
+        }.getOrNull()
     }
 
     /** 8 điểm quanh tâm nút Q, luôn kẹp trong 0..1 để nút sát mép màn hình không đọc ngoài ảnh. */

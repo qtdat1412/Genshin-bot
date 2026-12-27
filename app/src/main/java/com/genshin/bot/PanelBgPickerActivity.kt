@@ -82,10 +82,9 @@ class PanelBgPickerActivity : Activity() {
                     "Không đọc được file ảnh này"
                 }
             }
-            mainHandler.post { reloadOverlayAndFinish(resultMsg) }
+            mainHandler.post { reloadOverlayAndFinish(toastMessage = resultMsg) }
         }
     }
-
     private fun reloadOverlayAndFinish(toastMessage: String?) {
         if (!toastMessage.isNullOrBlank()) {
             Toast.makeText(applicationContext, toastMessage, Toast.LENGTH_SHORT).show()

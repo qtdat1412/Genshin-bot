@@ -23,7 +23,8 @@ data class AutoStopConfig(
 }
 
 class BotSessionController(
-    private val maxLogLines: Int = 3
+    private val maxLogLines: Int = 3,
+    private val maxDiagnosticLines: Int = DEFAULT_DIAGNOSTIC_LOG_LINES
 ) {
     @Volatile
     var state: BotRunState = BotRunState.IDLE
@@ -32,12 +33,33 @@ class BotSessionController(
     var loopCount: Int = 0
         private set
 
+    var lagSpikeCount: Int = 0
+        private set
+
+    var retryCount: Int = 0
+        private set
+
+    var accessibilityLossCount: Int = 0
+        private set
+
+    var burstCheckTotal: Int = 0
+        private set
+
+    var burstCheckValid: Int = 0
+        private set
+
+    var burstCheckReady: Int = 0
+        private set
+
     var autoStopConfig: AutoStopConfig = AutoStopConfig()
+    var resinBudgetConfig: ResinBudgetConfig = ResinBudgetConfig.DEFAULT
 
     private var startedAtMs: Long = 0L
     private var pausedAtMs: Long = 0L
     private var accumulatedActiveMs: Long = 0L
+    private var lastElapsedForLogMs: Long = 0L
     private val logLines = ArrayDeque<String>()
+    private val diagnosticLogLines = ArrayDeque<String>()
 
     val isRunning: Boolean get() = state == BotRunState.RUNNING
     val isPaused: Boolean get() = state == BotRunState.PAUSED
@@ -49,10 +71,17 @@ class BotSessionController(
     fun start(nowMs: Long, label: String) {
         state = BotRunState.RUNNING
         loopCount = 0
+        lagSpikeCount = 0
+        retryCount = 0
+        accessibilityLossCount = 0
+        burstCheckTotal = 0
+        burstCheckValid = 0
+        burstCheckReady = 0
         startedAtMs = nowMs
         pausedAtMs = 0L
         accumulatedActiveMs = 0L
-        appendLog("Bắt đầu: $label")
+        lastElapsedForLogMs = 0L
+        appendLog("Bắt đầu: $label", elapsedOverrideMs = 0L)
     }
 
     fun pause(nowMs: Long): Boolean {
@@ -60,7 +89,8 @@ class BotSessionController(
         accumulatedActiveMs += (nowMs - startedAtMs).coerceAtLeast(0L)
         pausedAtMs = nowMs
         state = BotRunState.PAUSED
-        appendLog("Tạm dừng (#$loopCount)")
+        lastElapsedForLogMs = accumulatedActiveMs
+        appendLog("Tạm dừng (#$loopCount)", elapsedOverrideMs = accumulatedActiveMs)
         return true
     }
 
@@ -69,7 +99,8 @@ class BotSessionController(
         startedAtMs = nowMs
         pausedAtMs = 0L
         state = BotRunState.RUNNING
-        appendLog("Tiếp tục chạy")
+        lastElapsedForLogMs = accumulatedActiveMs
+        appendLog("Tiếp tục chạy", elapsedOverrideMs = accumulatedActiveMs)
         return true
     }
 
@@ -80,8 +111,9 @@ class BotSessionController(
         state = BotRunState.IDLE
         startedAtMs = 0L
         pausedAtMs = 0L
+        lastElapsedForLogMs = accumulatedActiveMs
         if (!reason.isNullOrBlank()) {
-            appendLog(reason)
+            appendLog(reason, elapsedOverrideMs = accumulatedActiveMs)
         }
     }
 
@@ -91,16 +123,46 @@ class BotSessionController(
         return loopCount
     }
 
+    fun recordLagSpike() {
+        lagSpikeCount++
+    }
+
+    fun recordRetry() {
+        retryCount++
+    }
+
+    fun recordAccessibilityLoss() {
+        accessibilityLossCount++
+    }
+
+    fun recordBurstCheck(result: BurstCheckResult?) {
+        burstCheckTotal++
+        if (result != null) {
+            burstCheckValid++
+            if (result.ready) burstCheckReady++
+        }
+    }
+
+    fun burstRecognitionRatePercent(): Int {
+        return if (burstCheckTotal <= 0) 0 else ((burstCheckValid * 100) / burstCheckTotal).coerceIn(0, 100)
+    }
+
     fun elapsedMs(nowMs: Long): Long {
-        return when (state) {
+        val elapsed = when (state) {
             BotRunState.RUNNING -> accumulatedActiveMs + (nowMs - startedAtMs).coerceAtLeast(0L)
             BotRunState.PAUSED -> accumulatedActiveMs
             BotRunState.IDLE -> accumulatedActiveMs
         }
+        lastElapsedForLogMs = elapsed
+        return elapsed
     }
 
     fun checkAutoStop(nowMs: Long): String? {
         if (state != BotRunState.RUNNING) return null
+        val resinReason = resinBudgetConfig.checkResinStop(loopCount)
+        if (resinReason != null) {
+            return resinReason
+        }
         val maxL = autoStopConfig.safeMaxLoops
         if (maxL > 0 && loopCount >= maxL) {
             return "Tự dừng: đạt $maxL lượt"
@@ -112,22 +174,69 @@ class BotSessionController(
         return null
     }
 
-    fun appendLog(message: String) {
-        val clean = message.trim()
-        if (clean.isEmpty()) return
-        if (logLines.size >= maxLogLines) {
+    fun appendLog(message: String, elapsedOverrideMs: Long? = null) {
+        val normalized = message
+            .replace('\n', ' ')
+            .replace('\r', ' ')
+            .trim()
+        if (normalized.isEmpty()) return
+        val clean = if (normalized.length > MAX_LOG_MESSAGE_CHARS) {
+            normalized.substring(0, MAX_LOG_MESSAGE_CHARS - 3) + "..."
+        } else {
+            normalized
+        }
+
+        val miniCap = maxLogLines.coerceAtLeast(1)
+        while (logLines.size >= miniCap) {
             logLines.removeFirst()
         }
         logLines.addLast(clean)
+
+        val diagCap = maxDiagnosticLines.coerceAtLeast(1)
+        val ts = formatDuration((elapsedOverrideMs ?: lastElapsedForLogMs).coerceAtLeast(0L))
+        while (diagnosticLogLines.size >= diagCap) {
+            diagnosticLogLines.removeFirst()
+        }
+        diagnosticLogLines.addLast("[$ts] $clean")
     }
 
     fun recentLogs(): List<String> = logLines.toList()
 
+    fun diagnosticLogs(): List<String> = diagnosticLogLines.toList()
+
+    fun formatDiagnosticReport(nowMs: Long, modeLabel: String): String {
+        val elapsedStr = formatDuration(elapsedMs(nowMs))
+        val logs = diagnosticLogs()
+        return buildString {
+            appendLine("=== GenshinBot Diagnostic (${logs.size}/$maxDiagnosticLines dòng) ===")
+            appendLine("Trạng thái: ${state.name} | Chế độ: $modeLabel")
+            appendLine("Lượt: $loopCount | Thời gian: $elapsedStr | Tự dừng: ${autoStopConfig.shortLabel()}")
+            if (resinBudgetConfig.enabled || burstCheckTotal > 0) {
+                val qRate = burstRecognitionRatePercent()
+                appendLine("Nhựa: ${resinBudgetConfig.shortLabel()} | Soi Q: $qRate% ($burstCheckReady/$burstCheckTotal)")
+            }
+            appendLine("Thống kê sự cố: Lag=$lagSpikeCount | Retry=$retryCount | Mất Trợ năng=$accessibilityLossCount")
+            appendLine("--- Log gần nhất ---")
+            if (logs.isEmpty()) {
+                append("(Chưa có log)")
+            } else {
+                logs.forEachIndexed { idx, line ->
+                    if (idx > 0) appendLine()
+                    append(line)
+                }
+            }
+        }
+    }
+
     fun clearLogs() {
         logLines.clear()
+        diagnosticLogLines.clear()
     }
 
     companion object {
+        const val DEFAULT_DIAGNOSTIC_LOG_LINES = 50
+        const val MAX_LOG_MESSAGE_CHARS = 160
+
         fun formatDuration(ms: Long): String {
             val totalSec = (ms.coerceAtLeast(0L) / 1000L)
             val hours = totalSec / 3600L

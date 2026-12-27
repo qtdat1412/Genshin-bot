@@ -21,15 +21,16 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Display
 
 /**
  * Soi màu nút Q bằng MediaProjection.
  *
- * Quy ước luồng: mọi thay đổi vòng đời (tạo/huỷ projection, virtual display, reader) chỉ chạy trên
+ * Quy ước luồng: mọi thay đổi vòng đời (tạo/hủy projection, virtual display, reader) chỉ chạy trên
  * main thread. Thread "GenshinCaptureThread" chỉ nhận frame và đổi [latestImage] dưới [frameLock].
  * Khung chụp được thu gọn (tối đa [MAX_CAPTURE_LONG_EDGE], số chẵn, maxImages=2) để tiết kiệm RAM
- * và tránh tích luỹ buffer khi treo 6-8 tiếng.
+ * và tránh tích lũy buffer khi treo 6-8 tiếng.
  */
 class ScreenCaptureService : Service() {
 
@@ -44,10 +45,12 @@ class ScreenCaptureService : Service() {
 
     private val frameLock = Any()
     private var latestImage: Image? = null
+    private var latestFrameAtMs = 0L
 
     // Kích thước màn hình (không phải kích thước khung chụp) tại thời điểm tạo reader gần nhất.
     @Volatile
     private var screenWidth = 0
+
     @Volatile
     private var screenHeight = 0
 
@@ -88,19 +91,6 @@ class ScreenCaptureService : Service() {
             return START_NOT_STICKY
         }
 
-        val started = runCatching {
-            val notif = buildNotification()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-            } else {
-                startForeground(NOTIF_ID, notif)
-            }
-        }.isSuccess
-        if (!started) {
-            shutdown()
-            return START_NOT_STICKY
-        }
-
         val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
         val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
@@ -114,12 +104,25 @@ class ScreenCaptureService : Service() {
             return START_NOT_STICKY
         }
 
+        val started = runCatching {
+            val notif = buildNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            } else {
+                startForeground(NOTIF_ID, notif)
+            }
+        }.isSuccess
+        if (!started) {
+            shutdown()
+            return START_NOT_STICKY
+        }
+
         releaseAll()
 
         // Android 14: token chỉ dùng được 1 lần, có thể ném SecurityException.
         val projection = runCatching {
-            val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            mgr.getMediaProjection(resultCode, resultData)
+            val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+            mgr?.getMediaProjection(resultCode, resultData)
         }.getOrNull()
         if (projection == null) {
             shutdown()
@@ -132,7 +135,7 @@ class ScreenCaptureService : Service() {
         captureHandler = Handler(thread.looper)
 
         // Bắt buộc đăng ký callback trước khi createVirtualDisplay (Android 14+).
-        projection.registerCallback(projectionCallback, mainHandler)
+        runCatching { projection.registerCallback(projectionCallback, mainHandler) }
 
         val (w, h) = ScreenMetrics.realSize(this)
         if (!resizeCaptureSafely(w, h)) {
@@ -171,6 +174,7 @@ class ScreenCaptureService : Service() {
                 }
                 runCatching { latestImage?.close() }
                 latestImage = img
+                latestFrameAtMs = SystemClock.elapsedRealtime()
             }
         }, handler)
 
@@ -179,6 +183,7 @@ class ScreenCaptureService : Service() {
             oldReader = imageReader
             runCatching { latestImage?.close() }
             latestImage = null
+            latestFrameAtMs = 0L
             imageReader = newReader
             screenWidth = width
             screenHeight = height
@@ -209,6 +214,7 @@ class ScreenCaptureService : Service() {
                     if (imageReader === newReader) {
                         runCatching { latestImage?.close() }
                         latestImage = null
+                        latestFrameAtMs = 0L
                         imageReader = null
                         screenWidth = 0
                         screenHeight = 0
@@ -239,13 +245,18 @@ class ScreenCaptureService : Service() {
             }
             return null
         }
-        synchronized(frameLock) {
-            val img = latestImage ?: return null
-            return runCatching {
+        return synchronized(frameLock) {
+            val img = latestImage ?: return@synchronized null
+            if (latestFrameAtMs > 0L && (SystemClock.elapsedRealtime() - latestFrameAtMs) > MAX_FRAME_AGE_MS) {
+                return@synchronized null
+            }
+            runCatching {
+                val thresholds = BurstThresholdsStore.get(this)
                 PixelColorSampler.checkBurstReady(
                     img,
                     qBtnX,
                     qBtnY,
+                    thresholds = thresholds,
                     sampleRadiusPx = SAMPLE_RADIUS_PX,
                     learned = learned
                 )
@@ -265,9 +276,12 @@ class ScreenCaptureService : Service() {
             }
             return null
         }
-        synchronized(frameLock) {
-            val img = latestImage ?: return null
-            return runCatching {
+        return synchronized(frameLock) {
+            val img = latestImage ?: return@synchronized null
+            if (latestFrameAtMs > 0L && (SystemClock.elapsedRealtime() - latestFrameAtMs) > MAX_FRAME_AGE_MS) {
+                return@synchronized null
+            }
+            runCatching {
                 PixelColorSampler.measureBurst(img, qBtnX, qBtnY, sampleRadiusPx = SAMPLE_RADIUS_PX)
             }.getOrNull()
         }
@@ -337,7 +351,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun releaseAll() {
-        // Nhả VirtualDisplay TRƯỚC khi đóng ImageReader để tránh lỗi BufferQueue trên một số máy OEM.
+        // Nhả VirtualDisplay TRƯỚC khi đóng ImageReader để tránh lỗi BufferQueue trên máy OEM.
         runCatching { virtualDisplay?.surface = null }
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null
@@ -345,6 +359,7 @@ class ScreenCaptureService : Service() {
         synchronized(frameLock) {
             runCatching { latestImage?.close() }
             latestImage = null
+            latestFrameAtMs = 0L
             runCatching { imageReader?.setOnImageAvailableListener(null, null) }
             runCatching { imageReader?.close() }
             imageReader = null
@@ -382,10 +397,10 @@ class ScreenCaptureService : Service() {
         private const val NOTIF_ID = 7201
 
         private const val CAPTURE_SCALE = 0.5f
-        const val MAX_CAPTURE_LONG_EDGE = 1280
-        // 3 buffer (mỗi buffer ~2.5MB ở nửa độ phân giải) để acquireLatestImage luôn xả kịp khung cũ.
-        private const val MAX_READER_IMAGES = 3
+        const val MAX_CAPTURE_LONG_EDGE = 960
+        private const val MAX_READER_IMAGES = 2
         private const val SAMPLE_RADIUS_PX = 1
+        private const val MAX_FRAME_AGE_MS = 30_000L
 
         @Volatile
         var instance: ScreenCaptureService? = null
@@ -393,8 +408,8 @@ class ScreenCaptureService : Service() {
         fun computeCaptureDimensions(
             rawWidth: Int,
             rawHeight: Int,
-            scale: Float = CAPTURE_SCALE,
-            maxLongEdge: Int = MAX_CAPTURE_LONG_EDGE
+            maxLongEdge: Int = MAX_CAPTURE_LONG_EDGE,
+            scale: Float = CAPTURE_SCALE
         ): Pair<Int, Int> {
             if (rawWidth <= 1 || rawHeight <= 1) return 0 to 0
             val safeScale = scale.coerceIn(0.1f, 1.0f)

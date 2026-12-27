@@ -8,8 +8,10 @@ class CaptureAndCoordsMathTest {
 
     @Test
     fun captureDimensions_halfScaleKeepsAspectAndIsEven() {
-        assertEquals(540 to 1200, ScreenCaptureService.computeCaptureDimensions(1080, 2400))
-        assertEquals(1200 to 540, ScreenCaptureService.computeCaptureDimensions(2400, 1080))
+        assertEquals(540 to 960, ScreenCaptureService.computeCaptureDimensions(1080, 1920))
+        assertEquals(960 to 540, ScreenCaptureService.computeCaptureDimensions(1920, 1080))
+        assertEquals(432 to 960, ScreenCaptureService.computeCaptureDimensions(1080, 2400))
+        assertEquals(960 to 432, ScreenCaptureService.computeCaptureDimensions(2400, 1080))
     }
 
     @Test

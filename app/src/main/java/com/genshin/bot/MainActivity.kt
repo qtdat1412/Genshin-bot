@@ -1,6 +1,8 @@
 package com.genshin.bot
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -10,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextUtils
@@ -29,6 +32,7 @@ import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -40,6 +44,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var accBadge: TextView
     private lateinit var captureBadge: TextView
     private lateinit var statusMessageText: TextView
+    private lateinit var sessionSummaryText: TextView
     private lateinit var assetsSummaryText: TextView
     private lateinit var catalogSummaryText: TextView
     private lateinit var modeGroup: RadioGroup
@@ -213,6 +218,17 @@ class MainActivity : AppCompatActivity() {
             ).apply { topMargin = dp(10, density) }
         }
         statusCard.addView(statusMessageText)
+
+        sessionSummaryText = TextView(this).apply {
+            text = LiveSessionStatsHolder.snapshot.formatCompactSummary()
+            textSize = 12f
+            setTextColor(UiTheme.TEXT_MUTED)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6, density) }
+        }
+        statusCard.addView(sessionSummaryText)
         content.addView(statusCard)
 
         val modeCard = createCard(density)
@@ -241,6 +257,19 @@ class MainActivity : AppCompatActivity() {
         modeCard.addView(modeGroup)
         content.addView(modeCard)
 
+        val preflightBtn = createActionButton(
+            label = "Kiểm tra nhanh trước khi chạy",
+            fillColor = UiTheme.BG_ELEVATED,
+            pressedColor = UiTheme.BORDER,
+            borderColor = UiTheme.BORDER_STRONG,
+            textColor = UiTheme.TEXT_PRIMARY,
+            density = density,
+            minHeightDp = 44
+        ).apply {
+            setOnClickListener { runPreflightSelfCheck(density) }
+        }
+        content.addView(preflightBtn)
+
         val launchBtn = createActionButton(
             label = "Bật menu nổi",
             fillColor = UiTheme.ACCENT,
@@ -251,14 +280,11 @@ class MainActivity : AppCompatActivity() {
             minHeightDp = 48
         ).apply {
             setOnClickListener {
-                if (!hasOverlayPermission()) {
-                    statusMessageText.text = "Chưa có quyền hiển thị nổi — mở tab Cài đặt để cấp."
+                val report = evaluatePreflight(requiresBurst = false)
+                if (!report.canStart) {
+                    statusMessageText.text = report.summaryLine()
                     statusMessageText.setTextColor(UiTheme.DANGER_TEXT)
-                    return@setOnClickListener
-                }
-                if (!isAccessibilityEnabled()) {
-                    statusMessageText.text = "Chưa bật Trợ năng — mở tab Cài đặt để bật."
-                    statusMessageText.setTextColor(UiTheme.DANGER_TEXT)
+                    runPreflightSelfCheck(density)
                     return@setOnClickListener
                 }
                 val checked = findViewById<RadioButton>(modeGroup.checkedRadioButtonId)
@@ -472,7 +498,19 @@ class MainActivity : AppCompatActivity() {
             background = UiTheme.rounded(UiTheme.BG_ROOT, UiTheme.BORDER, 10f, density)
             setPadding(dp(8, density), dp(8, density), dp(8, density), dp(8, density))
         }
-        CatalogRepository.loadIcon(this, item.iconLocal)?.let { iconView.setImageBitmap(it) }
+        if (item.iconLocal.isNotBlank() && !iconExecutor.isShutdown) {
+            val iconPath = item.iconLocal
+            iconExecutor.execute {
+                val bmp = CatalogRepository.loadIcon(this, iconPath)
+                if (bmp != null) {
+                    uiHandler.post {
+                        if (!isDestroyed && !isFinishing) {
+                            iconView.setImageBitmap(bmp)
+                        }
+                    }
+                }
+            }
+        }
         box.addView(iconView)
 
         box.addView(TextView(this).apply {
@@ -498,7 +536,7 @@ class MainActivity : AppCompatActivity() {
             append("Khu vực: $regionsStr\n")
             append("Phân loại: ${formatSubcategory(item.subcategory)}")
             if (item.tags.isNotEmpty()) {
-                append("\nTag: ${item.tags.joinToString(", ")}")
+                append("\nNhãn: ${item.tags.joinToString(", ")}")
             }
         }
         box.addView(TextView(this).apply {
@@ -612,7 +650,7 @@ class MainActivity : AppCompatActivity() {
                     val bmp = CatalogRepository.loadIcon(this@MainActivity, path)
                     if (bmp != null) {
                         uiHandler.post {
-                            if (holder.icon.tag == path) {
+                            if (!isDestroyed && !isFinishing && holder.icon.tag == path) {
                                 holder.icon.setImageBitmap(bmp)
                             }
                         }
@@ -661,7 +699,7 @@ class MainActivity : AppCompatActivity() {
         permCard.addView(createSectionTitle("QUYỀN HỆ THỐNG", density))
 
         permCard.addView(createActionButton(
-            label = "1. Quyền hiển thị nổi (Overlay)",
+            label = "1. Quyền hiển thị nổi",
             fillColor = UiTheme.BG_ELEVATED,
             pressedColor = UiTheme.BORDER,
             borderColor = UiTheme.BORDER,
@@ -682,7 +720,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         permCard.addView(createActionButton(
-            label = "2. Dịch vụ Trợ năng (Accessibility)",
+            label = "2. Dịch vụ Trợ năng",
             fillColor = UiTheme.BG_ELEVATED,
             pressedColor = UiTheme.BORDER,
             borderColor = UiTheme.BORDER,
@@ -699,7 +737,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         permCard.addView(createActionButton(
-            label = "3. Quyền soi màu nút Q (MediaProjection)",
+            label = "3. Quyền soi màu nút Q",
             fillColor = UiTheme.BG_ELEVATED,
             pressedColor = UiTheme.BORDER,
             borderColor = UiTheme.BORDER,
@@ -714,7 +752,51 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
+
+        permCard.addView(createActionButton(
+            label = "4. Bỏ tối ưu hóa pin (treo 6–8 tiếng)",
+            fillColor = UiTheme.BG_ELEVATED,
+            pressedColor = UiTheme.BORDER,
+            borderColor = UiTheme.BORDER,
+            textColor = UiTheme.TEXT_PRIMARY,
+            density = density
+        ).apply {
+            setOnClickListener { openBatteryOptimizationSettings() }
+        })
         content.addView(permCard)
+
+        val backupCard = createCard(density)
+        backupCard.addView(createSectionTitle("SAO LƯU & KHÔI PHỤC CẤU HÌNH (JSON)", density))
+        backupCard.addView(TextView(this).apply {
+            text = "Lưu toàn bộ tọa độ nút, combo tùy biến, mẫu màu Q, Lặp chạm, tự dừng & bảo vệ để cài lại APK không cần căn lại."
+            textSize = 12.5f
+            setTextColor(UiTheme.TEXT_SECONDARY)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6, density) }
+        })
+        backupCard.addView(createActionButton(
+            label = "Sao chép cấu hình JSON",
+            fillColor = UiTheme.ACCENT_SUBTLE,
+            pressedColor = UiTheme.BORDER,
+            borderColor = UiTheme.ACCENT,
+            textColor = UiTheme.ACCENT,
+            density = density
+        ).apply {
+            setOnClickListener { exportConfigJsonToClipboard() }
+        })
+        backupCard.addView(createActionButton(
+            label = "Dán & Khôi phục cấu hình JSON",
+            fillColor = UiTheme.BG_ELEVATED,
+            pressedColor = UiTheme.BORDER,
+            borderColor = UiTheme.BORDER,
+            textColor = UiTheme.TEXT_PRIMARY,
+            density = density
+        ).apply {
+            setOnClickListener { showImportConfigDialog(density) }
+        })
+        content.addView(backupCard)
 
         val dataCard = createCard(density)
         dataCard.addView(createSectionTitle("DỮ LIỆU & HÌNH ẢNH", density))
@@ -917,6 +999,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @Suppress("UNUSED_PARAMETER")
     private fun createSectionTitle(text: String, density: Float): TextView {
         return TextView(this).apply {
             this.text = text
@@ -1020,10 +1103,13 @@ class MainActivity : AppCompatActivity() {
         val accOk = isAccessibilityEnabled()
         val capOk = ScreenCaptureService.instance != null
 
-        styleStatusPill(overlayBadge, if (overlayOk) "Overlay: OK" else "Overlay: Tắt", overlayOk, density)
-        styleStatusPill(accBadge, if (accOk) "Trợ năng: OK" else "Trợ năng: Tắt", accOk, density)
+        styleStatusPill(overlayBadge, if (overlayOk) "Menu nổi: Bật" else "Menu nổi: Tắt", overlayOk, density)
+        styleStatusPill(accBadge, if (accOk) "Trợ năng: Bật" else "Trợ năng: Tắt", accOk, density)
         styleStatusPill(captureBadge, if (capOk) "Soi Q: Bật" else "Soi Q: Tắt", capOk, density)
 
+        if (::sessionSummaryText.isInitialized) {
+            sessionSummaryText.text = LiveSessionStatsHolder.snapshot.formatCompactSummary()
+        }
         refreshAssetsSummary()
     }
 
@@ -1047,6 +1133,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_BACKGROUND) {
+            CatalogRepository.clearIconCache()
+        }
+    }
+
     override fun onDestroy() {
         uiHandler.removeCallbacksAndMessages(null)
         iconExecutor.shutdownNow()
@@ -1057,8 +1150,179 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences(PREFS_ASSETS, MODE_PRIVATE)
         val mats = SafePrefs.getStringSetSafe(prefs, KEY_MATERIAL_IMAGES).size
         val trees = SafePrefs.getStringSetSafe(prefs, KEY_TREE_IMAGES).size
-        catalogSummaryText.text = "Catalog: $materialCatalogCount nguyên liệu • $woodCatalogCount gỗ"
+        catalogSummaryText.text = "Danh mục: $materialCatalogCount nguyên liệu • $woodCatalogCount gỗ"
         assetsSummaryText.text = "Ảnh đã chọn: $mats nguyên liệu • $trees cây"
+    }
+
+    private fun evaluatePreflight(requiresBurst: Boolean): PreflightReport {
+        return PreflightChecker.evaluate(
+            PreflightInput(
+                hasOverlayPermission = hasOverlayPermission(),
+                hasAccessibilityService = isAccessibilityEnabled(),
+                hasScreenCapture = ScreenCaptureService.instance != null,
+                isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations(),
+                buttonCoords = ButtonCoordsStore.getAll(this),
+                requiresBurstDetection = requiresBurst
+            )
+        )
+    }
+
+    private fun runPreflightSelfCheck(density: Float) {
+        val report = evaluatePreflight(requiresBurst = true)
+        statusMessageText.text = report.summaryLine()
+        statusMessageText.setTextColor(
+            when {
+                !report.canStart -> UiTheme.DANGER_TEXT
+                report.hasWarnings -> UiTheme.WARN_TEXT
+                else -> UiTheme.SUCCESS_TEXT
+            }
+        )
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(UiTheme.BG_SURFACE)
+            setPadding(dp(18, density), dp(16, density), dp(18, density), dp(12, density))
+        }
+        box.addView(TextView(this).apply {
+            text = "Kiểm tra trước khi chạy"
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(UiTheme.TEXT_PRIMARY)
+            setPadding(0, 0, 0, dp(8, density))
+        })
+        box.addView(TextView(this).apply {
+            text = report.formatDetail()
+            textSize = 13f
+            setTextColor(UiTheme.TEXT_SECONDARY)
+        })
+
+        val dialogScroll = ScrollView(this).apply {
+            setBackgroundColor(UiTheme.BG_SURFACE)
+            addView(box)
+        }
+        val builder = AlertDialog.Builder(this)
+            .setView(dialogScroll)
+            .setPositiveButton("Đóng", null)
+        if (!isIgnoringBatteryOptimizations()) {
+            builder.setNeutralButton("Cài đặt pin") { _, _ ->
+                openBatteryOptimizationSettings()
+            }
+        }
+        builder.show()
+    }
+
+    private fun exportConfigJsonToClipboard() {
+        val json = BotConfigBackup.exportJson(BotConfigBackup.captureFromContext(this))
+        val ok = runCatching {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("GenshinBot Config JSON", json))
+            true
+        }.getOrDefault(false)
+        val msg = if (ok) {
+            "Đã sao chép JSON cấu hình (nút + combo + mẫu Q + Lặp chạm + bảo vệ)."
+        } else {
+            "Không thể sao chép vào bộ nhớ tạm."
+        }
+        statusMessageText.text = msg
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showImportConfigDialog(density: Float) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(UiTheme.BG_SURFACE)
+            setPadding(dp(16, density), dp(16, density), dp(16, density), dp(8, density))
+        }
+        box.addView(TextView(this).apply {
+            text = "Khôi phục cấu hình từ JSON"
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(UiTheme.TEXT_PRIMARY)
+            setPadding(0, 0, 0, dp(6, density))
+        })
+        box.addView(TextView(this).apply {
+            text = "Dán chuỗi JSON đã sao lưu vào ô dưới đây:"
+            textSize = 12.5f
+            setTextColor(UiTheme.TEXT_SECONDARY)
+            setPadding(0, 0, 0, dp(8, density))
+        })
+
+        val clipText = runCatching {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        }.getOrDefault("")
+
+        val input = EditText(this).apply {
+            hint = "{ \"schemaVersion\": 1, \"buttons\": ... }"
+            setHintTextColor(UiTheme.TEXT_MUTED)
+            setTextColor(UiTheme.TEXT_PRIMARY)
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            minLines = 5
+            maxLines = 9
+            gravity = Gravity.TOP or Gravity.START
+            setPadding(dp(10, density), dp(8, density), dp(10, density), dp(8, density))
+            background = UiTheme.rounded(UiTheme.BG_ROOT, UiTheme.BORDER, 8f, density)
+            if (clipText.startsWith("{") && clipText.endsWith("}")) {
+                setText(clipText)
+            }
+        }
+        box.addView(input)
+
+        val dialogScroll = ScrollView(this).apply {
+            setBackgroundColor(UiTheme.BG_SURFACE)
+            addView(box)
+        }
+
+        AlertDialog.Builder(this)
+            .setView(dialogScroll)
+            .setPositiveButton("Khôi phục") { _, _ ->
+                when (val result = BotConfigBackup.importJson(input.text?.toString().orEmpty())) {
+                    is ConfigImportResult.Failure -> {
+                        statusMessageText.text = result.errorMessage
+                        statusMessageText.setTextColor(UiTheme.DANGER_TEXT)
+                        Toast.makeText(this, result.errorMessage, Toast.LENGTH_LONG).show()
+                    }
+                    is ConfigImportResult.Success -> {
+                        BotConfigBackup.applyToContext(this, result.snapshot)
+                        runCatching {
+                            startService(
+                                Intent(this, FloatingOverlayService::class.java).apply {
+                                    action = FloatingOverlayService.ACTION_RELOAD_CONFIG
+                                }
+                            )
+                        }
+                        val warnText = if (result.warnings.isEmpty()) {
+                            "Đã khôi phục toàn bộ cấu hình thành công."
+                        } else {
+                            "Đã khôi phục (${result.warnings.joinToString("; ")})."
+                        }
+                        statusMessageText.text = warnText
+                        statusMessageText.setTextColor(UiTheme.SUCCESS_TEXT)
+                        Toast.makeText(this, warnText, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            .setNegativeButton("Hủy", null)
+            .show()
+    }
+
+    private fun openBatteryOptimizationSettings() {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        } else {
+            Intent(Settings.ACTION_SETTINGS)
+        }
+        runCatching { startActivity(intent) }
+            .onFailure {
+                runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+            }
+    }
+
+    private fun isIgnoringBatteryOptimizations(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val pm = getSystemService(POWER_SERVICE) as? PowerManager ?: return true
+        return runCatching { pm.isIgnoringBatteryOptimizations(packageName) }.getOrDefault(false)
     }
 
     private fun hasOverlayPermission(): Boolean {

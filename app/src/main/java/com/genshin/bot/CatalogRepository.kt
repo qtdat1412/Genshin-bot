@@ -72,6 +72,7 @@ object CatalogRepository {
         }
     }
 
+    /** Giải phóng bộ đệm icon khi app xuống nền hoặc thiếu RAM */
     fun clearIconCache() {
         iconCache.evictAll()
     }

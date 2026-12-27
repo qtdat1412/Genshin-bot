@@ -2,7 +2,7 @@ name: Build Genshin-bot APK
 
 on:
   push:
-    branches: [ "main", "master", "auto-fix-overnight" ]
+    branches: [ "main", "master", "auto-fix-overnight", "exp-gemini-stress-test" ]
   workflow_dispatch:
 
 jobs:
