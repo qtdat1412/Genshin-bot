@@ -92,3 +92,21 @@ enum class MacroMode(
         }
     }
 }
+
+/** Chuỗi chạm chuẩn để đóng bảng "Địa Mạch Bất Thường" (2 lần tại x=50%, y=20%, cách nhau 350ms, nghỉ 450ms). */
+object DomainMacroSteps {
+    fun buildLeyLineDismissSteps(): List<TapStep> = listOf(
+        TapStep(
+            xPct = ResinDomainConfig.DISMISS_POPUP_X,
+            yPct = ResinDomainConfig.DISMISS_POPUP_Y,
+            delayMs = ResinDomainConfig.DISMISS_POPUP_TAP_GAP_MS,
+            jitterMs = 0L
+        ),
+        TapStep(
+            xPct = ResinDomainConfig.DISMISS_POPUP_X,
+            yPct = ResinDomainConfig.DISMISS_POPUP_Y,
+            delayMs = ResinDomainConfig.DISMISS_POPUP_AFTER_WAIT_MS,
+            jitterMs = 0L
+        )
+    )
+}

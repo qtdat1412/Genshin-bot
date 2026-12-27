@@ -133,8 +133,9 @@ data class TeamSlotMapping(
     }
 }
 
-/** Cấu hình thực chiến cho Bí cảnh (di chuyển chìa, tự xả Nhựa Cô Đặc, ánh xạ ô 1-4, bỏ qua soi Q). */
+/** Cấu hình thực chiến cho Bí cảnh (tự tắt Địa Mạch, di chuyển chìa, tự xả Nhựa Cô Đặc, ánh xạ ô 1-4, bỏ qua soi Q). */
 data class DomainFarmConfig(
+    val autoDismissLeyLineDisorder: Boolean = true,
     val doorWalkToKeyMs: Long = ResinDomainConfig.DOOR_TO_KEY_MS,
     val retryWalkToKeyMs: Long = ResinDomainConfig.RETRY_TO_KEY_MS,
     val walkToTreeMs: Long = ResinDomainConfig.DEFAULT_WALK_TO_TREE_MS,
@@ -146,6 +147,7 @@ data class DomainFarmConfig(
     val flinsSlotMapping: TeamSlotMapping = TeamSlotMapping.DEFAULT
 ) {
     fun sanitized(): DomainFarmConfig = DomainFarmConfig(
+        autoDismissLeyLineDisorder = autoDismissLeyLineDisorder,
         doorWalkToKeyMs = doorWalkToKeyMs.coerceIn(MIN_WALK_MS, MAX_WALK_MS),
         retryWalkToKeyMs = retryWalkToKeyMs.coerceIn(MIN_WALK_MS, MAX_WALK_MS),
         walkToTreeMs = walkToTreeMs.coerceIn(MIN_WALK_MS, MAX_WALK_MS),
@@ -181,6 +183,7 @@ data class DomainFarmConfig(
 
 object DomainFarmStore {
     const val PREFS_NAME = "genshin_bot_domain_farm"
+    const val KEY_AUTO_DISMISS_LEY_LINE = "auto_dismiss_ley_line_disorder"
     const val KEY_DOOR_WALK_MS = "door_walk_to_key_ms"
     const val KEY_RETRY_WALK_MS = "retry_walk_to_key_ms"
     const val KEY_TREE_WALK_MS = "walk_to_tree_ms"
@@ -193,6 +196,7 @@ object DomainFarmStore {
 
     fun loadFrom(prefs: SharedPreferences): DomainFarmConfig {
         val d = DomainFarmConfig.DEFAULT
+        val autoDismiss = SafePrefs.getBooleanSafe(prefs, KEY_AUTO_DISMISS_LEY_LINE, d.autoDismissLeyLineDisorder)
         val doorMs = SafePrefs.getIntSafe(prefs, KEY_DOOR_WALK_MS, d.doorWalkToKeyMs.toInt()).toLong()
         val retryMs = SafePrefs.getIntSafe(prefs, KEY_RETRY_WALK_MS, d.retryWalkToKeyMs.toInt()).toLong()
         val treeMs = SafePrefs.getIntSafe(prefs, KEY_TREE_WALK_MS, d.walkToTreeMs.toInt()).toLong()
@@ -203,6 +207,7 @@ object DomainFarmStore {
         val mavSlots = TeamSlotMapping.decode(SafePrefs.getStringSafe(prefs, KEY_MAVUIKA_SLOTS, null))
         val flinsSlots = TeamSlotMapping.decode(SafePrefs.getStringSafe(prefs, KEY_FLINS_SLOTS, null))
         return DomainFarmConfig(
+            autoDismissLeyLineDisorder = autoDismiss,
             doorWalkToKeyMs = doorMs,
             retryWalkToKeyMs = retryMs,
             walkToTreeMs = treeMs,
@@ -224,6 +229,7 @@ object DomainFarmStore {
         runCatching {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
+                .putBoolean(KEY_AUTO_DISMISS_LEY_LINE, c.autoDismissLeyLineDisorder)
                 .putInt(KEY_DOOR_WALK_MS, c.doorWalkToKeyMs.toInt())
                 .putInt(KEY_RETRY_WALK_MS, c.retryWalkToKeyMs.toInt())
                 .putInt(KEY_TREE_WALK_MS, c.walkToTreeMs.toInt())
@@ -235,6 +241,50 @@ object DomainFarmStore {
                 .putString(KEY_FLINS_SLOTS, c.flinsSlotMapping.encode())
                 .apply()
         }
+    }
+}
+
+/**
+ * Chuỗi thao tác vào Bí cảnh trước khi mở chìa:
+ * Thu gọn menu nổi (chờ 300ms) -> Chạm 2 lần tắt bảng Địa Mạch Bất Thường tại (50%, 20%) cách 350ms,
+ * chờ 450ms -> Đẩy Joystick chạy tới chìa (4200ms lần đầu / 1800ms đánh lại).
+ */
+sealed class DomainEntryStep {
+    data class CollapseOverlay(val settleAfterMs: Long) : DomainEntryStep()
+    data class TapDismissLeyLine(val xPct: Float, val yPct: Float, val waitAfterMs: Long) : DomainEntryStep()
+    data class PushJoystickToKey(val holdMs: Long) : DomainEntryStep()
+}
+
+object DomainEntryPlanner {
+    fun buildSteps(
+        config: DomainFarmConfig,
+        isFirstEntryFromDoor: Boolean,
+        panelExpanded: Boolean
+    ): List<DomainEntryStep> {
+        val clean = config.sanitized()
+        val list = ArrayList<DomainEntryStep>(4)
+        if (panelExpanded) {
+            list += DomainEntryStep.CollapseOverlay(
+                settleAfterMs = ResinDomainConfig.PANEL_COLLAPSE_SETTLE_MS
+            )
+        }
+        if (isFirstEntryFromDoor && clean.autoDismissLeyLineDisorder) {
+            list += DomainEntryStep.TapDismissLeyLine(
+                xPct = ResinDomainConfig.DISMISS_POPUP_X,
+                yPct = ResinDomainConfig.DISMISS_POPUP_Y,
+                waitAfterMs = ResinDomainConfig.DISMISS_POPUP_TAP_GAP_MS
+            )
+            list += DomainEntryStep.TapDismissLeyLine(
+                xPct = ResinDomainConfig.DISMISS_POPUP_X,
+                yPct = ResinDomainConfig.DISMISS_POPUP_Y,
+                waitAfterMs = ResinDomainConfig.DISMISS_POPUP_AFTER_WAIT_MS
+            )
+        }
+        val walkMs = if (isFirstEntryFromDoor) clean.doorWalkToKeyMs else clean.retryWalkToKeyMs
+        if (walkMs > 0L) {
+            list += DomainEntryStep.PushJoystickToKey(holdMs = walkMs)
+        }
+        return list
     }
 }
 
@@ -307,9 +357,13 @@ object ResinDomainConfig {
     const val NOTICE_MESSAGE =
         "Mặc định chế độ Nhận thưởng là Thủ công (an toàn); bật Cô Đặc (40) hoặc Thường (20) nếu muốn bot tự nhận thưởng & đánh lại."
 
-    // Hằng số di chuyển & nhận thưởng Bí cảnh
+    // Hằng số tắt bảng Địa Mạch Bất Thường, di chuyển & nhận thưởng Bí cảnh
+    const val PANEL_COLLAPSE_SETTLE_MS = 300L
     const val DISMISS_POPUP_X = 0.50f
-    const val DISMISS_POPUP_Y = 0.22f
+    const val DISMISS_POPUP_Y = 0.20f
+    const val DISMISS_POPUP_TAP_COUNT = 2
+    const val DISMISS_POPUP_TAP_GAP_MS = 350L
+    const val DISMISS_POPUP_AFTER_WAIT_MS = 450L
     const val JOYSTICK_DRAG_UP_PCT = 0.22f
     const val DOOR_TO_KEY_MS = 4200L
     const val RETRY_TO_KEY_MS = 1800L

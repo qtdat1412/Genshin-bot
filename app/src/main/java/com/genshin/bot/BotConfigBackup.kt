@@ -323,6 +323,7 @@ object BotConfigBackup {
             }
             appendLine("  },")
             appendLine("  \"domainFarm\": {")
+            appendLine("    \"autoDismissLeyLineDisorder\": ${cleanDomain.autoDismissLeyLineDisorder},")
             appendLine("    \"doorWalkToKeyMs\": ${cleanDomain.doorWalkToKeyMs},")
             appendLine("    \"retryWalkToKeyMs\": ${cleanDomain.retryWalkToKeyMs},")
             appendLine("    \"walkToTreeMs\": ${cleanDomain.walkToTreeMs},")
@@ -562,6 +563,8 @@ object BotConfigBackup {
             is Map<*, *> -> {
                 val def = DomainFarmConfig.DEFAULT
                 DomainFarmConfig(
+                    autoDismissLeyLineDisorder = (dfRaw["autoDismissLeyLineDisorder"] as? Boolean)
+                        ?: def.autoDismissLeyLineDisorder,
                     doorWalkToKeyMs = (dfRaw["doorWalkToKeyMs"] as? Number)?.toLong() ?: def.doorWalkToKeyMs,
                     retryWalkToKeyMs = (dfRaw["retryWalkToKeyMs"] as? Number)?.toLong() ?: def.retryWalkToKeyMs,
                     walkToTreeMs = (dfRaw["walkToTreeMs"] as? Number)?.toLong() ?: def.walkToTreeMs,

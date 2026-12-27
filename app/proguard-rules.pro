@@ -30,7 +30,6 @@
 -keep class com.genshin.bot.DomainFarmConfig { *; }
 -keep class com.genshin.bot.EmergencyKeyConfig { *; }
 -keep class com.genshin.bot.HumanizedInputConfig { *; }
--keep class com.genshin.bot.JoystickHoldChunk { *; }
 -keep class com.genshin.bot.JoystickPushPlan { *; }
 -keep class com.genshin.bot.LearnedBurstSample { *; }
 -keep class com.genshin.bot.MultiTapConfig { *; }

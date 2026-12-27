@@ -40,21 +40,13 @@ data class HumanizedInputConfig(
     }
 }
 
-/** Một nhịp giữ vi chuyển động 1-2px tại đỉnh Joystick để Android/HyperOS không cắt cử chỉ giữ. */
-data class JoystickHoldChunk(
-    val fromX: Float,
-    val fromY: Float,
-    val toX: Float,
-    val toY: Float,
-    val durationMs: Long,
-    val willContinue: Boolean
-)
-
 /**
- * Kế hoạch cử chỉ đẩy Joystick 2 pha chuẩn cho Genshin Mobile (Android / HyperOS):
- * - Pha 1: vuốt thẳng đứng đúng 120ms từ tâm Joystick (centerX, centerY) lên đỉnh (centerX, apexY).
- * - Pha 2: giữ liên tục tại đỉnh kèm vi chuyển động 1-2px trong suốt holdDurationMs.
- * TUYỆT ĐỐI không áp dụng HumanizedInput lên tọa độ hay thời lượng Joystick.
+ * Kế hoạch cử chỉ đẩy Joystick 2 pha `continueStroke` chuẩn Android API 26+ cho Genshin Mobile:
+ * - Pha 1: `StrokeDescription(swipePath, 0, 120L, true)` vuốt thẳng 120ms từ đúng Tâm Joystick (centerX, centerY)
+ *   lên đỉnh (apexX, apexY = centerY - radius) với radius tối thiểu 20% chiều cao màn ngang (~200-240px).
+ * - Pha 2: Ngay trong `onCompleted` của Pha 1, gọi `stroke1.continueStroke(holdPath, 0, holdDurationMs, false)`
+ *   giữ nguyên ngón tay tại đỉnh (vi chuyển động 1px tới altApexY) suốt holdDurationMs.
+ * TUYỆT ĐỐI không gộp vuốt và giữ vào 1 Path và TẮT hoàn toàn HumanizedInput cho cả 2 pha.
  */
 data class JoystickPushPlan(
     val centerX: Float,
@@ -62,15 +54,20 @@ data class JoystickPushPlan(
     val apexX: Float,
     val apexY: Float,
     val altApexY: Float,
+    val radiusPx: Float,
     val swipeDurationMs: Long,
     val totalHoldDurationMs: Long,
-    val holdChunks: List<JoystickHoldChunk>
-)
+    val phase1WillContinue: Boolean = true,
+    val phase2WillContinue: Boolean = false
+) {
+    fun formatCoordSummary(): String =
+        "(${centerX.toInt()},${centerY.toInt()})->(${apexX.toInt()},${apexY.toInt()})"
+}
 
 object JoystickGesturePlanner {
     const val DEFAULT_SWIPE_MS = 120L
-    const val DEFAULT_HOLD_CHUNK_MS = 250L
-    const val MICRO_MOVE_PX = 1.5f
+    const val MIN_RADIUS_HEIGHT_PCT = 0.20f
+    const val MICRO_MOVE_PX = 1.0f
     private const val MAX_HOLD_MS = 60_000L
 
     fun buildPushPlan(
@@ -80,12 +77,13 @@ object JoystickGesturePlanner {
         screenWidth: Int,
         screenHeight: Int,
         holdDurationMs: Long,
-        swipeDurationMs: Long = DEFAULT_SWIPE_MS,
-        chunkMs: Long = DEFAULT_HOLD_CHUNK_MS
+        swipeDurationMs: Long = DEFAULT_SWIPE_MS
     ): JoystickPushPlan {
         val safeW = screenWidth.coerceAtLeast(10)
         val safeH = screenHeight.coerceAtLeast(10)
         val maxY = (safeH - 2).coerceAtLeast(2).toFloat()
+        val landscapeHeight = minOf(safeW, safeH).toFloat()
+        val minRadiusPx = (landscapeHeight * MIN_RADIUS_HEIGHT_PCT).coerceAtLeast(24f)
 
         // Tọa độ tuyệt đối từ tâm Joystick, jitterX = 0, jitterY = 0 (không qua HumanizedInput).
         val (cx, cy) = ButtonCoordsStore.toScreenPixel(
@@ -108,9 +106,10 @@ object JoystickGesturePlanner {
             fallbackX = BotButton.JOYSTICK.defaultX,
             fallbackY = (BotButton.JOYSTICK.defaultY - ResinDomainConfig.JOYSTICK_DRAG_UP_PCT).coerceAtLeast(0.05f)
         )
-        // Đảm bảo điểm đỉnh luôn nằm phía trên tâm Joystick.
-        val apexY = minOf(rawApexY, (cy - 24f).coerceAtLeast(2f)).coerceIn(2f, maxY)
-        // Vi chuyển động 1.5px quanh điểm đỉnh để bộ lọc cảm ứng HyperOS luôn nhận sự kiện MOVE sống.
+        // Đảm bảo bán kính đẩy lên tối thiểu 20% chiều cao màn ngang (~200-240px trên 1080p), kẹp biên màn hình an toàn.
+        val apexY = minOf(rawApexY, cy - minRadiusPx).coerceIn(2f, maxY)
+        val radiusPx = (cy - apexY).coerceAtLeast(0f)
+        // Vi chuyển động đúng 1px tại điểm đỉnh cho Pha 2 continueStroke.
         val altApexY = if (apexY - MICRO_MOVE_PX >= 1f) {
             apexY - MICRO_MOVE_PX
         } else {
@@ -119,29 +118,6 @@ object JoystickGesturePlanner {
 
         val safeSwipeMs = swipeDurationMs.coerceIn(60L, 400L)
         val safeHoldMs = holdDurationMs.coerceIn(60L, MAX_HOLD_MS)
-        val safeChunkMs = chunkMs.coerceIn(80L, 600L)
-
-        val chunks = ArrayList<JoystickHoldChunk>()
-        var remaining = safeHoldMs
-        var atAlt = false
-        while (remaining > 0L) {
-            val step = if (remaining <= safeChunkMs + 30L) remaining else safeChunkMs
-            val nextRem = remaining - step
-            val fromY = if (atAlt) altApexY else apexY
-            val toY = if (atAlt) apexY else altApexY
-            chunks.add(
-                JoystickHoldChunk(
-                    fromX = cx,
-                    fromY = fromY,
-                    toX = cx,
-                    toY = toY,
-                    durationMs = step,
-                    willContinue = nextRem > 0L
-                )
-            )
-            atAlt = !atAlt
-            remaining = nextRem
-        }
 
         return JoystickPushPlan(
             centerX = cx,
@@ -149,9 +125,11 @@ object JoystickGesturePlanner {
             apexX = cx,
             apexY = apexY,
             altApexY = altApexY,
+            radiusPx = radiusPx,
             swipeDurationMs = safeSwipeMs,
             totalHoldDurationMs = safeHoldMs,
-            holdChunks = chunks
+            phase1WillContinue = true,
+            phase2WillContinue = false
         )
     }
 }

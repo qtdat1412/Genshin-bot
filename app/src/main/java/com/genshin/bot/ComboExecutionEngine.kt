@@ -4,7 +4,14 @@ enum class GestureOutcome {
     COMPLETED,
     CANCELLED,
     DISPATCH_FAILED,
-    TIMED_OUT
+    TIMED_OUT;
+
+    fun toCallbackLogLabel(): String = when (this) {
+        COMPLETED -> "onCompleted"
+        CANCELLED -> "onCancelled"
+        DISPATCH_FAILED -> "onCancelled(dispatch_failed)"
+        TIMED_OUT -> "onCancelled(timeout)"
+    }
 }
 
 data class StepTimingResult(
@@ -157,6 +164,9 @@ class ComboExecutionEngine(
     var currentStepIndex: Int = 0
         private set
 
+    var activeSlot: Int = 1
+        private set
+
     var runToken: Int = 0
         private set
 
@@ -168,13 +178,15 @@ class ComboExecutionEngine(
     }
 
     fun startPlan(plan: ResinPlan, nowMs: Long, presetTeam: ResinTeam? = null): Int {
+        val safeStartSlot = plan.startActiveSlot.coerceIn(1, 4)
         val lockedSteps = ResinDomainConfig.enforceAnimationLocks(
-            ResinDomainConfig.withSlots(plan.steps, startActive = plan.startActiveSlot)
+            ResinDomainConfig.withSlots(plan.steps, startActive = safeStartSlot)
         )
         activeTeam = presetTeam
-        activePlan = plan.copy(steps = lockedSteps)
+        activePlan = plan.copy(steps = lockedSteps, startActiveSlot = safeStartSlot)
         steps = lockedSteps
         currentStepIndex = 0
+        activeSlot = safeStartSlot
         pausedByAccessibilityLoss = false
         frameDropGuard.reset()
         runToken++
@@ -217,14 +229,30 @@ class ComboExecutionEngine(
             onAccessibilityLost(nowMs)
             return StepDispatchDecision.PausedForAccessibility
         }
-        if (currentStepIndex >= steps.size) {
-            return StepDispatchDecision.LoopCompleted
+        while (currentStepIndex < steps.size) {
+            val raw = steps[currentStepIndex]
+            if (MobilePartySlotMapper.isSwitchButton(raw.button) && raw.slot in 1..4) {
+                val mappedBtn = MobilePartySlotMapper.slotButtonFor(activeSlot, raw.slot)
+                if (mappedBtn == null) {
+                    // targetSlot == activeSlot -> bỏ qua thao tác đổi trùng nhân vật đang đứng sân
+                    currentStepIndex++
+                    continue
+                }
+                val resolved = if (mappedBtn == raw.button) raw else raw.copy(button = mappedBtn)
+                return StepDispatchDecision.Execute(
+                    action = resolved,
+                    stepIndex = currentStepIndex,
+                    totalSteps = steps.size
+                )
+            }
+            val synced = if (raw.slot == activeSlot) raw else raw.copy(slot = activeSlot)
+            return StepDispatchDecision.Execute(
+                action = synced,
+                stepIndex = currentStepIndex,
+                totalSteps = steps.size
+            )
         }
-        return StepDispatchDecision.Execute(
-            action = steps[currentStepIndex],
-            stepIndex = currentStepIndex,
-            totalSteps = steps.size
-        )
+        return StepDispatchDecision.LoopCompleted
     }
 
     /** Tính ngưỡng delay tối thiểu an toàn cho bước hiện tại để Humanized jitter không cắt phạm animation lock. */
@@ -294,6 +322,20 @@ class ComboExecutionEngine(
             )
         }
 
+        if (outcome == GestureOutcome.COMPLETED) {
+            val finishedStep = steps.getOrNull(currentStepIndex)
+            if (finishedStep != null && MobilePartySlotMapper.isSwitchButton(finishedStep.button)) {
+                val appliedBtn = if (finishedStep.slot in 1..4) {
+                    MobilePartySlotMapper.slotButtonFor(activeSlot, finishedStep.slot)
+                } else {
+                    finishedStep.button
+                }
+                if (appliedBtn != null) {
+                    activeSlot = MobilePartySlotMapper.nextActiveSlot(activeSlot, appliedBtn)
+                }
+            }
+        }
+
         currentStepIndex++
         if (currentStepIndex >= steps.size) {
             currentStepIndex = 0
@@ -351,6 +393,7 @@ class ComboExecutionEngine(
         activePlan = null
         steps = emptyList()
         currentStepIndex = 0
+        activeSlot = 1
         pausedByAccessibilityLoss = false
         frameDropGuard.reset()
         session.stop(nowMs, reason)

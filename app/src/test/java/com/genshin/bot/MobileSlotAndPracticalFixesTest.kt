@@ -11,11 +11,149 @@ import kotlin.math.abs
 class MobileSlotAndPracticalFixesTest {
 
     @Test
-    fun mobilePartySlotMapper_full4x4Matrix_matchesExactGenshinMobileShiftRule() {
+    fun leyLineDisorderAutoDismiss_collapsesOverlayWaits300msDoubleTapsAt50x20AndRunsToKey() {
+        val defaultCfg = DomainFarmConfig.DEFAULT
+        assertTrue("Mặc định phải bật tự đóng bảng Địa Mạch Bất Thường", defaultCfg.autoDismissLeyLineDisorder)
+        assertEquals(0.50f, ResinDomainConfig.DISMISS_POPUP_X, 0.0001f)
+        assertEquals(0.20f, ResinDomainConfig.DISMISS_POPUP_Y, 0.0001f)
+
+        // 1. Lượt vào bí cảnh lần đầu khi menu nổi đang mở:
+        // Thu gọn menu -> chờ 300ms -> chạm (50%, 20%) chờ 350ms -> chạm (50%, 20%) chờ 450ms -> chạy tới chìa 4200ms
+        val firstEntrySteps = DomainEntryPlanner.buildSteps(
+            config = defaultCfg,
+            isFirstEntryFromDoor = true,
+            panelExpanded = true
+        )
+        assertEquals(4, firstEntrySteps.size)
+        val collapse = firstEntrySteps[0] as DomainEntryStep.CollapseOverlay
+        assertEquals(300L, collapse.settleAfterMs)
+
+        val tap1 = firstEntrySteps[1] as DomainEntryStep.TapDismissLeyLine
+        assertEquals(0.50f, tap1.xPct, 0.0001f)
+        assertEquals(0.20f, tap1.yPct, 0.0001f)
+        assertEquals(350L, tap1.waitAfterMs)
+
+        val tap2 = firstEntrySteps[2] as DomainEntryStep.TapDismissLeyLine
+        assertEquals(0.50f, tap2.xPct, 0.0001f)
+        assertEquals(0.20f, tap2.yPct, 0.0001f)
+        assertEquals(450L, tap2.waitAfterMs)
+
+        val walkDoor = firstEntrySteps[3] as DomainEntryStep.PushJoystickToKey
+        assertEquals(4200L, walkDoor.holdMs)
+
+        // 2. Khi người dùng tắt công tắc "Tự đóng bảng Địa Mạch Bất Thường" trong tab Xả nhựa
+        val disabledDismissSteps = DomainEntryPlanner.buildSteps(
+            config = defaultCfg.copy(autoDismissLeyLineDisorder = false),
+            isFirstEntryFromDoor = true,
+            panelExpanded = true
+        )
+        assertEquals(2, disabledDismissSteps.size)
+        assertTrue(disabledDismissSteps[0] is DomainEntryStep.CollapseOverlay)
+        assertEquals(4200L, (disabledDismissSteps[1] as DomainEntryStep.PushJoystickToKey).holdMs)
+
+        // 3. Lượt Khiêu chiến lại (panel đã thu gọn): không chạm tắt bảng, chạy thẳng 1800ms
+        val retrySteps = DomainEntryPlanner.buildSteps(
+            config = defaultCfg,
+            isFirstEntryFromDoor = false,
+            panelExpanded = false
+        )
+        assertEquals(1, retrySteps.size)
+        assertEquals(1800L, (retrySteps[0] as DomainEntryStep.PushJoystickToKey).holdMs)
+
+        // 4. Kiểm tra macro bước chạm tắt bảng Địa Mạch trong GenshinMacros.kt
+        val macroTaps = DomainMacroSteps.buildLeyLineDismissSteps()
+        assertEquals(2, macroTaps.size)
+        assertEquals(0.50f, macroTaps[0].xPct, 0.0001f)
+        assertEquals(0.20f, macroTaps[0].yPct, 0.0001f)
+        assertEquals(350L, macroTaps[0].delayMs)
+        assertEquals(450L, macroTaps[1].delayMs)
+    }
+
+    @Test
+    fun joystickTwoPhaseContinueStrokePlan_hasZeroHumanizedJitter_120msSwipe_min20PctRadius_and1pxHold() {
+        // Bật HumanizedInput ở mức cực đại để chứng minh cả 2 pha Joystick hoàn toàn miễn nhiễm nhiễu
+        BotAccessibilityService.humanizedInputConfig = HumanizedInputConfig(
+            enabled = true,
+            minOffsetPx = 20,
+            maxOffsetPx = 24,
+            minTimingJitterPct = 0.25f,
+            maxTimingJitterPct = 0.25f
+        )
+
+        val jx = BotButton.JOYSTICK.defaultX
+        val jy = BotButton.JOYSTICK.defaultY
+        val (_, apexYPct) = ResinDomainConfig.computeJoystickDragTarget(jx, jy)
+
+        val doorPlan1 = JoystickGesturePlanner.buildPushPlan(
+            centerXPct = jx,
+            centerYPct = jy,
+            apexYPct = apexYPct,
+            screenWidth = 2400,
+            screenHeight = 1080,
+            holdDurationMs = ResinDomainConfig.DOOR_TO_KEY_MS
+        )
+        val doorPlan2 = JoystickGesturePlanner.buildPushPlan(
+            centerXPct = jx,
+            centerYPct = jy,
+            apexYPct = apexYPct,
+            screenWidth = 2400,
+            screenHeight = 1080,
+            holdDurationMs = ResinDomainConfig.DOOR_TO_KEY_MS
+        )
+
+        // Pha 1: StrokeDescription(swipePath, 0, 120L, true), 0px jitter, radius >= 20% chiều cao màn ngang (~200-240px)
+        assertEquals(120L, doorPlan1.swipeDurationMs)
+        assertTrue(doorPlan1.phase1WillContinue)
+        assertEquals(doorPlan1.centerX, doorPlan2.centerX, 0f)
+        assertEquals(doorPlan1.centerY, doorPlan2.centerY, 0f)
+        assertEquals(doorPlan1.centerX, doorPlan1.apexX, 0f)
+        assertTrue(
+            "Radius trên màn 2400x1080 phải >= 20% chiều cao (216px) và nằm trong vùng ~200-240px: ${doorPlan1.radiusPx}",
+            doorPlan1.radiusPx in 216f..245f
+        )
+        assertEquals(doorPlan1.centerY - doorPlan1.radiusPx, doorPlan1.apexY, 0.001f)
+
+        // Kể cả khi apexYPct bị truyền quá sát tâm, planner vẫn tự ép radius tối thiểu >= 20% chiều cao màn ngang
+        val shortApexPlan = JoystickGesturePlanner.buildPushPlan(
+            centerXPct = jx,
+            centerYPct = jy,
+            apexYPct = jy - 0.05f,
+            screenWidth = 2400,
+            screenHeight = 1080,
+            holdDurationMs = 1800L
+        )
+        assertTrue(shortApexPlan.radiusPx >= 1080f * 0.20f - 0.01f)
+
+        // Pha 2: continueStroke(holdPath, 0, holdDurationMs, false), giữ tại đỉnh với vi chuyển động đúng 1px
+        assertEquals(4200L, doorPlan1.totalHoldDurationMs)
+        assertFalse(doorPlan1.phase2WillContinue)
+        assertEquals(1.0f, abs(doorPlan1.altApexY - doorPlan1.apexY), 0.001f)
+
+        // Kiểm tra lượt Khiêu chiến lại (mặc định 1800ms) và định dạng tọa độ + kết quả callback mini-log
+        val retryPlan = JoystickGesturePlanner.buildPushPlan(
+            centerXPct = jx,
+            centerYPct = jy,
+            apexYPct = apexYPct,
+            screenWidth = 2400,
+            screenHeight = 1080,
+            holdDurationMs = ResinDomainConfig.RETRY_TO_KEY_MS
+        )
+        assertEquals(1800L, retryPlan.totalHoldDurationMs)
+        val coordSummary = retryPlan.formatCoordSummary()
+        assertTrue(coordSummary.contains("->"))
+        assertEquals("onCompleted", GestureOutcome.COMPLETED.toCallbackLogLabel())
+        assertEquals("onCancelled", GestureOutcome.CANCELLED.toCallbackLogLabel())
+        assertTrue(GestureOutcome.DISPATCH_FAILED.toCallbackLogLabel().startsWith("onCancelled"))
+
+        BotAccessibilityService.humanizedInputConfig = HumanizedInputConfig.DEFAULT
+    }
+
+    @Test
+    fun mobilePartySlotMapper_full4x4Matrix_andEngineActiveSlotTracking() {
         // Ma trận 4x4 đầy đủ cho (activeSlot, targetSlot) trên Genshin Impact Mobile:
-        // - target == active -> null
-        // - target < active  -> UI số target
-        // - target > active  -> UI số (target - 1)
+        // - target == active -> null (bỏ qua)
+        // - target < active  -> UI[targetSlot]
+        // - target > active  -> UI[targetSlot - 1]
         val expectedUiMatrix = mapOf(
             (1 to 1) to null, (1 to 2) to 1, (1 to 3) to 2, (1 to 4) to 3,
             (2 to 1) to 1, (2 to 2) to null, (2 to 3) to 2, (2 to 4) to 3,
@@ -44,16 +182,88 @@ class MobileSlotAndPracticalFixesTest {
         assertNull(MobilePartySlotMapper.uiSlotIndex(0, 2))
         assertNull(MobilePartySlotMapper.uiSlotIndex(2, 5))
         assertNull(MobilePartySlotMapper.slotButtonFor(-1, 3))
+
+        // ComboExecutionEngine theo dõi activeSlot (mặc định 1):
+        // Nếu 1 bước đổi người bị trượt hết retry (activeSlot chưa đổi), bước đổi tiếp theo tự tính lại nút UI
+        // và nếu targetSlot == activeSlot thì tự bỏ qua không bấm nhầm!
+        val session = BotSessionController()
+        val guard = FrameDropGuard(maxStepRetries = 0, maxConsecutiveFailures = 5)
+        val engine = ComboExecutionEngine(session, guard)
+        assertEquals(1, engine.activeSlot)
+
+        val recoveryPlan = ResinPlan(
+            key = "test:recovery",
+            displayName = "Slot Recovery",
+            steps = listOf(
+                ResinAction("Sang NV2", BotButton.SLOT_1, 420L, slot = 2),
+                ResinAction("Sang NV4", BotButton.SLOT_3, 420L, slot = 4),
+                ResinAction("Về NV1", BotButton.SLOT_1, 420L, slot = 1)
+            ),
+            startActiveSlot = 1
+        )
+        val token = engine.startPlan(recoveryPlan, nowMs = 0L)
+        assertEquals(1, engine.activeSlot)
+        engine.beginLoop(token, 0L, accessibilityAvailable = true)
+
+        // Bước 0 (1 -> 2) bị CANCELLED và maxStepRetries=0 nên bị bỏ qua -> activeSlot vẫn là 1!
+        val d0 = engine.nextAction(token, 0L, accessibilityAvailable = true) as StepDispatchDecision.Execute
+        assertEquals(BotButton.SLOT_1, d0.action.button)
+        engine.onStepFinished(token, GestureOutcome.CANCELLED, 75L, 40L, 420L, 100L)
+        assertEquals("Đổi người thất bại thì activeSlot phải giữ nguyên 1", 1, engine.activeSlot)
+
+        // Bước 1 muốn sang NV4 từ activeSlot=1 -> bấm UI[4-1] = SLOT_3 -> thành công cập nhật activeSlot=4
+        val d1 = engine.nextAction(token, 500L, accessibilityAvailable = true) as StepDispatchDecision.Execute
+        assertEquals(BotButton.SLOT_3, d1.action.button)
+        engine.onStepFinished(token, GestureOutcome.COMPLETED, 75L, 75L, 420L, 920L)
+        assertEquals(4, engine.activeSlot)
+
+        // Bước 2 về NV1 từ activeSlot=4 -> bấm UI[1] = SLOT_1 -> cập nhật activeSlot=1
+        val d2 = engine.nextAction(token, 1400L, accessibilityAvailable = true) as StepDispatchDecision.Execute
+        assertEquals(BotButton.SLOT_1, d2.action.button)
+        engine.onStepFinished(token, GestureOutcome.COMPLETED, 75L, 75L, 420L, 1820L)
+        assertEquals(1, engine.activeSlot)
     }
 
     @Test
-    fun bothPresets_multiLoopWithDefaultAndPermutedSlotMappings_pressExactUiButtons() {
+    fun bothPresets_multiLoopWithDefaultAndPermutedSlotMappings_matchExactSpecs() {
         val defaultUiSequence = listOf(
             BotButton.SLOT_1, // 1 -> 2 (UI_1)
             BotButton.SLOT_2, // 2 -> 3 (UI_2)
             BotButton.SLOT_3, // 3 -> 4 (UI_3)
             BotButton.SLOT_1  // 4 -> 1 (UI_1)
         )
+
+        // Kiểm tra cấu trúc chi tiết Preset Mavuika & Preset Flins
+        val mavSteps = ResinDomainConfig.getCombo(ResinTeam.MAVUIKA)
+        assertEquals(
+            listOf(
+                "Mavuika E",
+                "Sang Xilonen", "Xilonen E", "Xilonen N1", "Xilonen N2", "Xilonen N3",
+                "Sang Citlali", "Citlali E", "Citlali Q",
+                "Sang Bennett", "Bennett Q",
+                "Về Mavuika", "Mavuika Q", "Mavuika Trọng kích"
+            ),
+            mavSteps.map { it.name }
+        )
+        assertEquals(2600L, mavSteps.last().holdMs)
+
+        val flinsSteps = ResinDomainConfig.getCombo(ResinTeam.FLINS)
+        assertEquals(
+            listOf(
+                "Sang Aino", "Aino E1", "Aino E2", "Aino Q",
+                "Sang Ineffa", "Ineffa E",
+                "Sang Sucrose", "Sucrose E", "Sucrose Q",
+                "Về Flins", "Flins E1", "Flins N1", "Flins N2", "Flins N3",
+                "Flins Q1", "Flins E2", "Flins N4", "Flins N5",
+                "Flins Q2", "Flins N6", "Flins N7"
+            ),
+            flinsSteps.map { it.name }
+        )
+        assertEquals(450L, flinsSteps.first { it.name == "Aino E1" }.delayMs)
+        assertTrue(flinsSteps.first { it.name == "Flins Q1" }.isQuickBurst)
+        assertTrue(flinsSteps.first { it.name == "Flins Q2" }.isQuickBurst)
+        assertEquals(1000L, flinsSteps.first { it.name == "Flins Q1" }.burstWaitMs)
+        assertEquals(1000L, flinsSteps.first { it.name == "Flins Q2" }.burstWaitMs)
 
         // 1. Thứ tự mặc định [1, 2, 3, 4]: cả Mavuika lẫn Flins đều bấm đúng UI_1 -> UI_2 -> UI_3 -> UI_1 qua 5 vòng liên tiếp
         for (team in ResinTeam.entries) {
@@ -88,8 +298,7 @@ class MobileSlotAndPracticalFixesTest {
                 val plan = ResinDomainConfig.presetPlan(team, mapping, mavuikaSpinHoldMs = 3200L)
                 val token = engine.startPlan(plan, nowMs = 0L, presetTeam = team)
 
-                var active = plan.startActiveSlot
-                assertEquals(mapping.slotForRole(0), active)
+                assertEquals(mapping.slotForRole(0), engine.activeSlot)
                 var now = 0L
 
                 repeat(3) {
@@ -99,22 +308,18 @@ class MobileSlotAndPracticalFixesTest {
                     while (inLoop) {
                         val disp = engine.nextAction(token, now, accessibilityAvailable = true) as StepDispatchDecision.Execute
                         val action = disp.action
-                        if (MobilePartySlotMapper.isSwitchButton(action.button)) {
-                            active = MobilePartySlotMapper.nextActiveSlot(active, action.button)
-                        }
-                        assertEquals("${team.name} mapping=${mapping.slots} step=${action.name}", active, action.slot)
                         now += action.delayMs + action.holdMs
                         when (engine.onStepFinished(token, GestureOutcome.COMPLETED, 75L, 75L, action.delayMs, now)) {
                             is StepAdvanceDecision.WaitThenNextLoop -> inLoop = false
                             is StepAdvanceDecision.WaitThenNextStep -> Unit
                             else -> throw AssertionError("Unexpected step advance")
                         }
+                        assertEquals("${team.name} mapping=${mapping.slots} step=${action.name}", engine.activeSlot, action.slot)
                     }
                     // Kết thúc mỗi vòng bắt buộc quay lại đúng ô của nhân vật chủ lực (role 0)
-                    assertEquals(mapping.slotForRole(0), active)
+                    assertEquals(mapping.slotForRole(0), engine.activeSlot)
                 }
 
-                // Kiểm tra từng nhân vật đứng đúng ô đã ánh xạ khi tung kỹ năng đặc trưng
                 if (team == ResinTeam.MAVUIKA) {
                     assertEquals(mapping.slotForRole(0), engine.steps.first { it.name == "Mavuika E" }.slot)
                     assertEquals(mapping.slotForRole(1), engine.steps.first { it.name == "Xilonen E" }.slot)
@@ -152,15 +357,12 @@ class MobileSlotAndPracticalFixesTest {
         val locked = ResinDomainConfig.enforceAnimationLocks(rawUnsafe)
 
         assertEquals(420L, locked[0].delayMs)
-        // Dù đánh dấu quick burst nhưng bước kế là đổi nhân vật -> vẫn phải khóa đủ 2000ms tránh nuốt nút đổi
         assertEquals(2000L, locked[1].delayMs)
         assertEquals(2000L, locked[1].burstWaitMs)
         assertEquals(420L, locked[2].delayMs)
-        // Q nhanh khi đứng sân đánh tiếp -> giữ nhịp 1000ms
         assertEquals(1000L, locked[3].delayMs)
         assertEquals(1000L, locked[3].burstWaitMs)
 
-        // CustomRotation hỗ trợ cả QUICK_BURST_Q và HOLD_ATTACK
         val custom = CustomRotation(
             id = "c5",
             name = "Spin & QuickQ",
@@ -182,77 +384,9 @@ class MobileSlotAndPracticalFixesTest {
     }
 
     @Test
-    fun joystickTwoPhasePushPlan_hasZeroHumanizedJitter_120msSwipe_andMicroMovementHold() {
-        // Bật HumanizedInput ở mức cực đại để chứng minh Joystick hoàn toàn miễn nhiễm nhiễu
-        BotAccessibilityService.humanizedInputConfig = HumanizedInputConfig(
-            enabled = true,
-            minOffsetPx = 20,
-            maxOffsetPx = 24,
-            minTimingJitterPct = 0.25f,
-            maxTimingJitterPct = 0.25f
-        )
-
-        val jx = BotButton.JOYSTICK.defaultX
-        val jy = BotButton.JOYSTICK.defaultY
-        val (_, apexYPct) = ResinDomainConfig.computeJoystickDragTarget(jx, jy)
-
-        val doorPlan1 = JoystickGesturePlanner.buildPushPlan(
-            centerXPct = jx,
-            centerYPct = jy,
-            apexYPct = apexYPct,
-            screenWidth = 2400,
-            screenHeight = 1080,
-            holdDurationMs = ResinDomainConfig.DOOR_TO_KEY_MS
-        )
-        val doorPlan2 = JoystickGesturePlanner.buildPushPlan(
-            centerXPct = jx,
-            centerYPct = jy,
-            apexYPct = apexYPct,
-            screenWidth = 2400,
-            screenHeight = 1080,
-            holdDurationMs = ResinDomainConfig.DOOR_TO_KEY_MS
-        )
-
-        // Tuyệt đối tất định (0px jitter), kéo thẳng đứng 120ms, thời lượng giữ đúng 4200ms
-        assertEquals(120L, doorPlan1.swipeDurationMs)
-        assertEquals(4200L, doorPlan1.totalHoldDurationMs)
-        assertEquals(doorPlan1.centerX, doorPlan2.centerX, 0f)
-        assertEquals(doorPlan1.centerY, doorPlan2.centerY, 0f)
-        assertEquals(doorPlan1.centerX, doorPlan1.apexX, 0f)
-        assertTrue("Đỉnh Joystick phải nằm cao hơn tâm", doorPlan1.apexY < doorPlan1.centerY - 150f)
-
-        // Mọi chunk giữ đều dao động vi chuyển động 1..2px quanh đỉnh và nối tiếp liên mạch (willContinue = true trừ nhịp cuối)
-        assertEquals(4200L, doorPlan1.holdChunks.sumOf { it.durationMs })
-        doorPlan1.holdChunks.forEachIndexed { idx, chunk ->
-            assertEquals(doorPlan1.apexX, chunk.fromX, 0f)
-            assertEquals(doorPlan1.apexX, chunk.toX, 0f)
-            val dy = abs(chunk.toY - chunk.fromY)
-            assertTrue("Vi chuyển động phải trong khoảng 1..2px, thực tế=$dy", dy in 1.0f..2.0f)
-            if (idx < doorPlan1.holdChunks.lastIndex) {
-                assertTrue(chunk.willContinue)
-                assertEquals(chunk.toY, doorPlan1.holdChunks[idx + 1].fromY, 0.001f)
-            } else {
-                assertFalse(chunk.willContinue)
-            }
-        }
-
-        // Kiểm tra lượt Khiêu chiến lại (mặc định 1800ms)
-        val retryPlan = JoystickGesturePlanner.buildPushPlan(
-            centerXPct = jx,
-            centerYPct = jy,
-            apexYPct = apexYPct,
-            screenWidth = 2400,
-            screenHeight = 1080,
-            holdDurationMs = ResinDomainConfig.RETRY_TO_KEY_MS
-        )
-        assertEquals(1800L, retryPlan.holdChunks.sumOf { it.durationMs })
-
-        BotAccessibilityService.humanizedInputConfig = HumanizedInputConfig.DEFAULT
-    }
-
-    @Test
-    fun condensedResinAutoClaimFlow_andBackwardCompatibleJsonBackup_workEndToEnd() {
+    fun condensedAndOriginalResinAutoClaimFlow_andBackwardCompatibleJsonBackup_workEndToEnd() {
         val cfg = DomainFarmConfig(
+            autoDismissLeyLineDisorder = false,
             doorWalkToKeyMs = 4400L,
             retryWalkToKeyMs = 1900L,
             walkToTreeMs = 3400L,
@@ -264,7 +398,7 @@ class MobileSlotAndPracticalFixesTest {
             flinsSlotMapping = TeamSlotMapping(listOf(1, 2, 4, 3))
         )
 
-        // Chu trình nhận thưởng Nhựa Cô Đặc chuẩn 4 bước
+        // Chu trình nhận thưởng Nhựa Cô Đặc (40) chuẩn 4 bước
         val claimSteps = DomainClaimPlanner.buildSteps(cfg, continueNextRun = true)
         assertEquals(4, claimSteps.size)
         assertEquals(3400L, (claimSteps[0] as DomainClaimStep.WalkToTree).holdMs)
@@ -272,11 +406,14 @@ class MobileSlotAndPracticalFixesTest {
         assertEquals(DomainExtraButton.CONDENSED_RESIN, (claimSteps[2] as DomainClaimStep.TapResinChoice).extraButton)
         assertTrue(claimSteps[3] is DomainClaimStep.TapContinueChallenge)
 
+        // Chu trình nhận thưởng Nhựa Nguyên Chất (20)
+        val origSteps = DomainClaimPlanner.buildSteps(cfg.copy(claimMode = DomainClaimMode.ORIGINAL_20), continueNextRun = true)
+        assertEquals(DomainExtraButton.ORIGINAL_RESIN, (origSteps[2] as DomainClaimStep.TapResinChoice).extraButton)
+
         // Chế độ Thủ công không tự sinh bước nhận thưởng
         assertTrue(DomainClaimPlanner.buildSteps(cfg.copy(claimMode = DomainClaimMode.MANUAL), true).isEmpty())
 
-        // Mô phỏng 3 trận xả 120 Nhựa bằng Nhựa Cô Đặc (40/trận), mỗi trận đánh 2 vòng combo:
-        // Không được dừng nhầm ở vòng combo thứ 3, chỉ dừng đúng sau lần mở Cây Cổ Thụ thứ 3!
+        // Mô phỏng 3 trận xả 120 Nhựa bằng Nhựa Cô Đặc (40/trận), mỗi trận đánh 2 vòng combo
         val session = BotSessionController()
         session.resinBudgetConfig = ResinBudgetConfig(
             enabled = true,
@@ -289,10 +426,8 @@ class MobileSlotAndPracticalFixesTest {
         for (clear in 1..3) {
             repeat(cfg.combatRotationsPerRun) {
                 session.recordLoop()
-                // Giữa trận chưa mở Cây -> chưa trừ lượt Nhựa
                 assertNull("Clear $clear đang đánh không được tự dừng sớm", session.checkAutoStop(clear * 30_000L))
             }
-            // Sau khi bấm nút Nhựa Cô Đặc tại Cây Cổ Thụ
             session.domainClaimCountOverride = clear
             if (clear < 3) {
                 assertNull(session.checkAutoStop(clear * 40_000L))
@@ -304,7 +439,7 @@ class MobileSlotAndPracticalFixesTest {
         }
         assertEquals(6, session.loopCount)
 
-        // Kiểm tra Export/Import JSON lưu đủ 3 nút Nhựa/Đánh lại + DomainFarmConfig + tương thích ngược JSON cũ có btn_slot_4
+        // Kiểm tra Export/Import JSON lưu đủ autoDismissLeyLineDisorder + 3 nút Nhựa/Đánh lại + DomainFarmConfig
         val customExtras = mapOf(
             DomainExtraButton.CONDENSED_RESIN to (0.391f to 0.715f),
             DomainExtraButton.ORIGINAL_RESIN to (0.612f to 0.718f),
@@ -318,7 +453,9 @@ class MobileSlotAndPracticalFixesTest {
         val exported = BotConfigBackup.exportJson(snap)
         val imported = BotConfigBackup.importJson(exported) as ConfigImportResult.Success
         assertTrue("Round-trip không được có cảnh báo: ${imported.warnings}", imported.warnings.isEmpty())
+        assertFalse(imported.snapshot.domainFarm.autoDismissLeyLineDisorder)
         assertEquals(0.391f, imported.snapshot.extraButtons.getValue(DomainExtraButton.CONDENSED_RESIN).first, 0.0005f)
+        assertEquals(0.612f, imported.snapshot.extraButtons.getValue(DomainExtraButton.ORIGINAL_RESIN).first, 0.0005f)
         assertEquals(0.655f, imported.snapshot.extraButtons.getValue(DomainExtraButton.CONTINUE_CHALLENGE).first, 0.0005f)
         assertEquals(DomainClaimMode.CONDENSED_40, imported.snapshot.domainFarm.claimMode)
         assertEquals(4400L, imported.snapshot.domainFarm.doorWalkToKeyMs)
@@ -327,7 +464,7 @@ class MobileSlotAndPracticalFixesTest {
         assertEquals(listOf(1, 3, 2, 4), imported.snapshot.domainFarm.mavuikaSlotMapping.slots)
         assertEquals(listOf(1, 2, 4, 3), imported.snapshot.domainFarm.flinsSlotMapping.slots)
 
-        // Tương thích ngược JSON cũ có thêm btn_slot_4 và thiếu extraButtons / domainFarm
+        // Tương thích ngược JSON cũ có btn_slot_4 và thiếu autoDismissLeyLineDisorder / extraButtons / domainFarm
         val legacyWithSlot4 = """
             {
               "schemaVersion": 1,
@@ -349,6 +486,7 @@ class MobileSlotAndPracticalFixesTest {
         val compat = BotConfigBackup.importJson(legacyWithSlot4) as ConfigImportResult.Success
         assertTrue(compat.warnings.isEmpty())
         assertEquals(9, compat.snapshot.buttons.size)
+        assertTrue(compat.snapshot.domainFarm.autoDismissLeyLineDisorder)
         assertEquals(DomainClaimMode.MANUAL, compat.snapshot.domainFarm.claimMode)
         assertEquals(
             DomainExtraButton.CONDENSED_RESIN.defaultX,

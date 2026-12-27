@@ -407,28 +407,32 @@ class FloatingOverlayService : Service() {
         }
         val label = if (resinFirstEntryFromDoor) "Vào đầu" else "Đánh lại"
         collapsePanel()
-        logAndRefresh("Test chạy tới chìa ($label: ${moveMs}ms)")
         Toast.makeText(this, "Đẩy Joystick ${moveMs}ms...", Toast.LENGTH_SHORT).show()
         layoutHandler.postDelayed({
             if (isServiceDestroyed) return@postDelayed
             val activeSvc = BotAccessibilityService.instance ?: return@postDelayed
             val (jx, jy) = ButtonCoordsStore.get(this, BotButton.JOYSTICK)
             val (_, endY) = ResinDomainConfig.computeJoystickDragTarget(jx, jy)
+            var coordTag = ""
             activeSvc.pushJoystickForwardPercent(
                 centerXPct = jx,
                 centerYPct = jy,
                 apexYPct = endY,
                 holdMs = moveMs,
                 swipeMs = JoystickGesturePlanner.DEFAULT_SWIPE_MS,
-                shouldContinue = { !isServiceDestroyed && !session.isActive }
-            ) { outcome, _ ->
+                shouldContinue = { !isServiceDestroyed && !session.isActive },
+                onPlanReady = { p ->
+                    coordTag = p.formatCoordSummary()
+                    logAndRefresh("Test chìa ($label ${moveMs}ms) $coordTag")
+                }
+            ) { outcome, elapsedMs ->
                 layoutHandler.post {
                     if (!isServiceDestroyed) {
-                        logAndRefresh("Xong test chạy chìa (${outcome.name})")
+                        logAndRefresh("Test chìa ${outcome.toCallbackLogLabel()} $coordTag (${elapsedMs}ms)")
                     }
                 }
             }
-        }, 350L)
+        }, ResinDomainConfig.PANEL_COLLAPSE_SETTLE_MS)
     }
 
     private fun startResinPlan(plan: ResinPlan) {
@@ -461,108 +465,115 @@ class FloatingOverlayService : Service() {
         suppressSwitchEvents = false
 
         val fromDoor = resinFirstEntryFromDoor
-        val moveDuration = if (fromDoor) {
+        if (fromDoor) {
             resinFirstEntryFromDoor = false
-            domainFarmConfig.doorWalkToKeyMs
-        } else {
-            domainFarmConfig.retryWalkToKeyMs
         }
+        val wasPanelExpanded = expanded
+        val entrySteps = DomainEntryPlanner.buildSteps(
+            config = domainFarmConfig,
+            isFirstEntryFromDoor = fromDoor,
+            panelExpanded = wasPanelExpanded
+        )
 
         collapsePanel()
         refreshPanelInfo()
         handler.post(uiTickRunnable)
 
-        handler.postDelayed({
-            if (!resinAlive(token)) return@postDelayed
-            if (BotAccessibilityService.instance == null) {
-                pauseForAccessibilityLoss()
-                return@postDelayed
-            }
-            runOpenKeyThenCombo(plan, moveDuration, token, isDoorEntry = fromDoor)
-        }, 400L)
+        executeDomainEntrySteps(plan, entrySteps, index = 0, token = token)
     }
 
     private fun resinAlive(token: Int): Boolean =
         !isServiceDestroyed && session.isRunning && runningResinMode && token == comboEngine.runToken
 
-    private fun runOpenKeyThenCombo(
+    private fun executeDomainEntrySteps(
         plan: ResinPlan,
-        moveDuration: Long,
-        token: Int,
-        isDoorEntry: Boolean = false
+        entrySteps: List<DomainEntryStep>,
+        index: Int,
+        token: Int
     ) {
         if (!resinAlive(token)) return
-
-        val afterMove: () -> Unit = {
-            if (resinAlive(token)) {
-                logAndRefresh("Mở chìa bí cảnh")
-                handler.postDelayed({
-                    if (!resinAlive(token)) return@postDelayed
-                    val svc1 = BotAccessibilityService.instance
-                    if (svc1 == null) {
-                        pauseForAccessibilityLoss()
-                        return@postDelayed
-                    }
-                    val (ix, iy) = ButtonCoordsStore.get(this, BotButton.INTERACT)
-                    svc1.tapPercent(ix, iy) firstTap@{ _, _ ->
-                        if (!resinAlive(token)) return@firstTap
-                        handler.postDelayed(Runnable secondDelay@{
-                            if (!resinAlive(token)) return@secondDelay
-                            val svc2 = BotAccessibilityService.instance
-                            if (svc2 == null) {
-                                pauseForAccessibilityLoss()
-                                return@secondDelay
-                            }
-                            svc2.tapPercent(ix, iy) secondTap@{ _, _ ->
-                                if (!resinAlive(token)) return@secondTap
-                                scheduleResinLoop(plan, token, ResinDomainConfig.AFTER_KEY_TAP_WAIT_MS)
-                            }
-                        }, 260L)
-                    }
-                }, 220L)
-            }
+        if (index >= entrySteps.size) {
+            tapDomainKeyAndStartCombo(plan, token)
+            return
         }
-
-        val doMove: () -> Unit = {
-            if (resinAlive(token)) {
+        when (val step = entrySteps[index]) {
+            is DomainEntryStep.CollapseOverlay -> {
+                if (expanded) collapsePanel()
+                handler.postDelayed({
+                    executeDomainEntrySteps(plan, entrySteps, index + 1, token)
+                }, step.settleAfterMs)
+            }
+            is DomainEntryStep.TapDismissLeyLine -> {
                 val svc = BotAccessibilityService.instance
                 if (svc == null) {
                     pauseForAccessibilityLoss()
-                } else if (moveDuration > 0L) {
-                    val (jx, jy) = ButtonCoordsStore.get(this, BotButton.JOYSTICK)
-                    val (_, endY) = ResinDomainConfig.computeJoystickDragTarget(jx, jy)
-                    logAndRefresh("Đẩy Joystick tới chìa (${moveDuration}ms)")
-                    svc.pushJoystickForwardPercent(
-                        centerXPct = jx,
-                        centerYPct = jy,
-                        apexYPct = endY,
-                        holdMs = moveDuration,
-                        swipeMs = JoystickGesturePlanner.DEFAULT_SWIPE_MS,
-                        shouldContinue = { resinAlive(token) }
-                    ) { _, _ -> afterMove() }
-                } else {
-                    afterMove()
+                    return
+                }
+                val tapNumber = entrySteps.take(index + 1).count { it is DomainEntryStep.TapDismissLeyLine }
+                logAndRefresh("Tắt Địa Mạch #$tapNumber (50%, 20%)")
+                svc.tapPercent(step.xPct, step.yPct, jitterPx = 2) { _, _ ->
+                    if (!resinAlive(token)) return@tapPercent
+                    handler.postDelayed({
+                        executeDomainEntrySteps(plan, entrySteps, index + 1, token)
+                    }, step.waitAfterMs)
+                }
+            }
+            is DomainEntryStep.PushJoystickToKey -> {
+                val svc = BotAccessibilityService.instance
+                if (svc == null) {
+                    pauseForAccessibilityLoss()
+                    return
+                }
+                val (jx, jy) = ButtonCoordsStore.get(this, BotButton.JOYSTICK)
+                val (_, endY) = ResinDomainConfig.computeJoystickDragTarget(jx, jy)
+                var coordTag = ""
+                svc.pushJoystickForwardPercent(
+                    centerXPct = jx,
+                    centerYPct = jy,
+                    apexYPct = endY,
+                    holdMs = step.holdMs,
+                    swipeMs = JoystickGesturePlanner.DEFAULT_SWIPE_MS,
+                    shouldContinue = { resinAlive(token) },
+                    onPlanReady = { p ->
+                        coordTag = p.formatCoordSummary()
+                        logAndRefresh("Đẩy Joystick $coordTag (${step.holdMs}ms)")
+                    }
+                ) { outcome, elapsedMs ->
+                    if (!resinAlive(token)) return@pushJoystickForwardPercent
+                    logAndRefresh("Chạy chìa ${outcome.toCallbackLogLabel()} $coordTag (${elapsedMs}ms)")
+                    executeDomainEntrySteps(plan, entrySteps, index + 1, token)
                 }
             }
         }
+    }
 
-        if (isDoorEntry) {
-            val svc = BotAccessibilityService.instance
-            if (svc == null) {
+    private fun tapDomainKeyAndStartCombo(plan: ResinPlan, token: Int) {
+        if (!resinAlive(token)) return
+        logAndRefresh("Mở chìa bí cảnh")
+        handler.postDelayed({
+            if (!resinAlive(token)) return@postDelayed
+            val svc1 = BotAccessibilityService.instance
+            if (svc1 == null) {
                 pauseForAccessibilityLoss()
-                return
+                return@postDelayed
             }
-            svc.tapPercent(
-                ResinDomainConfig.DISMISS_POPUP_X,
-                ResinDomainConfig.DISMISS_POPUP_Y,
-                jitterPx = 4
-            ) { _, _ ->
-                if (!resinAlive(token)) return@tapPercent
-                handler.postDelayed({ doMove() }, 320L)
+            val (ix, iy) = ButtonCoordsStore.get(this, BotButton.INTERACT)
+            svc1.tapPercent(ix, iy) firstTap@{ _, _ ->
+                if (!resinAlive(token)) return@firstTap
+                handler.postDelayed(Runnable secondDelay@{
+                    if (!resinAlive(token)) return@secondDelay
+                    val svc2 = BotAccessibilityService.instance
+                    if (svc2 == null) {
+                        pauseForAccessibilityLoss()
+                        return@secondDelay
+                    }
+                    svc2.tapPercent(ix, iy) secondTap@{ _, _ ->
+                        if (!resinAlive(token)) return@secondTap
+                        scheduleResinLoop(plan, token, ResinDomainConfig.AFTER_KEY_TAP_WAIT_MS)
+                    }
+                }, 260L)
             }
-        } else {
-            doMove()
-        }
+        }, 220L)
     }
 
     /**
@@ -590,7 +601,12 @@ class FloatingOverlayService : Service() {
         if (!resinAlive(token)) return
         if (index >= claimSteps.size) {
             rotationsInCurrentClear = 0
-            runOpenKeyThenCombo(plan, domainFarmConfig.retryWalkToKeyMs, token, isDoorEntry = false)
+            val retrySteps = DomainEntryPlanner.buildSteps(
+                config = domainFarmConfig,
+                isFirstEntryFromDoor = false,
+                panelExpanded = expanded
+            )
+            executeDomainEntrySteps(plan, retrySteps, index = 0, token = token)
             return
         }
         val svc = BotAccessibilityService.instance
@@ -602,16 +618,21 @@ class FloatingOverlayService : Service() {
             is DomainClaimStep.WalkToTree -> {
                 val (jx, jy) = ButtonCoordsStore.get(this, BotButton.JOYSTICK)
                 val (_, endY) = ResinDomainConfig.computeJoystickDragTarget(jx, jy)
-                logAndRefresh("Chạy tới Cây Cổ Thụ (${s.holdMs}ms)")
+                var coordTag = ""
                 svc.pushJoystickForwardPercent(
                     centerXPct = jx,
                     centerYPct = jy,
                     apexYPct = endY,
                     holdMs = s.holdMs,
                     swipeMs = JoystickGesturePlanner.DEFAULT_SWIPE_MS,
-                    shouldContinue = { resinAlive(token) }
-                ) { _, _ ->
+                    shouldContinue = { resinAlive(token) },
+                    onPlanReady = { p ->
+                        coordTag = p.formatCoordSummary()
+                        logAndRefresh("Chạy tới Cây $coordTag (${s.holdMs}ms)")
+                    }
+                ) { outcome, elapsedMs ->
                     if (!resinAlive(token)) return@pushJoystickForwardPercent
+                    logAndRefresh("Tới Cây ${outcome.toCallbackLogLabel()} $coordTag (${elapsedMs}ms)")
                     handler.postDelayed({ executeClaimSteps(plan, token, claimSteps, index + 1) }, s.settleAfterMs)
                 }
             }
@@ -3666,6 +3687,24 @@ class FloatingOverlayService : Service() {
             ).apply { topMargin = UiTheme.dp(6, density) }
         }
         rightContentContainer.addView(noticeBox)
+
+        val swLeyLine = createStyledSwitch("Tự đóng bảng Địa Mạch Bất Thường").apply {
+            textSize = 11.5f
+            isChecked = domainFarmConfig.autoDismissLeyLineDisorder
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = UiTheme.dp(4, density) }
+            setOnCheckedChangeListener { _, isChecked ->
+                domainFarmConfig = domainFarmConfig.copy(autoDismissLeyLineDisorder = isChecked).sanitized()
+                DomainFarmStore.save(this@FloatingOverlayService, domainFarmConfig)
+                logAndRefresh(
+                    if (isChecked) "Bật tự đóng bảng Địa Mạch Bất Thường"
+                    else "Tắt tự đóng bảng Địa Mạch Bất Thường"
+                )
+            }
+        }
+        rightContentContainer.addView(swLeyLine)
 
         val swDoor = createStyledSwitch("Chạy từ cửa tới chìa").apply {
             textSize = 11.5f
