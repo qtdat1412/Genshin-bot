@@ -14,17 +14,21 @@ class MobileSlotAndPracticalFixesTest {
     fun leyLineDisorderAutoDismiss_collapsesOverlayWaits300msDoubleTapsAt50x20AndRunsToKey() {
         val defaultCfg = DomainFarmConfig.DEFAULT
         assertTrue("Mặc định phải bật tự đóng bảng Địa Mạch Bất Thường", defaultCfg.autoDismissLeyLineDisorder)
+        assertTrue("Mặc định phải bật Chạy từ cửa tới chìa", defaultCfg.runFromGateOnStart)
+        assertFalse("Mặc định tắt Chỉ đánh combo tại chỗ", defaultCfg.comboOnlyInPlace)
+        assertEquals(1950L, defaultCfg.gateRunDurationMs)
+        assertEquals(1500L, defaultCfg.retryRunDurationMs)
         assertEquals(0.50f, ResinDomainConfig.DISMISS_POPUP_X, 0.0001f)
         assertEquals(0.20f, ResinDomainConfig.DISMISS_POPUP_Y, 0.0001f)
 
-        // 1. Lượt vào bí cảnh lần đầu khi menu nổi đang mở:
-        // Thu gọn menu -> chờ 300ms -> chạm (50%, 20%) chờ 350ms -> chạm (50%, 20%) chờ 450ms -> chạy tới chìa 2600ms
+        // 1. Khi bấm "Bắt đầu" từ cửa bí cảnh (menu nổi đang mở):
+        // Thu gọn menu (300ms) -> chạm 2 lần (50%, 20%) -> chạy thẳng tới chìa 1950ms -> bấm T.Tác & chờ 700ms quái ra
         val firstEntrySteps = DomainEntryPlanner.buildSteps(
             config = defaultCfg,
             isFirstEntryFromDoor = true,
             panelExpanded = true
         )
-        assertEquals(4, firstEntrySteps.size)
+        assertEquals(5, firstEntrySteps.size)
         val collapse = firstEntrySteps[0] as DomainEntryStep.CollapseOverlay
         assertEquals(300L, collapse.settleAfterMs)
 
@@ -39,34 +43,63 @@ class MobileSlotAndPracticalFixesTest {
         assertEquals(450L, tap2.waitAfterMs)
 
         val walkDoor = firstEntrySteps[3] as DomainEntryStep.PushJoystickToKey
-        assertEquals(2600L, walkDoor.holdMs)
+        assertEquals(1950L, walkDoor.holdMs)
 
-        // 2. Khi người dùng tắt công tắc "Tự đóng bảng Địa Mạch Bất Thường" trong tab Xả nhựa
+        val interactKey = firstEntrySteps[4] as DomainEntryStep.TapInteractKey
+        assertEquals(700L, interactKey.waitMonstersSpawnMs)
+
+        // 2. Bấm "Bắt đầu" khi tắt "Chạy từ cửa tới chìa" (đứng sẵn điểm hồi sinh):
+        // Vẫn chạm 2 lần tắt bảng Địa Mạch -> chạy tới chìa 1500ms -> bấm T.Tác chờ 700ms
+        val respawnStartSteps = DomainEntryPlanner.buildSteps(
+            config = defaultCfg.copy(runFromGateOnStart = false),
+            isFirstEntryFromDoor = false,
+            panelExpanded = true,
+            isRetryAfterClaim = false
+        )
+        assertEquals(5, respawnStartSteps.size)
+        assertTrue(respawnStartSteps[1] is DomainEntryStep.TapDismissLeyLine)
+        assertTrue(respawnStartSteps[2] is DomainEntryStep.TapDismissLeyLine)
+        assertEquals(1500L, (respawnStartSteps[3] as DomainEntryStep.PushJoystickToKey).holdMs)
+        assertEquals(700L, (respawnStartSteps[4] as DomainEntryStep.TapInteractKey).waitMonstersSpawnMs)
+
+        // 3. Khi người dùng tắt công tắc "Tự đóng bảng Địa Mạch Bất Thường": vẫn luôn chạy tới chìa + bấm T.Tác
         val disabledDismissSteps = DomainEntryPlanner.buildSteps(
             config = defaultCfg.copy(autoDismissLeyLineDisorder = false),
             isFirstEntryFromDoor = true,
             panelExpanded = true
         )
-        assertEquals(2, disabledDismissSteps.size)
+        assertEquals(3, disabledDismissSteps.size)
         assertTrue(disabledDismissSteps[0] is DomainEntryStep.CollapseOverlay)
-        assertEquals(2600L, (disabledDismissSteps[1] as DomainEntryStep.PushJoystickToKey).holdMs)
+        assertEquals(1950L, (disabledDismissSteps[1] as DomainEntryStep.PushJoystickToKey).holdMs)
+        assertEquals(700L, (disabledDismissSteps[2] as DomainEntryStep.TapInteractKey).waitMonstersSpawnMs)
 
-        // 3. Lượt Khiêu chiến lại (panel đã thu gọn): không chạm tắt bảng, chạy thẳng 1600ms
+        // 4. Lượt tự động Khiêu chiến lại sau khi nhận thưởng tại Cây (panel đã thu gọn): chạy thẳng 1500ms + bấm T.Tác 700ms
         val retrySteps = DomainEntryPlanner.buildSteps(
             config = defaultCfg,
             isFirstEntryFromDoor = false,
-            panelExpanded = false
+            panelExpanded = false,
+            isRetryAfterClaim = true
         )
-        assertEquals(1, retrySteps.size)
-        assertEquals(1600L, (retrySteps[0] as DomainEntryStep.PushJoystickToKey).holdMs)
+        assertEquals(2, retrySteps.size)
+        assertEquals(1500L, (retrySteps[0] as DomainEntryStep.PushJoystickToKey).holdMs)
+        assertEquals(700L, (retrySteps[1] as DomainEntryStep.TapInteractKey).waitMonstersSpawnMs)
 
-        // 4. Kiểm tra macro bước chạm tắt bảng Địa Mạch trong GenshinMacros.kt
+        // 5. Khi bật tùy chọn "Chỉ đánh combo tại chỗ": bỏ qua chạy chìa & T.Tác, chỉ thu gọn panel rồi đánh luôn
+        val comboOnlySteps = DomainEntryPlanner.buildSteps(
+            config = defaultCfg.copy(comboOnlyInPlace = true),
+            panelExpanded = true
+        )
+        assertEquals(1, comboOnlySteps.size)
+        assertTrue(comboOnlySteps[0] is DomainEntryStep.CollapseOverlay)
+
+        // 6. Kiểm tra macro bước chạm tắt bảng Địa Mạch & mở chìa trong GenshinMacros.kt
         val macroTaps = DomainMacroSteps.buildLeyLineDismissSteps()
         assertEquals(2, macroTaps.size)
         assertEquals(0.50f, macroTaps[0].xPct, 0.0001f)
         assertEquals(0.20f, macroTaps[0].yPct, 0.0001f)
         assertEquals(350L, macroTaps[0].delayMs)
         assertEquals(450L, macroTaps[1].delayMs)
+        assertEquals(700L, DomainMacroSteps.buildKeyInteractStep().delayMs)
     }
 
     @Test
@@ -134,11 +167,11 @@ class MobileSlotAndPracticalFixesTest {
         assertTrue(shortApexPlan.radiusPx >= 1080f * 0.20f - 0.01f)
 
         // Pha 2: continueStroke(holdPath, 0, holdDurationMs, false), giữ tại đỉnh với vi chuyển động đúng 1px
-        assertEquals(2600L, doorPlan1.totalHoldDurationMs)
+        assertEquals(1950L, doorPlan1.totalHoldDurationMs)
         assertFalse(doorPlan1.phase2WillContinue)
         assertEquals(1.0f, abs(doorPlan1.altApexY - doorPlan1.apexY), 0.001f)
 
-        // Kiểm tra lượt Khiêu chiến lại (mặc định 1600ms) và định dạng tọa độ + kết quả callback mini-log
+        // Kiểm tra lượt Khiêu chiến lại (mặc định 1500ms) và định dạng tọa độ + kết quả callback mini-log
         val retryPlan = JoystickGesturePlanner.buildPushPlan(
             centerXPct = jx,
             centerYPct = jy,
@@ -147,12 +180,30 @@ class MobileSlotAndPracticalFixesTest {
             screenHeight = 1080,
             holdDurationMs = ResinDomainConfig.RETRY_TO_KEY_MS
         )
-        assertEquals(1600L, retryPlan.totalHoldDurationMs)
+        assertEquals(1500L, retryPlan.totalHoldDurationMs)
         val coordSummary = retryPlan.formatCoordSummary()
         assertTrue(coordSummary.contains("->"))
         assertEquals("onCompleted", GestureOutcome.COMPLETED.toCallbackLogLabel())
         assertEquals("onCancelled", GestureOutcome.CANCELLED.toCallbackLogLabel())
         assertTrue(GestureOutcome.DISPATCH_FAILED.toCallbackLogLabel().startsWith("onCancelled"))
+
+        // Kiểm tra HOLD_ATTACK 5600ms giữ tâm nút Đánh với vi dịch chuyển 1.5px qua continueStroke (không có Path độ dài 0)
+        val attackX = BotButton.ATTACK.defaultX * 2400f
+        val attackY = BotButton.ATTACK.defaultY * 1080f
+        val holdStrokes = BotAccessibilityService.buildHoldMicroShiftStrokes(
+            centerX = attackX,
+            centerY = attackY,
+            totalHoldMs = ResinDomainConfig.DEFAULT_MAVUIKA_SPIN_HOLD_MS
+        )
+        assertEquals(5600L, holdStrokes.sumOf { it.durationMs })
+        assertTrue(holdStrokes.size >= 4)
+        holdStrokes.forEachIndexed { i, s ->
+            assertEquals(attackX, s.startX, 0f)
+            assertEquals(attackX, s.endX, 0f)
+            assertEquals(1.5f, abs(s.endY - s.startY), 0.001f)
+            assertTrue("Mỗi đoạn giữ phải < 3000ms để Android không cắt ngang", s.durationMs <= 1200L)
+            assertEquals(i < holdStrokes.lastIndex, s.willContinue)
+        }
 
         BotAccessibilityService.humanizedInputConfig = HumanizedInputConfig.DEFAULT
     }
@@ -263,25 +314,28 @@ class MobileSlotAndPracticalFixesTest {
             ),
             mavSteps.map { it.name }
         )
-        assertEquals(2600L, mavSteps.last().holdMs)
+        assertEquals(5600L, mavSteps.last().holdMs)
+        val mavCycleBaseMs = mavSteps.sumOf { it.delayMs + it.holdMs }
+        assertTrue("Tổng chu kỳ Mavuika (cộng thời lượng chạm ~1.5-2s) phải khớp ~18.5-19s: base=$mavCycleBaseMs", mavCycleBaseMs in 16_000L..17_500L)
 
         val flinsSteps = ResinDomainConfig.getCombo(ResinTeam.FLINS)
         assertEquals(
             listOf(
                 "Sang Ineffa", "Ineffa E",
-                "Sang Aino", "Aino E1", "Aino E2", "Aino Q",
+                "Sang Aino", "Aino E", "Aino Q",
                 "Sang Sucrose", "Sucrose E", "Sucrose Q",
-                "Về Flins", "Flins E (Trạng thái)", "Flins E1", "Flins N1", "Flins N2",
-                "Flins Q1", "Flins N3", "Flins N4", "Flins N5", "Flins N6", "Flins N7", "Flins N8",
-                "Flins E2", "Flins N9", "Flins N10", "Flins Q2"
+                "Về Flins", "Flins E1", "Flins N1", "Flins N2", "Flins N3",
+                "Flins Q1", "Flins E2", "Flins N4", "Flins N5", "Flins Q2", "Flins N6", "Flins N7"
             ),
             flinsSteps.map { it.name }
         )
-        assertEquals(450L, flinsSteps.first { it.name == "Aino E1" }.delayMs)
+        assertEquals(420L, flinsSteps.first { it.name == "Aino E" }.delayMs)
+        assertEquals(900L, flinsSteps.first { it.name == "Aino Q" }.burstWaitMs)
+        assertEquals(900L, flinsSteps.first { it.name == "Sucrose Q" }.burstWaitMs)
         assertTrue(flinsSteps.first { it.name == "Flins Q1" }.isQuickBurst)
         assertTrue(flinsSteps.first { it.name == "Flins Q2" }.isQuickBurst)
-        assertEquals(950L, flinsSteps.first { it.name == "Flins Q1" }.burstWaitMs)
-        assertEquals(950L, flinsSteps.first { it.name == "Flins Q2" }.burstWaitMs)
+        assertEquals(850L, flinsSteps.first { it.name == "Flins Q1" }.burstWaitMs)
+        assertEquals(850L, flinsSteps.first { it.name == "Flins Q2" }.burstWaitMs)
 
         // 1. Thứ tự mặc định [1, 2, 3, 4] qua 5 vòng liên tiếp không bao giờ bấm nhầm ô 3 nút Mobile
         for (team in ResinTeam.entries) {
@@ -320,14 +374,14 @@ class MobileSlotAndPracticalFixesTest {
         assertEquals(
             listOf(
                 "[Slot 1->2 | UI_1] Ineffa: E",
-                "[Slot 2->4 | UI_3] Aino: E -> E -> Q",
+                "[Slot 2->4 | UI_3] Aino: E -> Q",
                 "[Slot 4->3 | UI_3] Sucrose: E -> Q",
-                "[Slot 3->1 | UI_1] Flins: E -> E -> 2NA -> Mini-Q -> 6NA -> E -> 2NA -> Mini-Q"
+                "[Slot 3->1 | UI_1] Flins: E -> 3NA -> Mini-Q -> E -> 2NA -> Mini-Q -> 2NA"
             ),
             switchLogs
         )
         assertEquals(
-            "[Slot 1->4 | UI_3] Aino: E -> E -> Q",
+            "[Slot 1->4 | UI_3] Aino: E -> Q",
             ComboExecutionEngine.formatSwitchLogLine(
                 fromSlot = 1,
                 toSlot = 4,
@@ -402,19 +456,24 @@ class MobileSlotAndPracticalFixesTest {
     fun animationLockGuard_enforcesSwitch450ms_FullBurst2100ms_QuickBurst950ms_andHoldAttack() {
         val rawUnsafe = listOf(
             ResinAction("Đổi quá nhanh", BotButton.SLOT_1, delayMs = 120L),
-            ResinAction("Q ngắn trước khi đổi người", BotButton.BURST_Q, delayMs = 800L, burstWaitMs = 800L, isQuickBurst = true),
+            ResinAction("Q 5 sao trước khi đổi người", BotButton.BURST_Q, delayMs = 800L, burstWaitMs = 800L, isQuickBurst = true),
             ResinAction("Đổi người ngay sau Q", BotButton.SLOT_2, delayMs = 200L),
-            ResinAction("Q nhanh đứng sân", BotButton.BURST_Q, delayMs = 600L, burstWaitMs = 600L, isQuickBurst = true),
+            ResinAction("Q 4 sao trước khi đổi người", BotButton.BURST_Q, delayMs = 600L, burstWaitMs = 600L, isFourStarBurst = true),
+            ResinAction("Đổi người sau Q 4 sao", BotButton.SLOT_3, delayMs = 200L),
+            ResinAction("Mini-Q nhanh đứng sân", BotButton.BURST_Q, delayMs = 600L, burstWaitMs = 600L, isQuickBurst = true),
             ResinAction("Đánh thường tiếp", BotButton.ATTACK, delayMs = 300L)
         )
         val locked = ResinDomainConfig.enforceAnimationLocks(rawUnsafe)
 
-        assertEquals(450L, locked[0].delayMs)
+        assertEquals(360L, locked[0].delayMs)
         assertEquals(2100L, locked[1].delayMs)
         assertEquals(2100L, locked[1].burstWaitMs)
-        assertEquals(450L, locked[2].delayMs)
-        assertEquals(950L, locked[3].delayMs)
-        assertEquals(950L, locked[3].burstWaitMs)
+        assertEquals(360L, locked[2].delayMs)
+        assertEquals(900L, locked[3].delayMs)
+        assertEquals(900L, locked[3].burstWaitMs)
+        assertEquals(360L, locked[4].delayMs)
+        assertEquals(850L, locked[5].delayMs)
+        assertEquals(850L, locked[5].burstWaitMs)
 
         // Mặc định bật Bỏ qua soi màu Q khi chưa học mẫu màu Q nào
         assertTrue(DomainFarmConfig.DEFAULT.bypassBurstColorCheck)

@@ -258,18 +258,18 @@ class ComboExecutionEngine(
     /** Tính ngưỡng delay tối thiểu an toàn cho bước hiện tại để Humanized jitter không cắt phạm animation lock. */
     fun minSafeStepDelayMs(stepIndex: Int = currentStepIndex): Long {
         val step = steps.getOrNull(stepIndex) ?: return FrameDropGuard.MIN_STEP_DELAY_MS
-        val nextIsSwitch = steps.getOrNull(stepIndex + 1)?.let {
-            MobilePartySlotMapper.isSwitchButton(it.button)
+        val nextStep = steps.getOrNull(stepIndex + 1)
+        val nextIsSwitch = nextStep?.let { MobilePartySlotMapper.isSwitchButton(it.button) } == true
+        val nextIsBurst = nextStep?.let {
+            it.button == BotButton.BURST_Q || it.type == ResinActionType.CHECK_BURST_Q
         } == true
         return when {
-            MobilePartySlotMapper.isSwitchButton(step.button) -> ResinDomainConfig.SWITCH_DELAY_MS
-            step.button == BotButton.BURST_Q || step.type == ResinActionType.CHECK_BURST_Q -> {
-                if (step.isQuickBurst && !nextIsSwitch) {
-                    ResinDomainConfig.QUICK_BURST_LOCK_MS
-                } else {
-                    ResinDomainConfig.FULL_BURST_LOCK_MS
-                }
-            }
+            MobilePartySlotMapper.isSwitchButton(step.button) ->
+                step.delayMs.coerceAtLeast(ResinDomainConfig.MIN_POST_SWITCH_DELAY_MS)
+            step.button == BotButton.BURST_Q || step.type == ResinActionType.CHECK_BURST_Q ->
+                maxOf(ResinDomainConfig.minBurstLockMs(step, nextIsSwitch), step.burstWaitMs)
+            step.button == BotButton.SKILL_E && nextIsBurst ->
+                step.delayMs.coerceAtLeast(FrameDropGuard.MIN_STEP_DELAY_MS)
             else -> FrameDropGuard.MIN_STEP_DELAY_MS
         }
     }

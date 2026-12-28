@@ -32,7 +32,7 @@ class ResinDomainConfigEdgeTest {
             for (a in ResinDomainConfig.getCombo(team)) {
                 if (a.type == ResinActionType.HOLD) {
                     assertTrue("${a.name}: giữ quá ngắn", a.holdMs >= 200L)
-                    assertTrue("${a.name}: giữ quá dài", a.holdMs <= 5_000L)
+                    assertTrue("${a.name}: giữ quá dài", a.holdMs <= DomainFarmConfig.MAX_SPIN_HOLD_MS)
                 } else {
                     assertEquals("${a.name}: không được có holdMs", 0L, a.holdMs)
                 }

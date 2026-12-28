@@ -29,8 +29,22 @@ class ResinDomainConfigTest {
             switchButtons
         )
 
+        val switchSteps = steps.filter { MobilePartySlotMapper.isSwitchButton(it.button) }
+        assertTrue(switchSteps.all { it.delayMs == 380L })
+
         val names = steps.map { it.name }
         assertEquals("Mavuika E", names.first())
+        assertEquals(450L, steps.first { it.name == "Mavuika E" }.delayMs)
+        assertEquals(420L, steps.first { it.name == "Xilonen E" }.delayMs)
+        assertEquals(300L, steps.first { it.name == "Xilonen N1" }.delayMs)
+        assertEquals(300L, steps.first { it.name == "Xilonen N2" }.delayMs)
+        assertEquals(300L, steps.first { it.name == "Xilonen N3" }.delayMs)
+        assertEquals(800L, steps.first { it.name == "Bennett E" }.delayMs)
+        assertEquals(1050L, steps.first { it.name == "Bennett Q" }.burstWaitMs)
+        assertTrue(steps.first { it.name == "Bennett Q" }.isFourStarBurst)
+        assertEquals(650L, steps.first { it.name == "Citlali E" }.delayMs)
+        assertEquals(2100L, steps.first { it.name == "Citlali Q" }.burstWaitMs)
+        assertEquals(2350L, steps.first { it.name == "Mavuika Q" }.burstWaitMs)
         assertTrue(names.indexOf("Xilonen E") < names.indexOf("Xilonen N3"))
         assertTrue(names.indexOf("Xilonen N3") < names.indexOf("Bennett E"))
         assertTrue(names.indexOf("Bennett E") < names.indexOf("Bennett Q"))
@@ -41,6 +55,7 @@ class ResinDomainConfigTest {
         val spinStep = steps.last()
         assertEquals(ResinActionType.HOLD, spinStep.type)
         assertEquals(BotButton.ATTACK, spinStep.button)
+        assertEquals(5600L, spinStep.holdMs)
         assertEquals(ResinDomainConfig.DEFAULT_MAVUIKA_SPIN_HOLD_MS, spinStep.holdMs)
     }
 
@@ -54,6 +69,7 @@ class ResinDomainConfigTest {
         val switchButtons = mutableListOf<BotButton>()
         for (step in steps) {
             if (MobilePartySlotMapper.isSwitchButton(step.button)) {
+                assertEquals(360L, step.delayMs)
                 switchButtons.add(step.button)
                 activeChar = MobilePartySlotMapper.nextActiveSlot(activeChar, step.button)
                 visited.add(activeChar)
@@ -69,19 +85,28 @@ class ResinDomainConfigTest {
 
         val names = steps.map { it.name }
         assertEquals("Sang Ineffa", names.first())
+        assertEquals(420L, steps.first { it.name == "Ineffa E" }.delayMs)
+        assertEquals(420L, steps.first { it.name == "Aino E" }.delayMs)
+        assertEquals(900L, steps.first { it.name == "Aino Q" }.burstWaitMs)
+        assertTrue(steps.first { it.name == "Aino Q" }.isFourStarBurst)
+        assertEquals(420L, steps.first { it.name == "Sucrose E" }.delayMs)
+        assertEquals(900L, steps.first { it.name == "Sucrose Q" }.burstWaitMs)
+        assertTrue(steps.first { it.name == "Sucrose Q" }.isFourStarBurst)
+        assertEquals(350L, steps.first { it.name == "Flins E1" }.delayMs)
+        assertEquals(850L, steps.first { it.name == "Flins Q1" }.burstWaitMs)
+        assertEquals(350L, steps.first { it.name == "Flins E2" }.delayMs)
+        assertEquals(850L, steps.first { it.name == "Flins Q2" }.burstWaitMs)
         assertTrue(names.indexOf("Ineffa E") < names.indexOf("Sang Aino"))
-        assertTrue(names.indexOf("Aino E1") < names.indexOf("Aino E2"))
-        assertEquals(ResinDomainConfig.DOUBLE_SKILL_E_GAP_MS, steps.first { it.name == "Aino E1" }.delayMs)
-        assertTrue(names.indexOf("Aino E2") < names.indexOf("Aino Q"))
+        assertTrue(names.indexOf("Aino E") < names.indexOf("Aino Q"))
         assertTrue(names.indexOf("Aino Q") < names.indexOf("Sucrose E"))
         assertTrue(names.indexOf("Sucrose E") < names.indexOf("Sucrose Q"))
-        assertTrue(names.indexOf("Sucrose Q") < names.indexOf("Flins E (Trạng thái)"))
-        assertTrue(names.indexOf("Flins E (Trạng thái)") < names.indexOf("Flins E1"))
-        assertTrue(names.indexOf("Flins E1") < names.indexOf("Flins N2"))
-        assertTrue(names.indexOf("Flins N2") < names.indexOf("Flins Q1"))
+        assertTrue(names.indexOf("Sucrose Q") < names.indexOf("Flins E1"))
+        assertTrue(names.indexOf("Flins E1") < names.indexOf("Flins N3"))
+        assertTrue(names.indexOf("Flins N3") < names.indexOf("Flins Q1"))
         assertTrue(names.indexOf("Flins Q1") < names.indexOf("Flins E2"))
-        assertTrue(names.indexOf("Flins E2") < names.indexOf("Flins N10"))
-        assertTrue(names.indexOf("Flins N10") < names.indexOf("Flins Q2"))
+        assertTrue(names.indexOf("Flins E2") < names.indexOf("Flins N5"))
+        assertTrue(names.indexOf("Flins N5") < names.indexOf("Flins Q2"))
+        assertTrue(names.indexOf("Flins Q2") < names.indexOf("Flins N7"))
     }
 
     @Test
@@ -92,10 +117,10 @@ class ResinDomainConfigTest {
             assertTrue("Team $team should have CHECK_BURST_Q steps", burstSteps.isNotEmpty())
             for (step in burstSteps) {
                 assertEquals(BotButton.BURST_Q, step.button)
-                val minExpected = if (step.isQuickBurst) {
-                    ResinDomainConfig.QUICK_BURST_WAIT_MS
-                } else {
-                    ResinDomainConfig.FULL_BURST_WAIT_MS
+                val minExpected = when {
+                    step.isFourStarBurst -> ResinDomainConfig.FOUR_STAR_BURST_LOCK_MS
+                    step.isQuickBurst -> ResinDomainConfig.QUICK_BURST_WAIT_MS
+                    else -> ResinDomainConfig.FIVE_STAR_BURST_LOCK_MS
                 }
                 assertTrue("Non-capture delay too short for ${step.name}", step.delayMs >= minExpected)
                 assertTrue("Burst wait too short for ${step.name}", step.burstWaitMs >= minExpected)

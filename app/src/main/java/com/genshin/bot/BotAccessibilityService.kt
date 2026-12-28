@@ -106,11 +106,12 @@ class BotAccessibilityService : AccessibilityService() {
         yPct: Float,
         holdMs: Long = 800L,
         jitterPx: Int = 8,
+        exactDuration: Boolean = false,
         shouldContinue: () -> Boolean = { true },
         onDone: ((GestureOutcome, Long) -> Unit)? = null
     ) {
         val (width, height) = ScreenMetrics.realSize(this)
-        val cfg = humanizedInputConfig
+        val cfg = if (jitterPx <= 0) HumanizedInputConfig(enabled = false) else humanizedInputConfig
         val (x, y) = HumanizedInputEngine.computeTapPoint(
             xPct = xPct,
             yPct = yPct,
@@ -119,25 +120,53 @@ class BotAccessibilityService : AccessibilityService() {
             config = cfg,
             maxAllowedRadiusPx = jitterPx
         )
-        val actualDuration = HumanizedInputEngine.jitterDurationMs(
-            baseMs = holdMs,
-            minMs = 100L,
-            maxMs = MAX_STROKE_MS,
-            config = cfg
-        )
+        val actualDuration = if (exactDuration) {
+            holdMs.coerceIn(100L, MAX_STROKE_MS)
+        } else {
+            HumanizedInputEngine.jitterDurationMs(
+                baseMs = holdMs,
+                minMs = 100L,
+                maxMs = MAX_STROKE_MS,
+                config = cfg
+            )
+        }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && actualDuration > HOLD_CHUNK_MS + 250L) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && actualDuration > HOLD_CHUNK_MS) {
             val startElapsedMs = SystemClock.elapsedRealtime()
             val finish = guardedOutcome(actualDuration + GESTURE_WATCHDOG_MARGIN_MS, startElapsedMs, onDone)
             dispatchChunkedHold(x, y, actualDuration, HOLD_CHUNK_MS, shouldContinue, finish)
             return
         }
 
-        val path = Path().apply { moveTo(x, y) }
+        // Luôn kèm vi dịch chuyển 1.5px để tránh Path độ dài 0 bị Android cắt ngang
+        val altY = computeMicroShiftY(y)
+        val path = Path().apply {
+            moveTo(x, y)
+            lineTo(x, altY)
+        }
         val stroke = GestureDescription.StrokeDescription(path, 0L, actualDuration)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
 
         dispatchSafe(gesture, actualDuration, onDone)
+    }
+
+    /** Giữ lì liên tục đúng tâm nút Đánh (HOLD_ATTACK > 3s) qua continueStroke vi dịch chuyển 1.5px. */
+    fun holdAttackPercent(
+        xPct: Float,
+        yPct: Float,
+        holdMs: Long,
+        shouldContinue: () -> Boolean = { true },
+        onDone: ((GestureOutcome, Long) -> Unit)? = null
+    ) {
+        holdPercent(
+            xPct = xPct,
+            yPct = yPct,
+            holdMs = holdMs,
+            jitterPx = 0,
+            exactDuration = true,
+            shouldContinue = shouldContinue,
+            onDone = onDone
+        )
     }
 
     fun swipePercent(
@@ -296,6 +325,26 @@ class BotAccessibilityService : AccessibilityService() {
         return plan
     }
 
+    /** Hàm chạy thẳng tới chìa dùng chung cho cả nút "Bắt đầu" và "Test chạy tới chìa" (Joystick 2 pha khóa trục X). */
+    fun runToKey(
+        centerXPct: Float,
+        centerYPct: Float,
+        apexYPct: Float,
+        durationMs: Long,
+        shouldContinue: () -> Boolean = { true },
+        onPlanReady: ((JoystickPushPlan) -> Unit)? = null,
+        onDone: ((GestureOutcome, Long) -> Unit)? = null
+    ): JoystickPushPlan = pushJoystickForwardPercent(
+        centerXPct = centerXPct,
+        centerYPct = centerYPct,
+        apexYPct = apexYPct,
+        holdMs = durationMs,
+        swipeMs = JoystickGesturePlanner.DEFAULT_SWIPE_MS,
+        shouldContinue = shouldContinue,
+        onPlanReady = onPlanReady,
+        onDone = onDone
+    )
+
     /** Giữ tương thích với mọi lời gọi cũ: uỷ quyền trực tiếp sang [pushJoystickForwardPercent] (tắt HumanizedInput). */
     fun dragAndHoldPercent(
         startXPct: Float,
@@ -334,7 +383,7 @@ class BotAccessibilityService : AccessibilityService() {
         val firstMs = minOf(totalMs, chunkMs)
         val remaining = (totalMs - firstMs).coerceAtLeast(0L)
         val willContinue = remaining > 0L && shouldContinue()
-        val altY = (y - 1.5f).coerceAtLeast(1f)
+        val altY = computeMicroShiftY(y)
         val path = Path().apply {
             moveTo(x, y)
             lineTo(x, altY)
@@ -388,7 +437,7 @@ class BotAccessibilityService : AccessibilityService() {
             finish(GestureOutcome.COMPLETED)
             return
         }
-        val altY = (baseY - 1.5f).coerceAtLeast(1f)
+        val altY = computeMicroShiftY(baseY)
         val fromY = if (atAltY) altY else baseY
         val toY = if (atAltY) baseY else altY
         val path = Path().apply {
@@ -544,11 +593,55 @@ class BotAccessibilityService : AccessibilityService() {
         val phase2EndY: Float
     )
 
+    data class HoldMicroStroke(
+        val startX: Float,
+        val startY: Float,
+        val endX: Float,
+        val endY: Float,
+        val durationMs: Long,
+        val willContinue: Boolean
+    )
+
     companion object {
         private const val GESTURE_WATCHDOG_MARGIN_MS = 2_500L
         private const val RELEASE_RETRY_DELAY_MS = 90L
         private const val MAX_STROKE_MS = 60_000L
-        private const val HOLD_CHUNK_MS = 650L
+        const val HOLD_CHUNK_MS = 1_200L
+        const val HOLD_MICRO_SHIFT_PX = 1.5f
+
+        fun computeMicroShiftY(baseY: Float): Float =
+            if (baseY >= 2.5f) baseY - HOLD_MICRO_SHIFT_PX else baseY + HOLD_MICRO_SHIFT_PX
+
+        /** Sinh chuỗi continueStroke giữ nút Đánh dài > 3s với vi dịch chuyển 1.5px (không bao giờ có Path độ dài 0). */
+        fun buildHoldMicroShiftStrokes(
+            centerX: Float,
+            centerY: Float,
+            totalHoldMs: Long,
+            chunkMs: Long = HOLD_CHUNK_MS
+        ): List<HoldMicroStroke> {
+            val safeTotal = totalHoldMs.coerceIn(100L, MAX_STROKE_MS)
+            val safeChunk = chunkMs.coerceAtLeast(200L)
+            val altY = computeMicroShiftY(centerY)
+            val out = ArrayList<HoldMicroStroke>((safeTotal / safeChunk).toInt() + 2)
+            var remaining = safeTotal
+            var atAlt = false
+            while (remaining > 0L) {
+                val stepMs = minOf(remaining, safeChunk)
+                remaining -= stepMs
+                val fromY = if (atAlt) altY else centerY
+                val toY = if (atAlt) centerY else altY
+                out += HoldMicroStroke(
+                    startX = centerX,
+                    startY = fromY,
+                    endX = centerX,
+                    endY = toY,
+                    durationMs = stepMs,
+                    willContinue = remaining > 0L
+                )
+                atAlt = !atAlt
+            }
+            return out
+        }
 
         /** Khóa cứng trục X tuyệt đối (x_end == x_start == centerX) cho cả 2 pha continueStroke của Joystick. */
         fun buildVerticalJoystickStrokes(plan: JoystickPushPlan): JoystickVerticalStrokes {

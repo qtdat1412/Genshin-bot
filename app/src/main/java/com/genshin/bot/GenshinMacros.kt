@@ -93,7 +93,7 @@ enum class MacroMode(
     }
 }
 
-/** Chuỗi chạm chuẩn để đóng bảng "Địa Mạch Bất Thường" (2 lần tại x=50%, y=20%, cách nhau 350ms, nghỉ 450ms). */
+/** Chuỗi chạm chuẩn khi vào Bí cảnh: đóng bảng "Địa Mạch Bất Thường" (2x tại 50%, 20%) & bấm T.Tác mở chìa (chờ 700ms). */
 object DomainMacroSteps {
     fun buildLeyLineDismissSteps(): List<TapStep> = listOf(
         TapStep(
@@ -108,5 +108,15 @@ object DomainMacroSteps {
             delayMs = ResinDomainConfig.DISMISS_POPUP_AFTER_WAIT_MS,
             jitterMs = 0L
         )
+    )
+
+    fun buildKeyInteractStep(
+        xPct: Float = BotButton.INTERACT.defaultX,
+        yPct: Float = BotButton.INTERACT.defaultY
+    ): TapStep = TapStep(
+        xPct = xPct,
+        yPct = yPct,
+        delayMs = ResinDomainConfig.AFTER_KEY_TAP_WAIT_MS,
+        jitterMs = 0L
     )
 }
