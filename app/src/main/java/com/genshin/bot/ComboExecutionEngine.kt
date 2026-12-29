@@ -1,11 +1,14 @@
 package com.genshin.bot
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
 
@@ -198,6 +201,14 @@ class ComboExecutionEngine(
     fun markDomainCleared(detectedText: String) {
         lastClearedBannerText = detectedText
         domainCleared = true
+    }
+
+    /** Cập nhật ngay `activeSlot` thực tế sau khi thao tác bấm nút đổi nhân vật UI_1..3 hoàn tất. */
+    fun syncActiveSlotAfterSwitch(uiButton: BotButton): Int {
+        if (MobilePartySlotMapper.isSwitchButton(uiButton)) {
+            activeSlot = MobilePartySlotMapper.nextActiveSlot(activeSlot, uiButton)
+        }
+        return activeSlot
     }
 
     fun startCombo(team: ResinTeam, nowMs: Long): Int {
@@ -594,8 +605,27 @@ class VisionDomainCoordinator(
     private val comboEngine: ComboExecutionEngine,
     private val vision: VisionPerceptionGateway,
     private val actions: VisionActionGateway,
-    private val pollIntervalMs: Long = POLL_INTERVAL_MS
+    private val pollIntervalMs: Long = POLL_INTERVAL_MS,
+    private val watcherDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) {
+    /**
+     * Trước khi mở ván mới (sau khi bấm Tiếp Tục Khiêu Chiến và hết màn hình loading),
+     * chủ động bấm đổi về lại Slot mục tiêu (mặc định Slot 1: Mavuika/Flins) nếu `activeSlot != targetSlot`
+     * và chờ 450ms để mọi ván bắt đầu đồng bộ 100%.
+     */
+    suspend fun prepareNextRunActiveSlot(targetSlot: Int = 1): BotButton? {
+        val desiredSlot = targetSlot.coerceIn(1, 4)
+        val currentSlot = comboEngine.activeSlot.coerceIn(1, 4)
+        if (currentSlot == desiredSlot) return null
+        val uiBtn = MobilePartySlotMapper.slotButtonFor(currentSlot, desiredSlot) ?: return null
+        val uiTag = MobilePartySlotMapper.uiLabel(uiBtn) ?: uiBtn.shortLabel
+        actions.onLog("[Slot $currentSlot -> $desiredSlot, tap $uiTag] Đồng bộ về Slot $desiredSlot mở ván mới")
+        actions.tapButton(uiBtn)
+        comboEngine.syncActiveSlotAfterSwitch(uiBtn)
+        delay(PRE_RUN_SLOT_RESET_WAIT_MS)
+        return uiBtn
+    }
+
     suspend fun runFullAuto(
         plan: ResinPlan,
         config: DomainFarmConfig,
@@ -616,6 +646,7 @@ class VisionDomainCoordinator(
         }
 
         val targetRuns = cfg.maxVisionRuns.coerceIn(DomainFarmConfig.MIN_VISION_RUNS, DomainFarmConfig.MAX_VISION_RUNS)
+        val startSlot = plan.startActiveSlot.coerceIn(1, 4)
         var completedRuns = 0
 
         for (runNumber in 1..targetRuns) {
@@ -623,6 +654,7 @@ class VisionDomainCoordinator(
                 return VisionSessionReport(VisionStopOutcome.CANCELLED, completedRuns)
             }
             comboEngine.resetDomainCleared()
+            prepareNextRunActiveSlot(startSlot)
 
             // 1) Mở ải
             if (!cfg.comboOnlyInPlace) {
@@ -652,7 +684,7 @@ class VisionDomainCoordinator(
                 delay(KEY_POST_INTERACT_WAIT_MS)
             }
 
-            // 2) Đánh combo song song VisionWatcher tự ngắt tức thì
+            // 2) Đánh combo song song VisionWatcher tự ngắt tức thì (2x debounce trên Dispatchers.Default)
             val clearedText = runCombatWithParallelWatcher(plan, cfg)
             if (clearedText == null) {
                 actions.onLog("Quá thời gian đánh bí cảnh — dừng an toàn")
@@ -676,7 +708,7 @@ class VisionDomainCoordinator(
 
             // 4) Xả đúng loại nhựa & đánh tiếp
             delay(POPUP_OPEN_WAIT_MS)
-            val popupScan = vision.scanResinPopup()
+            val popupScan = withContext(watcherDispatcher) { vision.scanResinPopup() }
             if (cfg.claimMode == DomainClaimMode.MANUAL) {
                 actions.onLog("Đã mở bảng Cổ Thụ (Thủ công) — dừng chờ người chơi")
                 return VisionSessionReport(VisionStopOutcome.STOPPED_AT_TREE_MANUAL, completedRuns, treeMatched)
@@ -702,7 +734,7 @@ class VisionDomainCoordinator(
 
             // Xử lý hộp thoại Xác nhận phụ nếu có (VD: Nhựa Dễ Vỡ / Nhựa Khoảnh Khắc)
             delay(CONFIRM_CHECK_DELAY_MS)
-            val confirmScan = vision.scanResinPopup()
+            val confirmScan = withContext(watcherDispatcher) { vision.scanResinPopup() }
             if (confirmScan != null) {
                 val confirmPt = VisionTextMatcher.findSafeConfirmPoint(
                     boxes = confirmScan.boxes,
@@ -739,47 +771,66 @@ class VisionDomainCoordinator(
             actions.onLog("Đánh tiếp lượt #${completedRuns + 1} (\"$retryText\")")
             actions.tapExtraButton(DomainExtraButton.CONTINUE_CHALLENGE)
             delay(RESPAWN_RELOAD_WAIT_MS)
+            prepareNextRunActiveSlot(startSlot)
         }
 
         return VisionSessionReport(VisionStopOutcome.COMPLETED_MAX_RUNS, completedRuns)
     }
 
     /**
-     * Chạy song song `VisionWatcher` (quét `TOP_BANNER` + `LEFT_OBJECTIVE` mỗi 250ms) và `comboJob`.
-     * Ngay khi phát hiện hoàn thành trận -> `domainCleared = true`, ghi Mini-log, `comboJob.cancel()` tức thì.
+     * Chạy song song `VisionWatcher` trên `Dispatchers.Default` (xác nhận 2 khung hình liên tiếp 250-300ms) và `comboJob`.
+     * Luôn giữ đúng `comboEngine.activeSlot` thực tế khi bị ngắt giữa chừng (không tự reset mù về Slot 1).
      */
     suspend fun runCombatWithParallelWatcher(
         plan: ResinPlan,
         cfg: DomainFarmConfig
     ): String? = coroutineScope {
         comboEngine.resetDomainCleared()
+        val startSlot = plan.startActiveSlot.coerceIn(1, 4)
         val lockedSteps = ResinDomainConfig.enforceAnimationLocks(
-            ResinDomainConfig.withSlots(plan.steps, startActive = plan.startActiveSlot.coerceIn(1, 4))
+            ResinDomainConfig.withSlots(plan.steps, startActive = startSlot)
         )
 
         val comboJob: Job = launch {
-            var activeSlot = plan.startActiveSlot.coerceIn(1, 4)
             var rotations = 0
             while (isActive && !comboEngine.domainCleared && rotations < MAX_VISION_COMBAT_ROTATIONS) {
+                if (comboEngine.activeSlot != startSlot) {
+                    val syncBtn = MobilePartySlotMapper.slotButtonFor(comboEngine.activeSlot, startSlot)
+                    if (syncBtn != null) {
+                        val fromSlot = comboEngine.activeSlot
+                        val uiTag = MobilePartySlotMapper.uiLabel(syncBtn) ?: syncBtn.shortLabel
+                        actions.onLog("[Slot $fromSlot -> $startSlot, tap $uiTag] Đồng bộ đầu vòng")
+                        actions.tapButton(syncBtn)
+                        comboEngine.syncActiveSlotAfterSwitch(syncBtn)
+                        if (!isActive || comboEngine.domainCleared) break
+                        delay(ResinDomainConfig.MAVUIKA_SWITCH_DELAY_MS)
+                    }
+                }
                 comboEngine.session.recordLoop()
                 for (raw in lockedSteps) {
                     if (!isActive || comboEngine.domainCleared) break
-                    var actionToRun = raw
                     if (MobilePartySlotMapper.isSwitchButton(raw.button) && raw.slot in 1..4) {
-                        val mappedBtn = MobilePartySlotMapper.slotButtonFor(activeSlot, raw.slot) ?: continue
-                        actionToRun = if (mappedBtn == raw.button) raw else raw.copy(button = mappedBtn)
-                    } else if (raw.slot != activeSlot) {
-                        actionToRun = raw.copy(slot = activeSlot)
+                        val fromSlot = comboEngine.activeSlot
+                        val toSlot = raw.slot
+                        val mappedBtn = MobilePartySlotMapper.slotButtonFor(fromSlot, toSlot) ?: continue
+                        val uiTag = MobilePartySlotMapper.uiLabel(mappedBtn) ?: mappedBtn.shortLabel
+                        actions.onLog("[Slot $fromSlot -> $toSlot, tap $uiTag] ${raw.name}")
+                        actions.tapButton(mappedBtn)
+                        comboEngine.syncActiveSlotAfterSwitch(mappedBtn)
+                        if (!isActive || comboEngine.domainCleared) break
+                        delay(raw.delayMs.coerceAtLeast(80L))
+                        continue
                     }
 
+                    val actionToRun = if (raw.slot == comboEngine.activeSlot) {
+                        raw
+                    } else {
+                        raw.copy(slot = comboEngine.activeSlot)
+                    }
                     executeSingleComboAction(actionToRun, cfg) {
                         isActive && !comboEngine.domainCleared
                     }
                     if (!isActive || comboEngine.domainCleared) break
-
-                    if (MobilePartySlotMapper.isSwitchButton(actionToRun.button)) {
-                        activeSlot = MobilePartySlotMapper.nextActiveSlot(activeSlot, actionToRun.button)
-                    }
                 }
                 rotations++
                 if (isActive && !comboEngine.domainCleared) {
@@ -788,14 +839,16 @@ class VisionDomainCoordinator(
             }
         }
 
-        val watcherJob: Job = launch {
+        val watcherJob: Job = launch(watcherDispatcher) {
+            val debouncer = DomainClearDebouncer(DomainClearDebouncer.DEFAULT_REQUIRED_FRAMES)
             while (isActive && comboJob.isActive && !comboEngine.domainCleared) {
                 val topBoxes = vision.scanTopBanner()
                 val topHit = VisionTextMatcher.findDomainClearedText(topBoxes, emptyList())
-                val matched = topHit ?: VisionTextMatcher.findDomainClearedText(emptyList(), vision.scanLeftObjective())
-                if (matched != null) {
-                    comboEngine.markDomainCleared(matched)
-                    actions.onLog("Hết trận: \"$matched\" — ngắt combo")
+                val rawMatched = topHit ?: VisionTextMatcher.findDomainClearedText(emptyList(), vision.scanLeftObjective())
+                val confirmed = debouncer.onMatchedText(rawMatched)
+                if (confirmed != null) {
+                    comboEngine.markDomainCleared(confirmed)
+                    actions.onLog("Hết trận (domainCleared=\"$confirmed\", giữ Slot ${comboEngine.activeSlot}) — ngắt combo")
                     comboJob.cancel()
                     break
                 }
@@ -862,7 +915,7 @@ class VisionDomainCoordinator(
     private suspend fun alignCameraToNorth() {
         for (attempt in 1..MAX_NORTH_ALIGN_ATTEMPTS) {
             if (!coroutineContext.isActive) return
-            val offsetDeg = vision.detectMinimapHeadingOffsetDeg() ?: return
+            val offsetDeg = withContext(watcherDispatcher) { vision.detectMinimapHeadingOffsetDeg() } ?: return
             if (MinimapHeadingDetector.isAlignedNorth(offsetDeg)) {
                 actions.onLog("Camera hướng Bắc (${"%.1f".format(offsetDeg)}°)")
                 return
@@ -879,7 +932,8 @@ class VisionDomainCoordinator(
         maxWalkMs: Long,
         matcher: (List<VisionTextBox>) -> String?
     ): String? = coroutineScope {
-        matcher(vision.scanInteract())?.let { return@coroutineScope it }
+        val initialBoxes = withContext(watcherDispatcher) { vision.scanInteract() }
+        matcher(initialBoxes)?.let { return@coroutineScope it }
 
         val stopWalking = AtomicBoolean(false)
         var detected: String? = null
@@ -894,7 +948,7 @@ class VisionDomainCoordinator(
         while (isActive && walkJob.isActive && !stopWalking.get()) {
             delay(pollIntervalMs)
             elapsedMs += pollIntervalMs
-            val hit = matcher(vision.scanInteract())
+            val hit = withContext(watcherDispatcher) { matcher(vision.scanInteract()) }
             if (hit != null) {
                 detected = hit
                 stopWalking.set(true)
@@ -912,7 +966,9 @@ class VisionDomainCoordinator(
     private suspend fun waitForRetryButton(timeoutMs: Long): String? {
         var waited = 0L
         while (coroutineContext.isActive && waited <= timeoutMs) {
-            val hit = VisionTextMatcher.matchesRetryContinue(vision.scanRetry())
+            val hit = withContext(watcherDispatcher) {
+                VisionTextMatcher.matchesRetryContinue(vision.scanRetry())
+            }
             if (hit != null) return hit
             delay(pollIntervalMs)
             waited += pollIntervalMs
@@ -921,7 +977,8 @@ class VisionDomainCoordinator(
     }
 
     companion object {
-        const val POLL_INTERVAL_MS = 250L
+        const val POLL_INTERVAL_MS = 260L
+        const val PRE_RUN_SLOT_RESET_WAIT_MS = 450L
         const val KEY_FIRST_WALK_TIMEOUT_MS = 5_200L
         const val KEY_SHORT_RETRY_WALK_TIMEOUT_MS = 2_600L
         const val KEY_POST_INTERACT_WAIT_MS = 700L

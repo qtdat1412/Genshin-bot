@@ -187,7 +187,7 @@ class MobileSlotAndPracticalFixesTest {
         assertEquals("onCancelled", GestureOutcome.CANCELLED.toCallbackLogLabel())
         assertTrue(GestureOutcome.DISPATCH_FAILED.toCallbackLogLabel().startsWith("onCancelled"))
 
-        // Kiểm tra HOLD_ATTACK 5600ms giữ tâm nút Đánh với vi dịch chuyển 1.5px qua continueStroke (không có Path độ dài 0)
+        // Kiểm tra HOLD_ATTACK 5600ms giữ liền mạch 1 nét với vi dịch chuyển 1.5px (cấm băm < 1500ms gây rớt cảm ứng HyperOS)
         val attackX = BotButton.ATTACK.defaultX * 2400f
         val attackY = BotButton.ATTACK.defaultY * 1080f
         val holdStrokes = BotAccessibilityService.buildHoldMicroShiftStrokes(
@@ -196,12 +196,12 @@ class MobileSlotAndPracticalFixesTest {
             totalHoldMs = ResinDomainConfig.DEFAULT_MAVUIKA_SPIN_HOLD_MS
         )
         assertEquals(5600L, holdStrokes.sumOf { it.durationMs })
-        assertTrue(holdStrokes.size >= 4)
+        assertEquals(1, holdStrokes.size)
         holdStrokes.forEachIndexed { i, s ->
             assertEquals(attackX, s.startX, 0f)
             assertEquals(attackX, s.endX, 0f)
             assertEquals(1.5f, abs(s.endY - s.startY), 0.001f)
-            assertTrue("Mỗi đoạn giữ phải < 3000ms để Android không cắt ngang", s.durationMs <= 1200L)
+            assertTrue("Không được băm nét giữ dưới 1500ms", s.durationMs >= 1500L)
             assertEquals(i < holdStrokes.lastIndex, s.willContinue)
         }
 
@@ -307,16 +307,18 @@ class MobileSlotAndPracticalFixesTest {
         assertEquals(
             listOf(
                 "Mavuika E",
-                "Sang Xilonen", "Xilonen E", "Xilonen N1", "Xilonen N2", "Xilonen N3",
+                "Sang Xilonen", "Xilonen E", "Xilonen N1", "Xilonen N2",
                 "Sang Bennett", "Bennett E", "Bennett Q",
                 "Sang Citlali", "Citlali E", "Citlali Q",
-                "Về Mavuika", "Mavuika Q", "Mavuika Trọng kích"
+                "Về Mavuika", "Mavuika Q", "Mavuika Trọng kích 1", "Mavuika Trọng kích 2"
             ),
             mavSteps.map { it.name }
         )
-        assertEquals(5600L, mavSteps.last().holdMs)
+        val mavHolds = mavSteps.filter { it.type == ResinActionType.HOLD }
+        assertEquals(5600L, mavHolds.sumOf { it.holdMs })
+        assertTrue(mavHolds.all { it.holdMs >= 1500L })
         val mavCycleBaseMs = mavSteps.sumOf { it.delayMs + it.holdMs }
-        assertTrue("Tổng chu kỳ Mavuika (cộng thời lượng chạm ~1.5-2s) phải khớp ~18.5-19s: base=$mavCycleBaseMs", mavCycleBaseMs in 16_000L..17_500L)
+        assertTrue("Tổng chu kỳ Mavuika phải >= 18000ms khớp hồi Nộ 18s: base=$mavCycleBaseMs", mavCycleBaseMs in 18_000L..19_500L)
 
         val flinsSteps = ResinDomainConfig.getCombo(ResinTeam.FLINS)
         assertEquals(
@@ -432,9 +434,9 @@ class MobileSlotAndPracticalFixesTest {
                     assertEquals(mapping.slotForRole(1), engine.steps.first { it.name == "Xilonen E" }.slot)
                     assertEquals(mapping.slotForRole(2), engine.steps.first { it.name == "Bennett Q" }.slot)
                     assertEquals(mapping.slotForRole(3), engine.steps.first { it.name == "Citlali Q" }.slot)
-                    val spin = engine.steps.last()
-                    assertEquals(mapping.slotForRole(0), spin.slot)
-                    assertEquals(3200L, spin.holdMs)
+                    val spins = engine.steps.filter { it.type == ResinActionType.HOLD }
+                    assertTrue(spins.isNotEmpty() && spins.all { it.slot == mapping.slotForRole(0) && it.holdMs >= 1500L })
+                    assertEquals(3200L, spins.sumOf { it.holdMs })
                 } else {
                     assertEquals(mapping.slotForRole(1), engine.steps.first { it.name == "Ineffa E" }.slot)
                     assertEquals(mapping.slotForRole(2), engine.steps.first { it.name == "Sucrose Q" }.slot)

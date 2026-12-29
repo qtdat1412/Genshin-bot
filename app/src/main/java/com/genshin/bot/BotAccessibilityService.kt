@@ -152,7 +152,7 @@ class BotAccessibilityService : AccessibilityService() {
         dispatchSafe(gesture, actualDuration, onDone)
     }
 
-    /** Giữ lì tâm nút Đánh (HOLD_ATTACK) chia đoạn 400ms qua continueStroke để nhả tay dưới 0.5s khi hết trận. */
+    /** Giữ lì tâm nút Đánh (HOLD_ATTACK) bằng 1 nét liền mạch (tối thiểu >= 1500ms/đoạn), cấm băm 400ms gây rớt cảm ứng HyperOS. */
     fun holdAttackPercent(
         xPct: Float,
         yPct: Float,
@@ -167,7 +167,7 @@ class BotAccessibilityService : AccessibilityService() {
             holdMs = holdMs,
             jitterPx = 0,
             exactDuration = true,
-            chunkMs = chunkMs,
+            chunkMs = chunkMs.coerceAtLeast(MIN_HOLD_ATTACK_STROKE_MS),
             shouldContinue = shouldContinue,
             onDone = onDone
         )
@@ -715,30 +715,32 @@ class BotAccessibilityService : AccessibilityService() {
         private const val RELEASE_RETRY_DELAY_MS = 90L
         private const val MAX_STROKE_MS = 60_000L
         private const val MIN_HOLD_CHUNK_MS = 180L
-        const val HOLD_ATTACK_CHUNK_MS = 400L
+        const val MIN_HOLD_ATTACK_STROKE_MS = 1_500L
+        const val HOLD_ATTACK_CHUNK_MS = 9_000L
         const val VISION_WALK_CHUNK_MS = 250L
-        const val HOLD_CHUNK_MS = HOLD_ATTACK_CHUNK_MS
+        const val HOLD_CHUNK_MS = 1_600L
         const val HOLD_MICRO_SHIFT_PX = 1.5f
 
         fun computeMicroShiftY(baseY: Float): Float =
             if (baseY >= 2.5f) baseY - HOLD_MICRO_SHIFT_PX else baseY + HOLD_MICRO_SHIFT_PX
 
-        /** Sinh chuỗi continueStroke giữ nút Đánh dài > 3s với vi dịch chuyển 1.5px (không bao giờ có Path độ dài 0). */
+        /** Sinh nét giữ nút Đánh liền mạch với vi dịch chuyển 1.5px; nếu vượt chunkMs thì chia đều để không có đoạn dư < 1500ms. */
         fun buildHoldMicroShiftStrokes(
             centerX: Float,
             centerY: Float,
             totalHoldMs: Long,
-            chunkMs: Long = HOLD_CHUNK_MS
+            chunkMs: Long = HOLD_ATTACK_CHUNK_MS
         ): List<HoldMicroStroke> {
             val safeTotal = totalHoldMs.coerceIn(100L, MAX_STROKE_MS)
-            val safeChunk = chunkMs.coerceAtLeast(200L)
+            val safeChunk = chunkMs.coerceAtLeast(MIN_HOLD_ATTACK_STROKE_MS)
+            val segmentCount = ((safeTotal + safeChunk - 1L) / safeChunk).toInt().coerceAtLeast(1)
+            val baseSegmentMs = safeTotal / segmentCount
+            val remainderMs = safeTotal % segmentCount
             val altY = computeMicroShiftY(centerY)
-            val out = ArrayList<HoldMicroStroke>((safeTotal / safeChunk).toInt() + 2)
-            var remaining = safeTotal
+            val out = ArrayList<HoldMicroStroke>(segmentCount)
             var atAlt = false
-            while (remaining > 0L) {
-                val stepMs = minOf(remaining, safeChunk)
-                remaining -= stepMs
+            for (i in 0 until segmentCount) {
+                val stepMs = baseSegmentMs + if (i < remainderMs) 1L else 0L
                 val fromY = if (atAlt) altY else centerY
                 val toY = if (atAlt) centerY else altY
                 out += HoldMicroStroke(
@@ -747,7 +749,7 @@ class BotAccessibilityService : AccessibilityService() {
                     endX = centerX,
                     endY = toY,
                     durationMs = stepMs,
-                    willContinue = remaining > 0L
+                    willContinue = i < segmentCount - 1
                 )
                 atAlt = !atAlt
             }

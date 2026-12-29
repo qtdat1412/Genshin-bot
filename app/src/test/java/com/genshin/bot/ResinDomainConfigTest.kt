@@ -1,6 +1,7 @@
 package com.genshin.bot
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -30,33 +31,34 @@ class ResinDomainConfigTest {
         )
 
         val switchSteps = steps.filter { MobilePartySlotMapper.isSwitchButton(it.button) }
-        assertTrue(switchSteps.all { it.delayMs == 380L })
+        assertTrue(switchSteps.all { it.delayMs == ResinDomainConfig.MAVUIKA_SWITCH_DELAY_MS })
 
         val names = steps.map { it.name }
         assertEquals("Mavuika E", names.first())
         assertEquals(450L, steps.first { it.name == "Mavuika E" }.delayMs)
         assertEquals(420L, steps.first { it.name == "Xilonen E" }.delayMs)
-        assertEquals(300L, steps.first { it.name == "Xilonen N1" }.delayMs)
-        assertEquals(300L, steps.first { it.name == "Xilonen N2" }.delayMs)
-        assertEquals(300L, steps.first { it.name == "Xilonen N3" }.delayMs)
-        assertEquals(800L, steps.first { it.name == "Bennett E" }.delayMs)
-        assertEquals(1050L, steps.first { it.name == "Bennett Q" }.burstWaitMs)
+        assertEquals(360L, steps.first { it.name == "Xilonen N1" }.delayMs)
+        assertEquals(400L, steps.first { it.name == "Xilonen N2" }.delayMs)
+        assertFalse("Không đánh thừa N3 cho Xilonen", names.contains("Xilonen N3"))
+        assertEquals(850L, steps.first { it.name == "Bennett E" }.delayMs)
+        assertEquals(1100L, steps.first { it.name == "Bennett Q" }.burstWaitMs)
         assertTrue(steps.first { it.name == "Bennett Q" }.isFourStarBurst)
         assertEquals(650L, steps.first { it.name == "Citlali E" }.delayMs)
         assertEquals(2100L, steps.first { it.name == "Citlali Q" }.burstWaitMs)
         assertEquals(2350L, steps.first { it.name == "Mavuika Q" }.burstWaitMs)
-        assertTrue(names.indexOf("Xilonen E") < names.indexOf("Xilonen N3"))
-        assertTrue(names.indexOf("Xilonen N3") < names.indexOf("Bennett E"))
+        assertTrue(names.indexOf("Xilonen E") < names.indexOf("Xilonen N2"))
+        assertTrue(names.indexOf("Xilonen N2") < names.indexOf("Bennett E"))
         assertTrue(names.indexOf("Bennett E") < names.indexOf("Bennett Q"))
         assertTrue(names.indexOf("Bennett Q") < names.indexOf("Citlali E"))
         assertTrue(names.indexOf("Citlali E") < names.indexOf("Citlali Q"))
+        assertEquals("Không đánh thường thừa sau Citlali Q", names.indexOf("Citlali Q") + 1, names.indexOf("Về Mavuika"))
         assertTrue(names.indexOf("Citlali Q") < names.indexOf("Mavuika Q"))
-        assertTrue(names.indexOf("Mavuika Q") < names.indexOf("Mavuika Trọng kích"))
-        val spinStep = steps.last()
-        assertEquals(ResinActionType.HOLD, spinStep.type)
-        assertEquals(BotButton.ATTACK, spinStep.button)
-        assertEquals(5600L, spinStep.holdMs)
-        assertEquals(ResinDomainConfig.DEFAULT_MAVUIKA_SPIN_HOLD_MS, spinStep.holdMs)
+        val holdSteps = steps.filter { it.type == ResinActionType.HOLD }
+        assertTrue(holdSteps.isNotEmpty())
+        assertTrue(holdSteps.all { it.button == BotButton.ATTACK && it.holdMs >= 1500L })
+        assertTrue(names.indexOf("Mavuika Q") < names.indexOf(holdSteps.first().name))
+        assertEquals(ResinDomainConfig.DEFAULT_MAVUIKA_SPIN_HOLD_MS, holdSteps.sumOf { it.holdMs })
+        assertTrue("Tổng 1 chu kỳ phải >= 18000ms khớp hồi Nộ 18s", steps.sumOf { it.delayMs + it.holdMs } >= 18_000L)
     }
 
     @Test

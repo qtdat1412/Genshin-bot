@@ -5,7 +5,10 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
 data class VisionRoiScanResult(
@@ -24,6 +27,8 @@ object DomainVisionEngine {
     @Volatile
     private var recognizerRef: TextRecognizer? = null
 
+    private val ocrCallbackExecutor = Dispatchers.Default.asExecutor()
+
     private fun obtainRecognizer(): TextRecognizer {
         recognizerRef?.let { return it }
         return synchronized(this) {
@@ -36,16 +41,16 @@ object DomainVisionEngine {
     fun isMediaProjectionReady(): Boolean =
         ScreenCaptureService.instance?.hasActiveProjection() == true
 
-    /** Quét OCR một vùng ROI chuẩn hóa trên màn hình hiện tại; luôn recycle() bitmap tạm. */
-    suspend fun scanRoi(roi: VisionRoi): VisionRoiScanResult? {
-        val capture = ScreenCaptureService.instance ?: return null
+    /** Quét OCR một vùng ROI chuẩn hóa trên Dispatchers.Default; luôn recycle() bitmap tạm. */
+    suspend fun scanRoi(roi: VisionRoi): VisionRoiScanResult? = withContext(Dispatchers.Default) {
+        val capture = ScreenCaptureService.instance ?: return@withContext null
         val clamped = roi.clamped()
         val cropped = capture.cropRoiBitmap(
             clamped.leftPct,
             clamped.topPct,
             clamped.rightPct,
             clamped.bottomPct
-        ) ?: return null
+        ) ?: return@withContext null
 
         var ocrBitmap: Bitmap = cropped
         try {
@@ -61,7 +66,7 @@ object DomainVisionEngine {
             val bmpW = ocrBitmap.width
             val bmpH = ocrBitmap.height
             val boxes = recognizeBitmap(ocrBitmap)
-            return VisionRoiScanResult(
+            VisionRoiScanResult(
                 roi = clamped,
                 bitmapWidth = bmpW,
                 bitmapHeight = bmpH,
@@ -108,7 +113,7 @@ object DomainVisionEngine {
         val image = runCatching { InputImage.fromBitmap(bitmap, 0) }.getOrNull() ?: return emptyList()
         return suspendCancellableCoroutine { cont ->
             recognizer.process(image)
-                .addOnSuccessListener { visionText ->
+                .addOnSuccessListener(ocrCallbackExecutor) { visionText ->
                     val out = ArrayList<VisionTextBox>(16)
                     for (block in visionText.textBlocks) {
                         for (line in block.lines) {
@@ -121,10 +126,10 @@ object DomainVisionEngine {
                     }
                     if (cont.isActive) cont.resume(out)
                 }
-                .addOnFailureListener {
+                .addOnFailureListener(ocrCallbackExecutor) {
                     if (cont.isActive) cont.resume(emptyList())
                 }
-                .addOnCanceledListener {
+                .addOnCanceledListener(ocrCallbackExecutor) {
                     if (cont.isActive) cont.resume(emptyList())
                 }
         }

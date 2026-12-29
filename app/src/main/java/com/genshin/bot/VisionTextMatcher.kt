@@ -86,9 +86,8 @@ object VisionTextMatcher {
     )
 
     val TOP_BANNER_KEYWORDS: List<String> = listOf(
-        "hoan thanh",
-        "khieu chien",
-        "thanh cong",
+        "hoan thanh khieu chien",
+        "khieu chien thanh cong",
         "challenge completed",
         "domain cleared"
     )
@@ -101,11 +100,10 @@ object VisionTextMatcher {
     )
 
     val LEFT_OBJECTIVE_KEYWORDS: List<String> = listOf(
-        "co thu",
         "nhan bau vat",
-        "hoa thach",
-        "dong sau",
-        "tu dong roi"
+        "co thu hoa thach",
+        "tu dong roi khoi",
+        "dong sau"
     )
 
     val INTERACT_KEY_KEYWORDS: List<String> = listOf(
@@ -301,6 +299,46 @@ object VisionTextMatcher {
     }
 
     private const val DEFAULT_POPUP_USE_BTN_X_RATIO = 0.77f
+}
+
+/**
+ * Bộ xác nhận liên tiếp (debounce N khung hình liên tục, mặc định 2 lần cách nhau 250-300ms)
+ * trước khi cho phép bật `domainCleared = true`, chống 1 khung hình đọc nhầm cắt ngang combo.
+ */
+class DomainClearDebouncer(
+    private val requiredConsecutiveFrames: Int = DEFAULT_REQUIRED_FRAMES
+) {
+    private val targetHits = requiredConsecutiveFrames.coerceAtLeast(1)
+
+    var consecutiveHits: Int = 0
+        private set
+
+    var lastCandidateText: String? = null
+        private set
+
+    fun onMatchedText(matchedText: String?): String? {
+        val clean = matchedText?.trim()?.takeIf { it.isNotEmpty() }
+        if (clean == null) {
+            consecutiveHits = 0
+            lastCandidateText = null
+            return null
+        }
+        consecutiveHits++
+        lastCandidateText = clean
+        return if (consecutiveHits >= targetHits) clean else null
+    }
+
+    fun onFrame(topBannerBoxes: List<VisionTextBox>, leftObjectiveBoxes: List<VisionTextBox>): String? =
+        onMatchedText(VisionTextMatcher.findDomainClearedText(topBannerBoxes, leftObjectiveBoxes))
+
+    fun reset() {
+        consecutiveHits = 0
+        lastCandidateText = null
+    }
+
+    companion object {
+        const val DEFAULT_REQUIRED_FRAMES = 2
+    }
 }
 
 /** Định nghĩa các khung ROI chuẩn cho chế độ Đôi mắt (Full Auto). */

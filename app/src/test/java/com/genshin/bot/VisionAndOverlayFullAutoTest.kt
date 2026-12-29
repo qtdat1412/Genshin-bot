@@ -112,13 +112,15 @@ class VisionAndOverlayFullAutoTest {
         assertNotNull(VisionTextMatcher.matchTopBannerClear("Challenge Completed"))
         assertNotNull(VisionTextMatcher.matchTopBannerClear("Domain Cleared"))
 
-        // Không bắt nhầm lúc mới mở chìa hoặc thất bại
+        // Không bắt nhầm lúc đang đánh ("Mục tiêu khiêu chiến", "Thời gian khiêu chiến"), lúc mới mở chìa hoặc thất bại
         assertNull(VisionTextMatcher.matchTopBannerClear("Khiêu Chiến Bắt Đầu"))
         assertNull(VisionTextMatcher.matchTopBannerClear("Khiêu Chiến Thất Bại"))
+        assertNull(VisionTextMatcher.matchTopBannerClear("Mục tiêu khiêu chiến"))
+        assertNull(VisionTextMatcher.matchTopBannerClear("Thời gian khiêu chiến 04:32"))
 
         // Chốt phụ LEFT_OBJECTIVE ngay dưới Minimap khi hết quái
         assertNotNull(VisionTextMatcher.matchLeftObjectiveClear("Nhận Báu Vật Cổ Thụ Hóa Thạch"))
-        assertNotNull(VisionTextMatcher.matchLeftObjectiveClear("Tự động rời sau 980 giây"))
+        assertNotNull(VisionTextMatcher.matchLeftObjectiveClear("Tự động rời khỏi sau 980 giây"))
         assertNotNull(VisionTextMatcher.matchLeftObjectiveClear("Đóng sau 60s"))
 
         val hitFromLeft = VisionTextMatcher.findDomainClearedText(
@@ -129,20 +131,21 @@ class VisionAndOverlayFullAutoTest {
     }
 
     @Test
-    fun visionWatcher_cancelsComboJobImmediately_andReleases400msHoldAttackUnderHalfSecond() = runBlocking {
+    fun visionWatcher_cancelsComboJobAfterTwoConsecutiveClearFrames_withoutChoppingHoldAttack() = runBlocking {
         val session = BotSessionController()
         val engine = ComboExecutionEngine(session)
         val plan = ResinDomainConfig.presetPlan(ResinTeam.MAVUIKA, mavuikaSpinHoldMs = 5600L)
         engine.startPlan(plan, nowMs = 0L, presetTeam = ResinTeam.MAVUIKA)
 
-        // Xác minh HOLD_ATTACK chia nhỏ đúng từng đoạn 400ms
-        assertEquals(400L, BotAccessibilityService.HOLD_ATTACK_CHUNK_MS)
-        val microStrokes = BotAccessibilityService.buildHoldMicroShiftStrokes(1920f, 830f, 5600L)
-        assertEquals(14, microStrokes.size)
-        assertTrue(microStrokes.all { it.durationMs == 400L })
+        // Xác minh HOLD_ATTACK liền mạch không băm dưới 1500ms
+        assertTrue(BotAccessibilityService.HOLD_ATTACK_CHUNK_MS >= 1500L)
+        val microStrokes = BotAccessibilityService.buildHoldMicroShiftStrokes(1920f, 830f, 2800L)
+        assertEquals(1, microStrokes.size)
+        assertEquals(2800L, microStrokes.single().durationMs)
 
         var watcherPolls = 0
-        var executedHoldChunks = 0
+        var holdStarted = 0
+        var holdCancelledEarly = false
         var postHoldStepsExecuted = 0
         val logs = mutableListOf<String>()
 
@@ -151,10 +154,10 @@ class VisionAndOverlayFullAutoTest {
             displayName = "SpinTest",
             steps = listOf(
                 ResinAction(
-                    name = "Mavuika Trọng kích",
+                    name = "Mavuika Trọng kích 1",
                     button = BotButton.ATTACK,
-                    delayMs = 360L,
-                    holdMs = 5600L,
+                    delayMs = 620L,
+                    holdMs = 2800L,
                     type = ResinActionType.HOLD
                 ),
                 ResinAction(
@@ -171,7 +174,7 @@ class VisionAndOverlayFullAutoTest {
             override fun screenWidthPx(): Int = 2400
             override suspend fun scanTopBanner(): List<VisionTextBox> {
                 watcherPolls++
-                // Lần quét thứ 3 (~50ms trong test nhanh) xuất hiện chữ "Khiêu Chiến Thành Công"
+                // Lần quét 3 & 4 liên tiếp xuất hiện chữ "Khiêu Chiến Thành Công" -> đủ 2 frame debounce
                 return if (watcherPolls >= 3) {
                     listOf(VisionTextBox("Khiêu Chiến Thành Công", 200, 60, 700, 130))
                 } else {
@@ -200,19 +203,20 @@ class VisionAndOverlayFullAutoTest {
                 chunkMs: Long,
                 shouldContinue: () -> Boolean
             ) {
-                assertEquals(400L, chunkMs)
-                val totalChunks = (holdMs / chunkMs).toInt()
-                repeat(totalChunks) {
-                    if (!shouldContinue()) return
-                    executedHoldChunks++
-                    delay(15L)
+                assertTrue("chunkMs không được băm dưới 1500ms", chunkMs >= 1500L)
+                holdStarted++
+                try {
+                    delay(holdMs)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    holdCancelledEarly = true
+                    throw e
                 }
             }
             override suspend fun pushJoystickUntil(maxHoldMs: Long, shouldContinue: () -> Boolean) = Unit
             override suspend fun swipeCameraHorizontalPx(swipePx: Int) = Unit
             override fun inspectBurstReady(slot: Int): Boolean = true
             override fun onLog(message: String) {
-                logs.add(message)
+                synchronized(logs) { logs.add(message) }
             }
             override fun onRunClaimed(completedRuns: Int) = Unit
         }
@@ -222,9 +226,10 @@ class VisionAndOverlayFullAutoTest {
 
         assertEquals("Khiêu Chiến Thành Công", detected)
         assertTrue(engine.domainCleared)
-        assertTrue("HOLD_ATTACK 14 đoạn phải bị ngắt sớm ngay khi hết trận (thực chạy=$executedHoldChunks)", executedHoldChunks in 1..5)
+        assertEquals(1, holdStarted)
+        assertTrue("HOLD_ATTACK phải bị ngắt sớm ngay khi đủ 2 frame xác nhận hết trận", holdCancelledEarly)
         assertEquals("Không bước kỹ năng nào được bấm thêm vào không khí sau khi hết trận", 0, postHoldStepsExecuted)
-        assertTrue(logs.any { it.contains("Khiêu Chiến Thành Công") })
+        assertTrue(synchronized(logs) { logs.any { it.contains("Khiêu Chiến Thành Công") } })
     }
 
     @Test
@@ -359,22 +364,22 @@ class VisionAndOverlayFullAutoTest {
 
     @Test
     fun menuScaleClamping_2dFreeDragClamping_andGestureConflictSeparation() {
-        // 1. Kẹp ngưỡng menuScale [0.65f..1.35f]
-        assertEquals(0.65f, OverlayRuntimePolicy.clampMenuScale(0.20f), 0.0001f)
-        assertEquals(0.65f, OverlayRuntimePolicy.clampMenuScale(-1f), 0.0001f)
+        // 1. Kẹp ngưỡng menuScale [0.55f..1.30f]
+        assertEquals(0.55f, OverlayRuntimePolicy.clampMenuScale(0.20f), 0.0001f)
+        assertEquals(0.55f, OverlayRuntimePolicy.clampMenuScale(-1f), 0.0001f)
         assertEquals(1.00f, OverlayRuntimePolicy.clampMenuScale(1.00f), 0.0001f)
         assertEquals(1.00f, OverlayRuntimePolicy.clampMenuScale(Float.NaN), 0.0001f)
-        assertEquals(1.35f, OverlayRuntimePolicy.clampMenuScale(1.35f), 0.0001f)
-        assertEquals(1.35f, OverlayRuntimePolicy.clampMenuScale(3.50f), 0.0001f)
+        assertEquals(1.30f, OverlayRuntimePolicy.clampMenuScale(1.30f), 0.0001f)
+        assertEquals(1.30f, OverlayRuntimePolicy.clampMenuScale(3.50f), 0.0001f)
 
         val sanitizedCfg = DomainFarmConfig.DEFAULT.copy(menuScale = 2.0f, maxVisionRuns = 500).sanitized()
-        assertEquals(1.35f, sanitizedCfg.menuScale, 0.0001f)
+        assertEquals(1.30f, sanitizedCfg.menuScale, 0.0001f)
         assertEquals(DomainFarmConfig.MAX_VISION_RUNS, sanitizedCfg.maxVisionRuns)
 
         // Kích thước thực của WindowManager.LayoutParams tăng mượt theo menuScale và không bao giờ tràn màn hình
-        val (wSmall, hSmall) = OverlayRuntimePolicy.computeScaledPanelSize(2400, 1080, 3f, 0.65f)
+        val (wSmall, hSmall) = OverlayRuntimePolicy.computeScaledPanelSize(2400, 1080, 3f, 0.55f)
         val (wNormal, hNormal) = OverlayRuntimePolicy.computeScaledPanelSize(2400, 1080, 3f, 1.0f)
-        val (wLarge, hLarge) = OverlayRuntimePolicy.computeScaledPanelSize(2400, 1080, 3f, 1.35f)
+        val (wLarge, hLarge) = OverlayRuntimePolicy.computeScaledPanelSize(2400, 1080, 3f, 1.30f)
         assertTrue(wSmall < wNormal && wNormal < wLarge)
         assertTrue(hSmall < hNormal && hNormal <= hLarge)
         assertTrue(wLarge <= 2400 && hLarge <= 1080)

@@ -304,17 +304,29 @@ object CustomRotationStore {
         val s2 = m.slotForRole(2)
         val s3 = m.slotForRole(3)
         val steps = when (team) {
-            // Mavuika (s0) -> Xilonen (s1) -> Citlali (s2) -> Bennett (s3) -> Mavuika (s0)
-            ResinTeam.MAVUIKA -> listOf(
-                RotationStep(s0, RotationActionKind.TAP_E, 520),
-                RotationStep(s1, RotationActionKind.TAP_E, 520),
-                RotationStep(s1, RotationActionKind.ATTACK_N, 3),
-                RotationStep(s2, RotationActionKind.TAP_E, 580),
-                RotationStep(s2, RotationActionKind.BURST_Q, 2000),
-                RotationStep(s3, RotationActionKind.BURST_Q, 2000),
-                RotationStep(s0, RotationActionKind.BURST_Q, 2000),
-                RotationStep(s0, RotationActionKind.HOLD_ATTACK, mavuikaSpinHoldMs.toInt())
-            )
+            // Mavuika (s0) -> Xilonen (s1) -> Bennett (s2) -> Citlali (s3) -> Mavuika (s0)
+            ResinTeam.MAVUIKA -> {
+                val safeSpin = mavuikaSpinHoldMs.coerceIn(
+                    DomainFarmConfig.MIN_SPIN_HOLD_MS,
+                    DomainFarmConfig.MAX_SPIN_HOLD_MS
+                ).toInt()
+                val firstHold = if (safeSpin >= ResinDomainConfig.MIN_MAVUIKA_DUAL_HOLD_TOTAL_MS.toInt()) safeSpin / 2 else safeSpin
+                val secondHold = safeSpin - firstHold
+                buildList {
+                    add(RotationStep(s0, RotationActionKind.TAP_E, 450))
+                    add(RotationStep(s1, RotationActionKind.TAP_E, 420))
+                    add(RotationStep(s1, RotationActionKind.ATTACK_N, 2))
+                    add(RotationStep(s2, RotationActionKind.TAP_E, 850))
+                    add(RotationStep(s2, RotationActionKind.BURST_Q, 1100))
+                    add(RotationStep(s3, RotationActionKind.TAP_E, 650))
+                    add(RotationStep(s3, RotationActionKind.BURST_Q, 2100))
+                    add(RotationStep(s0, RotationActionKind.BURST_Q, 2350))
+                    add(RotationStep(s0, RotationActionKind.HOLD_ATTACK, firstHold))
+                    if (secondHold >= 1500) {
+                        add(RotationStep(s0, RotationActionKind.HOLD_ATTACK, secondHold))
+                    }
+                }
+            }
             // Flins (s0) -> Aino (s1) -> Ineffa (s2) -> Sucrose (s3) -> Flins (s0)
             ResinTeam.FLINS -> listOf(
                 RotationStep(s1, RotationActionKind.TAP_E, 450),

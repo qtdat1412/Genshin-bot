@@ -93,7 +93,7 @@ object MobilePartySlotMapper {
 
 /**
  * Ánh xạ vị trí ô 1..4 trong game cho 4 thành viên của 1 team (luôn là hoán vị hợp lệ của 1,2,3,4).
- * Ví dụ Mavuika mặc định: [1, 2, 3, 4] tương ứng (Mavuika=Ô1, Xilonen=Ô2, Citlali=Ô3, Bennett=Ô4).
+ * Ví dụ Mavuika mặc định: [1, 2, 3, 4] tương ứng (Mavuika=Ô1, Xilonen=Ô2, Bennett=Ô3, Citlali=Ô4).
  */
 data class TeamSlotMapping(
     val slots: List<Int> = DEFAULT_SLOTS
@@ -210,15 +210,15 @@ data class DomainFarmConfig(
         const val MIN_ROTATIONS_PER_RUN = 1
         const val MAX_ROTATIONS_PER_RUN = 10
         const val DEFAULT_ROTATIONS_PER_RUN = 2
-        const val MIN_SPIN_HOLD_MS = 800L
+        const val MIN_SPIN_HOLD_MS = 1_600L
         const val MAX_SPIN_HOLD_MS = 9_000L
         const val MIN_REWARD_WAIT_MS = 800L
         const val MAX_REWARD_WAIT_MS = 8_000L
         const val MIN_VISION_RUNS = 1
         const val MAX_VISION_RUNS = 99
         const val DEFAULT_MAX_VISION_RUNS = 5
-        const val MIN_MENU_SCALE = 0.65f
-        const val MAX_MENU_SCALE = 1.35f
+        const val MIN_MENU_SCALE = 0.55f
+        const val MAX_MENU_SCALE = 1.30f
         const val DEFAULT_MENU_SCALE = 1.0f
         val DEFAULT = DomainFarmConfig()
 
@@ -470,7 +470,7 @@ object ResinDomainConfig {
 
     // Hằng số chống khóa hoạt ảnh (Animation Lock) thực chiến Android Mobile
     const val FLINS_SWITCH_DELAY_MS = 360L
-    const val MAVUIKA_SWITCH_DELAY_MS = 380L
+    const val MAVUIKA_SWITCH_DELAY_MS = 400L
     const val SWITCH_DELAY_MS = FLINS_SWITCH_DELAY_MS
     const val MIN_POST_SWITCH_DELAY_MS = SWITCH_DELAY_MS
     const val DOUBLE_SKILL_E_GAP_MS = 420L
@@ -482,6 +482,9 @@ object ResinDomainConfig {
     const val QUICK_BURST_LOCK_MS = MINI_BURST_LOCK_MS
     const val QUICK_BURST_WAIT_MS = QUICK_BURST_LOCK_MS
     const val DEFAULT_MAVUIKA_SPIN_HOLD_MS = 5600L
+    const val MIN_MAVUIKA_DUAL_HOLD_TOTAL_MS = 3200L
+    const val MAVUIKA_FINISHER_GAP_MS = 620L
+    const val MAVUIKA_POST_SPIN_RECOVERY_MS = 1600L
 
     fun getNoticeForTeam(
         team: ResinTeam,
@@ -597,32 +600,32 @@ object ResinDomainConfig {
         }
 
         when (team) {
-            // Mặc định Mavuika Melt Android (switchDelayMs = 380L):
-            // 1=Mavuika E(450) -> 2=Xilonen E(420)+3NA(300) -> 3=Bennett E(800)+Q(1050) -> 4=Citlali E(650)+Q(2100) -> 1=Mavuika Q(2350)+HOLD_ATTACK(5600)
+            // Chuẩn KQM Mavuika Melt Android Mobile (switchDelayMs = 400L, chu kỳ ~18.5-19.5s khớp CD Nộ 18s):
+            // 1=Mavuika E(450) -> 2=Xilonen E(420)+2NA(360,400) -> 3=Bennett E(850)+Q(1100)
+            // -> 4=Citlali E(650)+Q(2100) -> 1=Mavuika Q(2350) + 2 nhịp HOLD_ATTACK dài (2800+2800) nhả Finisher Tan Chảy
             ResinTeam.MAVUIKA -> {
                 val safeSpinMs = mavuikaSpinHoldMs.coerceIn(
                     DomainFarmConfig.MIN_SPIN_HOLD_MS,
                     DomainFarmConfig.MAX_SPIN_HOLD_MS
                 )
-                // 1. Slot 1 (Mavuika): Tap E -> chờ 450ms
+                // 1. Slot 1 (Mavuika): Tap E bật vòng lửa nạp Chiến Ý -> chờ 450ms
                 out += ResinAction("Mavuika E", BotButton.SKILL_E, 450L, slot = active, actorName = "Mavuika", shortToken = "E")
 
-                // 2. Slot 2 (Xilonen): Đổi sang Slot 2 -> E (420ms) -> 3NA (cách nhau 300ms, không bấm Q)
+                // 2. Slot 2 (Xilonen): Đổi sang Slot 2 -> E (420ms) -> 2NA (đầy Dạ Hồn kích giảm kháng + bộ Cuộn Giấy)
                 switchToRole(1, "Sang Xilonen")
                 out += ResinAction("Xilonen E", BotButton.SKILL_E, 420L, slot = active, actorName = "Xilonen", shortToken = "E")
-                out += ResinAction("Xilonen N1", BotButton.ATTACK, 300L, slot = active, actorName = "Xilonen", shortToken = "NA")
-                out += ResinAction("Xilonen N2", BotButton.ATTACK, 300L, slot = active, actorName = "Xilonen", shortToken = "NA")
-                out += ResinAction("Xilonen N3", BotButton.ATTACK, 300L, slot = active, actorName = "Xilonen", shortToken = "NA")
+                out += ResinAction("Xilonen N1", BotButton.ATTACK, 360L, slot = active, actorName = "Xilonen", shortToken = "NA")
+                out += ResinAction("Xilonen N2", BotButton.ATTACK, 400L, slot = active, actorName = "Xilonen", shortToken = "NA")
 
-                // 3. Slot 3 (Bennett): Đổi sang Slot 3 -> E -> chờ đủ 800ms (tránh nuốt phím Q) -> Q -> chờ 1050ms (Nộ 4 sao)
+                // 3. Slot 3 (Bennett): Đổi sang Slot 3 -> E (chờ đủ 850ms chống nuốt Q) -> Q (chờ 1100ms ra vòng lửa)
                 switchToRole(2, "Sang Bennett")
-                out += ResinAction("Bennett E", BotButton.SKILL_E, 800L, slot = active, actorName = "Bennett", shortToken = "E")
+                out += ResinAction("Bennett E", BotButton.SKILL_E, 850L, slot = active, actorName = "Bennett", shortToken = "E")
                 out += ResinAction(
                     name = "Bennett Q",
                     button = BotButton.BURST_Q,
-                    delayMs = 1050L,
+                    delayMs = 1100L,
                     type = ResinActionType.CHECK_BURST_Q,
-                    burstWaitMs = 1050L,
+                    burstWaitMs = 1100L,
                     fallbackWaitMs = 280L,
                     slot = active,
                     actorName = "Bennett",
@@ -630,7 +633,7 @@ object ResinDomainConfig {
                     isFourStarBurst = true
                 )
 
-                // 4. Slot 4 (Citlali): Đổi sang Slot 4 -> E -> chờ 650ms (hết hoạt ảnh E và hút hạt) -> Q -> chờ 2100ms (Nộ 5 sao)
+                // 4. Slot 4 (Citlali): Đổi sang Slot 4 -> E (650ms) -> Q (2100ms xóa ấn Hỏa, cấp ấn Băng sạch cho Mavuika Q; không NA thừa)
                 switchToRole(3, "Sang Citlali")
                 out += ResinAction("Citlali E", BotButton.SKILL_E, 650L, slot = active, actorName = "Citlali", shortToken = "E")
                 out += ResinAction(
@@ -645,7 +648,7 @@ object ResinDomainConfig {
                     shortToken = "Q"
                 )
 
-                // 5. Slot 1 (Mavuika): Đổi sang Slot 1 -> Q -> chờ đủ 2350ms -> giữ HOLD_ATTACK mặc định 5600ms
+                // 5. Slot 1 (Mavuika): Đổi sang Slot 1 -> Q (chờ đủ 2350ms đâm xe nổ Tan Chảy) -> HOLD_ATTACK liền mạch ra Finisher
                 switchToRole(0, "Về Mavuika")
                 out += ResinAction(
                     name = "Mavuika Q",
@@ -658,16 +661,41 @@ object ResinDomainConfig {
                     actorName = "Mavuika",
                     shortToken = "Q"
                 )
-                out += ResinAction(
-                    name = "Mavuika Trọng kích",
-                    button = BotButton.ATTACK,
-                    delayMs = 360L,
-                    holdMs = safeSpinMs,
-                    type = ResinActionType.HOLD,
-                    slot = active,
-                    actorName = "Mavuika",
-                    shortToken = "CA"
-                )
+                if (safeSpinMs >= MIN_MAVUIKA_DUAL_HOLD_TOTAL_MS) {
+                    val firstHoldMs = safeSpinMs / 2L
+                    val secondHoldMs = safeSpinMs - firstHoldMs
+                    out += ResinAction(
+                        name = "Mavuika Trọng kích 1",
+                        button = BotButton.ATTACK,
+                        delayMs = MAVUIKA_FINISHER_GAP_MS,
+                        holdMs = firstHoldMs,
+                        type = ResinActionType.HOLD,
+                        slot = active,
+                        actorName = "Mavuika",
+                        shortToken = "CA"
+                    )
+                    out += ResinAction(
+                        name = "Mavuika Trọng kích 2",
+                        button = BotButton.ATTACK,
+                        delayMs = MAVUIKA_POST_SPIN_RECOVERY_MS,
+                        holdMs = secondHoldMs,
+                        type = ResinActionType.HOLD,
+                        slot = active,
+                        actorName = "Mavuika",
+                        shortToken = "CA"
+                    )
+                } else {
+                    out += ResinAction(
+                        name = "Mavuika Trọng kích",
+                        button = BotButton.ATTACK,
+                        delayMs = MAVUIKA_POST_SPIN_RECOVERY_MS,
+                        holdMs = safeSpinMs,
+                        type = ResinActionType.HOLD,
+                        slot = active,
+                        actorName = "Mavuika",
+                        shortToken = "CA"
+                    )
+                }
             }
 
             // Mặc định Flins Lunar-Charged tốc độ cao (1=Flins, 2=Ineffa, 3=Sucrose, 4=Aino, switchDelayMs = 360L):

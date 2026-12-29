@@ -1,5 +1,8 @@
 package com.genshin.bot
 
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+
 /**
  * Bộ chống bấm liên tục (debounce) cho nút Pause/Resume/Stop trên overlay,
  * tránh race condition khi chạm nhanh nhiều lần liên tiếp.
@@ -31,6 +34,16 @@ data class OverlaySafeInsets(
     val top: Int = 0,
     val right: Int = 0,
     val bottom: Int = 0
+)
+
+data class TwoLayerPanelLayout(
+    val scale: Float,
+    val baseWidthPx: Int,
+    val baseHeightPx: Int,
+    val outerWidthPx: Int,
+    val outerHeightPx: Int,
+    val innerWidthPx: Int,
+    val innerHeightPx: Int
 )
 
 /**
@@ -95,8 +108,70 @@ object OverlayRuntimePolicy {
 
     fun clampMenuScale(rawScale: Float): Float = DomainFarmConfig.clampMenuScale(rawScale)
 
+    const val MIN_PINCH_SPAN_PX = 24f
+
+    /** Khoảng cách 2 ngón tay `hypot(dx, dy)` để tính tỷ lệ thu phóng. */
+    fun computePinchDistance(x0: Float, y0: Float, x1: Float, y1: Float): Float =
+        hypot(x1 - x0, y1 - y0)
+
+    /** Tính tỷ lệ `menuScale` mới từ khoảng cách 2 ngón tay ban đầu & hiện tại, kẹp cứng trong [0.55f..1.30f]. */
+    fun computePinchScale(startScale: Float, startSpanPx: Float, currentSpanPx: Float): Float {
+        val safeStart = clampMenuScale(startScale)
+        if (!startSpanPx.isFinite() || startSpanPx < MIN_PINCH_SPAN_PX || !currentSpanPx.isFinite() || currentSpanPx <= 0f) {
+            return safeStart
+        }
+        return clampMenuScale(safeStart * (currentSpanPx / startSpanPx))
+    }
+
+    /** Kẹp tọa độ kéo thả 2D tự do `x in 0..maxX`, `y in 0..maxY` ra đủ 4 góc trên màn hình ngang/dọc hiện tại. */
+    fun clampFreeDragPosition(
+        x: Int,
+        y: Int,
+        viewW: Int,
+        viewH: Int,
+        screenW: Int,
+        screenH: Int
+    ): Pair<Int, Int> {
+        val maxX = (screenW.coerceAtLeast(1) - viewW.coerceAtLeast(0)).coerceAtLeast(0)
+        val maxY = (screenH.coerceAtLeast(1) - viewH.coerceAtLeast(0)).coerceAtLeast(0)
+        return x.coerceIn(0, maxX) to y.coerceIn(0, maxY)
+    }
+
     /**
-     * Tính kích thước panel theo tỷ lệ thu phóng 2 ngón tay [menuScale] (kẹp `0.65f..1.35f`)
+     * Kiến trúc thu phóng 2 lớp (`0.55f..1.30f`):
+     * - Lớp ngoài (`PinchDragOverlayLayout`) giữ `scale = 1f`, đổi `WindowManager.LayoutParams` theo `baseSize * menuScale`.
+     * - Lớp ruột bên trong giữ `pivot = (0, 0)` và `scaleX = scaleY = menuScale`; nếu `baseSize * menuScale` chạm trần màn hình
+     *   thì tự thu `innerSize = outerSize / menuScale` để phần dưới (SeekBar/nút Đóng) không bao giờ bị cắt khuất.
+     */
+    fun computeTwoLayerPanelLayout(
+        screenW: Int,
+        screenH: Int,
+        density: Float,
+        menuScale: Float
+    ): TwoLayerPanelLayout {
+        val safeW = screenW.coerceAtLeast(1)
+        val safeH = screenH.coerceAtLeast(1)
+        val scale = clampMenuScale(menuScale)
+        val (baseW, baseH) = computePanelSize(safeW, safeH, density)
+        val rawOuterW = (baseW * scale).roundToInt().coerceAtLeast(1)
+        val rawOuterH = (baseH * scale).roundToInt().coerceAtLeast(1)
+        val outerW = rawOuterW.coerceIn(1, safeW)
+        val outerH = rawOuterH.coerceIn(1, safeH)
+        val innerW = if (rawOuterW <= safeW) baseW else (outerW / scale).roundToInt().coerceAtLeast(1)
+        val innerH = if (rawOuterH <= safeH) baseH else (outerH / scale).roundToInt().coerceAtLeast(1)
+        return TwoLayerPanelLayout(
+            scale = scale,
+            baseWidthPx = baseW,
+            baseHeightPx = baseH,
+            outerWidthPx = outerW,
+            outerHeightPx = outerH,
+            innerWidthPx = innerW,
+            innerHeightPx = innerH
+        )
+    }
+
+    /**
+     * Tính kích thước panel theo tỷ lệ thu phóng 2 ngón tay [menuScale] (kẹp `0.55f..1.30f`)
      * và luôn nằm gọn trong khung hiển thị an toàn (trừ tai thỏ / thanh điều hướng [insets]).
      */
     fun computeScaledPanelSize(
@@ -115,10 +190,10 @@ object OverlayRuntimePolicy {
         val (baseW, baseH) = computePanelSize(safeW, safeH, safeDensity)
         val maxW = minOf((safeW * 0.96f).toInt().coerceAtLeast(1), usableW)
         val maxH = minOf((safeH * 0.94f).toInt().coerceAtLeast(1), usableH)
-        val minW = minOf((240f * safeDensity * DomainFarmConfig.MIN_MENU_SCALE).toInt().coerceAtLeast(1), maxW)
-        val minH = minOf((190f * safeDensity * DomainFarmConfig.MIN_MENU_SCALE).toInt().coerceAtLeast(1), maxH)
-        val scaledW = (baseW * scale).toInt().coerceIn(minW, maxW)
-        val scaledH = (baseH * scale).toInt().coerceIn(minH, maxH)
+        val minW = minOf((220f * safeDensity * DomainFarmConfig.MIN_MENU_SCALE).toInt().coerceAtLeast(1), maxW)
+        val minH = minOf((175f * safeDensity * DomainFarmConfig.MIN_MENU_SCALE).toInt().coerceAtLeast(1), maxH)
+        val scaledW = (baseW * scale).roundToInt().coerceIn(minW, maxW)
+        val scaledH = (baseH * scale).roundToInt().coerceIn(minH, maxH)
         return scaledW to scaledH
     }
 

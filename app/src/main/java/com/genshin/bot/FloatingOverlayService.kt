@@ -33,7 +33,6 @@ import android.text.TextUtils
 import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewOutlineProvider
@@ -61,6 +60,7 @@ import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 class FloatingOverlayService : Service() {
@@ -81,6 +81,7 @@ class FloatingOverlayService : Service() {
     private lateinit var rightContentContainer: LinearLayout
 
     private var sidebarView: LinearLayout? = null
+    private var panelInnerContainer: FrameLayout? = null
     private var panelBgImageView: ImageView? = null
     private var panelScrimView: View? = null
     private var panelContentScrollView: ScrollView? = null
@@ -656,6 +657,16 @@ class FloatingOverlayService : Service() {
             }
 
             override fun onRunClaimed(completedRuns: Int) {
+                if (Looper.myLooper() != Looper.getMainLooper()) {
+                    handler.post {
+                        if (!isServiceDestroyed) {
+                            completedDomainClears = completedRuns
+                            session.domainClaimCountOverride = completedRuns
+                            refreshPanelInfo()
+                        }
+                    }
+                    return
+                }
                 completedDomainClears = completedRuns
                 session.domainClaimCountOverride = completedRuns
                 refreshPanelInfo()
@@ -2509,27 +2520,42 @@ class FloatingOverlayService : Service() {
 
     // ==================== OVERLAY INITIALIZATION ====================
     private fun effectiveScaledDensity(baseDensity: Float = resources.displayMetrics.density): Float =
-        baseDensity * DomainFarmConfig.clampMenuScale(menuScale)
+        baseDensity
+
+    private fun computeTwoLayerSpec(density: Float): TwoLayerPanelLayout {
+        val (screenW, screenH) = getRealScreenSize()
+        return OverlayRuntimePolicy.computeTwoLayerPanelLayout(screenW, screenH, density, menuScale)
+    }
 
     private fun computePanelDimensions(density: Float): Pair<Int, Int> {
-        val (screenW, screenH) = getRealScreenSize()
-        return OverlayRuntimePolicy.computeScaledPanelSize(screenW, screenH, density, menuScale, getSafeOverlayInsets())
+        val spec = computeTwoLayerSpec(density)
+        return spec.outerWidthPx to spec.outerHeightPx
     }
 
     private fun applyPanelSizing(density: Float) {
-        val scaledDensity = effectiveScaledDensity(density)
-        sidebarView?.let { sb ->
-            sb.layoutParams = sb.layoutParams.apply {
-                width = OverlayGeometry.sidebarWidth(panelParams.width, scaledDensity)
+        val spec = computeTwoLayerSpec(density)
+        panelInnerContainer?.let { inner ->
+            inner.pivotX = 0f
+            inner.pivotY = 0f
+            inner.scaleX = spec.scale
+            inner.scaleY = spec.scale
+            val lp = inner.layoutParams
+            if (lp == null || lp.width != spec.innerWidthPx || lp.height != spec.innerHeightPx) {
+                inner.layoutParams = FrameLayout.LayoutParams(spec.innerWidthPx, spec.innerHeightPx)
             }
         }
-        val compact = OverlayGeometry.isCompactHeight(panelParams.height, scaledDensity)
+        sidebarView?.let { sb ->
+            sb.layoutParams = sb.layoutParams.apply {
+                width = OverlayGeometry.sidebarWidth(spec.innerWidthPx, density)
+            }
+        }
+        val compact = OverlayGeometry.isCompactHeight(spec.innerHeightPx, density)
         if (::panelStatsText.isInitialized) {
             panelStatsText.maxLines = if (compact) 1 else 2
         }
         if (::panelMiniLogText.isInitialized) {
             panelMiniLogText.minLines = if (compact) 1 else 2
-            panelMiniLogText.maxLines = OverlayGeometry.miniLogMaxLines(panelParams.height, scaledDensity)
+            panelMiniLogText.maxLines = OverlayGeometry.miniLogMaxLines(spec.innerHeightPx, density)
         }
     }
 
@@ -2542,17 +2568,23 @@ class FloatingOverlayService : Service() {
         }
         val density = resources.displayMetrics.density
         val bubbleSize = UiTheme.dp(56, density)
+        val overlayFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
 
         bubbleParams = WindowManager.LayoutParams(
             bubbleSize,
             bubbleSize,
             overlayWindowType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            overlayFlags,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = UiTheme.dp(20, density)
             y = UiTheme.dp(120, density)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
 
         bubbleContainer = buildBubbleView(density, bubbleSize)
@@ -2564,35 +2596,40 @@ class FloatingOverlayService : Service() {
         val defaultY = UiTheme.dp(24, density)
         val rawX = if (savedMenuX != OverlayPrefsState.UNSET_MENU_COORD) savedMenuX else defaultX
         val rawY = if (savedMenuY != OverlayPrefsState.UNSET_MENU_COORD) savedMenuY else defaultY
-        val (clampedX, clampedY) = OverlayRuntimePolicy.clampInSafeBounds(
-            rawX, rawY, panelW, panelH, screenW, screenH, getSafeOverlayInsets()
+        val (clampedX, clampedY) = OverlayRuntimePolicy.clampFreeDragPosition(
+            rawX, rawY, panelW, panelH, screenW, screenH
         )
         panelParams = WindowManager.LayoutParams(
             panelW,
             panelH,
             overlayWindowType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            overlayFlags,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = clampedX
             y = clampedY
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
 
         panelView = buildPanelView(density)
+        applyPanelSizing(density)
         clampAndAddBubble()
     }
 
     private fun clampAndAddBubble() {
         val (screenW, screenH) = getRealScreenSize()
-        val (cx, cy) = OverlayRuntimePolicy.clampInSafeBounds(
+        bubbleParams.gravity = Gravity.TOP or Gravity.START
+        val (cx, cy) = OverlayRuntimePolicy.clampFreeDragPosition(
             bubbleParams.x,
             bubbleParams.y,
             bubbleParams.width,
             bubbleParams.height,
             screenW,
-            screenH,
-            getSafeOverlayInsets()
+            screenH
         )
         bubbleParams.x = cx
         bubbleParams.y = cy
@@ -2661,158 +2698,169 @@ class FloatingOverlayService : Service() {
         return root
     }
 
-    private inner class DraggableScalablePanelFrame(context: Context) : FrameLayout(context) {
+    /**
+     * Bảng menu nổi 2 lớp hỗ trợ thu phóng 2 ngón (`0.55f..1.30f`) & kéo thả tự do 2D (`0..maxX, 0..maxY`).
+     * Ghi đè trực tiếp `dispatchTouchEvent` để các nút/Switch/ScrollView bên trong không thể nuốt cử chỉ 2 ngón
+     * hoặc khóa kéo thả trên thanh tiêu đề / cột tab / vùng trống không phải SeekBar.
+     */
+    private inner class PinchDragOverlayLayout(context: Context) : FrameLayout(context) {
         private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
         private var downRawX = 0f
         private var downRawY = 0f
         private var startParamX = 0
         private var startParamY = 0
-        private var draggingOneFinger = false
+        private var isDragging = false
+        private var isPinching = false
         private var multiTouchLocked = false
-        private var downInProtectedScrollOrSeek = false
+        private var downOnSeekBar = false
+        private var downOnContentScroll = false
+        private var pinchStartSpanPx = 0f
+        private var pinchStartScale = DomainFarmConfig.DEFAULT_MENU_SCALE
 
-        private val scaleDetector = ScaleGestureDetector(
-            context,
-            object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-                override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
-                    multiTouchLocked = true
-                    draggingOneFinger = false
-                    return true
-                }
-
-                override fun onScale(detector: ScaleGestureDetector): Boolean {
-                    val nextScale = DomainFarmConfig.clampMenuScale(menuScale * detector.scaleFactor)
-                    if (abs(nextScale - menuScale) < 0.002f) return false
-                    menuScale = nextScale
-                    val baseDensity = resources.displayMetrics.density
-                    val oldW = panelParams.width
-                    val oldH = panelParams.height
-                    val (newW, newH) = computePanelDimensions(baseDensity)
-                    val (screenW, screenH) = getRealScreenSize()
-                    val centeredX = panelParams.x + (oldW - newW) / 2
-                    val centeredY = panelParams.y + (oldH - newH) / 2
-                    val (cx, cy) = OverlayRuntimePolicy.clampInSafeBounds(
-                        centeredX, centeredY, newW, newH, screenW, screenH, getSafeOverlayInsets()
-                    )
-                    panelParams.gravity = Gravity.TOP or Gravity.START
-                    panelParams.width = newW
-                    panelParams.height = newH
-                    panelParams.x = cx
-                    panelParams.y = cy
-                    applyPanelSizing(baseDensity)
-                    if (isAttachedToWindow) {
-                        runCatching { windowManager.updateViewLayout(this@DraggableScalablePanelFrame, panelParams) }
-                    }
-                    return true
-                }
-
-                override fun onScaleEnd(detector: ScaleGestureDetector) {
-                    saveMenuScalePrefs(menuScale)
-                    saveMenuPositionPrefs(panelParams.x, panelParams.y)
-                    if (::rightContentContainer.isInitialized) {
-                        rebuildRightContent(effectiveScaledDensity())
-                    }
-                }
-            }
-        )
-
-        private fun isPointInsideView(view: View?, rawX: Float, rawY: Float): Boolean {
-            if (view == null || !view.isShown) return false
+        private fun isRawPointInsideScaledView(view: View?, rawX: Float, rawY: Float): Boolean {
+            if (view == null || !view.isShown || view.width <= 0 || view.height <= 0) return false
             val loc = IntArray(2)
             view.getLocationOnScreen(loc)
-            return rawX >= loc[0] && rawX <= loc[0] + view.width &&
-                rawY >= loc[1] && rawY <= loc[1] + view.height
+            val s = OverlayRuntimePolicy.clampMenuScale(menuScale)
+            val scaledW = view.width * s
+            val scaledH = view.height * s
+            return rawX >= loc[0] && rawX <= loc[0] + scaledW &&
+                rawY >= loc[1] && rawY <= loc[1] + scaledH
+        }
+
+        private fun cancelChildTouches(sourceEvent: MotionEvent) {
+            val cancelEv = MotionEvent.obtain(sourceEvent)
+            cancelEv.action = MotionEvent.ACTION_CANCEL
+            super.dispatchTouchEvent(cancelEv)
+            cancelEv.recycle()
+        }
+
+        private fun currentTwoFingerSpan(ev: MotionEvent): Float {
+            if (ev.pointerCount < 2) return 0f
+            return OverlayRuntimePolicy.computePinchDistance(
+                ev.getX(0),
+                ev.getY(0),
+                ev.getX(1),
+                ev.getY(1)
+            )
+        }
+
+        private fun applyLiveScale(nextScale: Float) {
+            val clampedScale = OverlayRuntimePolicy.clampMenuScale(nextScale)
+            if (abs(clampedScale - menuScale) < 0.002f) return
+            animate().cancel()
+            scaleX = 1f
+            scaleY = 1f
+            menuScale = clampedScale
+            val baseDensity = resources.displayMetrics.density
+            val oldW = panelParams.width
+            val oldH = panelParams.height
+            val spec = computeTwoLayerSpec(baseDensity)
+            val (screenW, screenH) = getRealScreenSize()
+            val centeredX = panelParams.x + (oldW - spec.outerWidthPx) / 2
+            val centeredY = panelParams.y + (oldH - spec.outerHeightPx) / 2
+            val (cx, cy) = OverlayRuntimePolicy.clampFreeDragPosition(
+                centeredX,
+                centeredY,
+                spec.outerWidthPx,
+                spec.outerHeightPx,
+                screenW,
+                screenH
+            )
+            panelParams.gravity = Gravity.TOP or Gravity.START
+            panelParams.width = spec.outerWidthPx
+            panelParams.height = spec.outerHeightPx
+            panelParams.x = cx
+            panelParams.y = cy
+            applyPanelSizing(baseDensity)
+            if (isAttachedToWindow) {
+                runCatching { windowManager.updateViewLayout(this@PinchDragOverlayLayout, panelParams) }
+            }
         }
 
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-            scaleDetector.onTouchEvent(ev)
-            if (ev.pointerCount >= 2 || scaleDetector.isInProgress) {
-                multiTouchLocked = true
-                draggingOneFinger = false
-            }
-            val handled = super.dispatchTouchEvent(ev)
-            if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
-                if (draggingOneFinger) {
-                    saveMenuPositionPrefs(panelParams.x, panelParams.y)
-                }
-                draggingOneFinger = false
-                multiTouchLocked = false
-                downInProtectedScrollOrSeek = false
-            }
-            return handled
-        }
-
-        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-            if (ev.pointerCount >= 2 || scaleDetector.isInProgress || multiTouchLocked) {
-                draggingOneFinger = false
-                return true
-            }
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downRawX = ev.rawX
-                    downRawY = ev.rawY
-                    startParamX = panelParams.x
-                    startParamY = panelParams.y
-                    draggingOneFinger = false
-                    downInProtectedScrollOrSeek =
-                        isPointInsideView(panelContentScrollView, ev.rawX, ev.rawY) ||
-                            isPointInsideView(panelOpacitySeekBar, ev.rawX, ev.rawY)
-                    return false
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (!OverlayRuntimePolicy.canDragSingleFinger(
-                            ev.pointerCount,
-                            scaleDetector.isInProgress,
-                            multiTouchLocked
+            if (ev.pointerCount >= 2) {
+                if (!isPinching) {
+                    isPinching = true
+                    multiTouchLocked = true
+                    isDragging = false
+                    cancelChildTouches(ev)
+                    pinchStartSpanPx = currentTwoFingerSpan(ev)
+                    pinchStartScale = menuScale
+                } else if (ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN ||
+                    ev.actionMasked == MotionEvent.ACTION_POINTER_UP
+                ) {
+                    pinchStartSpanPx = currentTwoFingerSpan(ev)
+                    pinchStartScale = menuScale
+                } else if (ev.actionMasked == MotionEvent.ACTION_MOVE) {
+                    val span = currentTwoFingerSpan(ev)
+                    if (pinchStartSpanPx >= OverlayRuntimePolicy.MIN_PINCH_SPAN_PX && span > 0f) {
+                        val targetScale = OverlayRuntimePolicy.computePinchScale(
+                            startScale = pinchStartScale,
+                            startSpanPx = pinchStartSpanPx,
+                            currentSpanPx = span
                         )
-                    ) {
-                        return true
-                    }
-                    if (downInProtectedScrollOrSeek) return false
-                    val dx = ev.rawX - downRawX
-                    val dy = ev.rawY - downRawY
-                    if (hypot(dx, dy) > touchSlop) {
-                        draggingOneFinger = true
-                        return true
+                        applyLiveScale(targetScale)
                     }
                 }
-            }
-            return false
-        }
-
-        override fun onTouchEvent(ev: MotionEvent): Boolean {
-            if (!OverlayRuntimePolicy.canDragSingleFinger(
-                    ev.pointerCount,
-                    scaleDetector.isInProgress,
-                    multiTouchLocked
-                )
-            ) {
                 return true
             }
+
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    animate().cancel()
+                    scaleX = 1f
+                    scaleY = 1f
                     downRawX = ev.rawX
                     downRawY = ev.rawY
                     startParamX = panelParams.x
                     startParamY = panelParams.y
+                    isDragging = false
+                    isPinching = false
+                    multiTouchLocked = false
+                    downOnSeekBar = isRawPointInsideScaledView(panelOpacitySeekBar, ev.rawX, ev.rawY)
+                    downOnContentScroll = isRawPointInsideScaledView(panelContentScrollView, ev.rawX, ev.rawY)
+                    return super.dispatchTouchEvent(ev)
+                }
+
+                MotionEvent.ACTION_POINTER_UP -> {
+                    isPinching = false
                     return true
                 }
+
                 MotionEvent.ACTION_MOVE -> {
+                    if (!OverlayRuntimePolicy.canDragSingleFinger(ev.pointerCount, isPinching, multiTouchLocked)) {
+                        return true
+                    }
+                    if (downOnSeekBar) {
+                        return super.dispatchTouchEvent(ev)
+                    }
                     val dx = ev.rawX - downRawX
                     val dy = ev.rawY - downRawY
-                    if (!draggingOneFinger && hypot(dx, dy) > touchSlop) {
-                        draggingOneFinger = true
+                    if (!isDragging) {
+                        val dist = hypot(dx, dy)
+                        val canScrollContentVertically =
+                            panelContentScrollView?.canScrollVertically(-1) == true ||
+                                panelContentScrollView?.canScrollVertically(1) == true
+                        val shouldStartDrag = when {
+                            !downOnContentScroll -> dist > touchSlop
+                            !canScrollContentVertically -> dist > touchSlop
+                            else -> abs(dx) > touchSlop && abs(dx) > abs(dy) * 1.25f
+                        }
+                        if (shouldStartDrag) {
+                            isDragging = true
+                            cancelChildTouches(ev)
+                        }
                     }
-                    if (draggingOneFinger) {
+                    if (isDragging) {
                         val (screenW, screenH) = getRealScreenSize()
-                        val (cx, cy) = OverlayRuntimePolicy.clampInSafeBounds(
-                            startParamX + dx.toInt(),
-                            startParamY + dy.toInt(),
+                        val (cx, cy) = OverlayRuntimePolicy.clampFreeDragPosition(
+                            startParamX + dx.roundToInt(),
+                            startParamY + dy.roundToInt(),
                             panelParams.width,
                             panelParams.height,
                             screenW,
-                            screenH,
-                            getSafeOverlayInsets()
+                            screenH
                         )
                         panelParams.gravity = Gravity.TOP or Gravity.START
                         panelParams.x = cx
@@ -2820,24 +2868,44 @@ class FloatingOverlayService : Service() {
                         if (isAttachedToWindow) {
                             runCatching { windowManager.updateViewLayout(this, panelParams) }
                         }
+                        return true
                     }
-                    return true
+                    return super.dispatchTouchEvent(ev)
                 }
+
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (draggingOneFinger) {
+                    if (isPinching || multiTouchLocked) {
+                        saveMenuScalePrefs(menuScale)
                         saveMenuPositionPrefs(panelParams.x, panelParams.y)
+                        isPinching = false
+                        multiTouchLocked = false
+                        isDragging = false
+                        downOnSeekBar = false
+                        downOnContentScroll = false
+                        return true
                     }
-                    draggingOneFinger = false
-                    return true
+                    if (isDragging) {
+                        saveMenuPositionPrefs(panelParams.x, panelParams.y)
+                        isDragging = false
+                        downOnSeekBar = false
+                        downOnContentScroll = false
+                        return true
+                    }
+                    downOnSeekBar = false
+                    downOnContentScroll = false
+                    return super.dispatchTouchEvent(ev)
                 }
             }
-            return super.onTouchEvent(ev)
+            return super.dispatchTouchEvent(ev)
         }
     }
 
     private fun buildPanelView(density: Float): View {
         val cornerPx = 12f * density
-        val rootFrame = DraggableScalablePanelFrame(this).apply {
+        val spec = computeTwoLayerSpec(density)
+        val rootFrame = PinchDragOverlayLayout(this).apply {
+            scaleX = 1f
+            scaleY = 1f
             alpha = uiAlphaPercent / 100f
             background = UiTheme.rounded(UiTheme.BG_PANEL_MATTE, UiTheme.BORDER, 12f, density, strokeDp = 1f)
             outlineProvider = object : ViewOutlineProvider() {
@@ -2847,6 +2915,16 @@ class FloatingOverlayService : Service() {
             }
             clipToOutline = true
         }
+
+        val innerRoot = FrameLayout(this).apply {
+            panelInnerContainer = this
+            pivotX = 0f
+            pivotY = 0f
+            scaleX = spec.scale
+            scaleY = spec.scale
+            layoutParams = FrameLayout.LayoutParams(spec.innerWidthPx, spec.innerHeightPx)
+        }
+        rootFrame.addView(innerRoot)
 
         val bgImage = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
@@ -2858,7 +2936,7 @@ class FloatingOverlayService : Service() {
             )
         }
         panelBgImageView = bgImage
-        rootFrame.addView(bgImage)
+        innerRoot.addView(bgImage)
 
         val scrimView = View(this).apply {
             setBackgroundColor(UiTheme.SCRIM_PANEL)
@@ -2869,7 +2947,7 @@ class FloatingOverlayService : Service() {
             )
         }
         panelScrimView = scrimView
-        rootFrame.addView(scrimView)
+        innerRoot.addView(scrimView)
 
         val mainRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -3218,9 +3296,9 @@ class FloatingOverlayService : Service() {
         rightCol.addView(footerRow)
 
         mainRow.addView(rightCol)
-        rootFrame.addView(mainRow)
+        innerRoot.addView(mainRow)
 
-        rebuildRightContent(effectiveScaledDensity(density))
+        rebuildRightContent(density)
         refreshTabStyles(density)
         return rootFrame
     }
@@ -4895,14 +4973,14 @@ class FloatingOverlayService : Service() {
                     val dy = (event.rawY - downY).toInt()
                     if (abs(dx) > 12 || abs(dy) > 12) moved = true
                     val (screenW, screenH) = getRealScreenSize()
-                    val (clampedX, clampedY) = OverlayRuntimePolicy.clampInSafeBounds(
+                    params.gravity = Gravity.TOP or Gravity.START
+                    val (clampedX, clampedY) = OverlayRuntimePolicy.clampFreeDragPosition(
                         initX + dx,
                         initY + dy,
                         params.width,
                         params.height,
                         screenW,
-                        screenH,
-                        getSafeOverlayInsets()
+                        screenH
                     )
                     params.x = clampedX
                     params.y = clampedY
@@ -4931,21 +5009,20 @@ class FloatingOverlayService : Service() {
         panelParams.width = panelW
         panelParams.height = panelH
         val (screenW, screenH) = getRealScreenSize()
-        val (cx, cy) = OverlayRuntimePolicy.clampInSafeBounds(
+        val (cx, cy) = OverlayRuntimePolicy.clampFreeDragPosition(
             panelParams.x,
             panelParams.y,
             panelW,
             panelH,
             screenW,
-            screenH,
-            getSafeOverlayInsets()
+            screenH
         )
         panelParams.x = cx
         panelParams.y = cy
         applyPanelSizing(density)
 
         if (selectedSection == MacroSection.RESIN_FARM || selectedSection == MacroSection.MULTI_TAP) {
-            rebuildRightContent(effectiveScaledDensity(density))
+            rebuildRightContent(density)
         }
         refreshPanelInfo()
         bubbleContainer.animate().cancel()
@@ -4955,8 +5032,8 @@ class FloatingOverlayService : Service() {
         panelView.animate().cancel()
         val targetAlpha = (uiAlphaPercent / 100f).coerceIn(0.25f, 1f)
         panelView.alpha = 0f
-        panelView.scaleX = 0.90f
-        panelView.scaleY = 0.90f
+        panelView.scaleX = 1f
+        panelView.scaleY = 1f
         if (!panelView.isAttachedToWindow) {
             runCatching {
                 windowManager.addView(panelView, panelParams)
@@ -4970,8 +5047,6 @@ class FloatingOverlayService : Service() {
         }
         panelView.animate()
             .alpha(targetAlpha)
-            .scaleX(1f)
-            .scaleY(1f)
             .setDuration(PANEL_TRANSITION_MS)
             .setInterpolator(FastOutSlowInInterpolator())
             .start()
@@ -5018,8 +5093,6 @@ class FloatingOverlayService : Service() {
         }
         panelView.animate()
             .alpha(0f)
-            .scaleX(0.90f)
-            .scaleY(0.90f)
             .setDuration(PANEL_TRANSITION_MS)
             .setInterpolator(FastOutSlowInInterpolator())
             .withEndAction {
@@ -5194,6 +5267,15 @@ class FloatingOverlayService : Service() {
     }
 
     private fun logAndRefresh(message: String) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post {
+                if (!isServiceDestroyed) {
+                    session.appendLog(message, elapsedOverrideMs = session.elapsedMs(nowMs()))
+                    refreshPanelInfo()
+                }
+            }
+            return
+        }
         session.appendLog(message, elapsedOverrideMs = session.elapsedMs(nowMs()))
         refreshPanelInfo()
     }
@@ -5373,10 +5455,10 @@ class FloatingOverlayService : Service() {
         }
         val density = resources.displayMetrics.density
         val (screenW, screenH) = getRealScreenSize()
-        val insets = getSafeOverlayInsets()
 
-        val (bx, by) = OverlayRuntimePolicy.clampInSafeBounds(
-            bubbleParams.x, bubbleParams.y, bubbleParams.width, bubbleParams.height, screenW, screenH, insets
+        bubbleParams.gravity = Gravity.TOP or Gravity.START
+        val (bx, by) = OverlayRuntimePolicy.clampFreeDragPosition(
+            bubbleParams.x, bubbleParams.y, bubbleParams.width, bubbleParams.height, screenW, screenH
         )
         bubbleParams.x = bx
         bubbleParams.y = by
@@ -5389,8 +5471,8 @@ class FloatingOverlayService : Service() {
         panelParams.width = pw
         panelParams.height = ph
         applyPanelSizing(density)
-        val (px, py) = OverlayRuntimePolicy.clampInSafeBounds(
-            panelParams.x, panelParams.y, pw, ph, screenW, screenH, insets
+        val (px, py) = OverlayRuntimePolicy.clampFreeDragPosition(
+            panelParams.x, panelParams.y, pw, ph, screenW, screenH
         )
         panelParams.x = px
         panelParams.y = py
