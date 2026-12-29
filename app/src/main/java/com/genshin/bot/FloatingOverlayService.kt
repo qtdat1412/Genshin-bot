@@ -1091,13 +1091,8 @@ class FloatingOverlayService : Service() {
                                     }
                                 }
                                 else -> {
-                                    logAndRefresh(
-                                        comboEngine.formatStepExecutionLog(
-                                            decision.stepIndex,
-                                            step,
-                                            "Chưa đầy (${burstStatus.reason}, S=${"%.2f".format(burstStatus.avgRingSat)} V=${"%.2f".format(burstStatus.avgRingVal)})"
-                                        )
-                                    )
+                                    val detail = "Chưa đầy (${burstStatus.reason}, S=${"%.2f".format(burstStatus.avgRingSat)} V=${"%.2f".format(burstStatus.avgRingVal)})"
+                                    logAndRefresh(comboEngine.formatBurstSkipLog(step.slot, step.name, detail))
                                     val (fx, fy) = ButtonCoordsStore.get(this, step.fallbackButton)
                                     service.tapPercent(fx, fy) { outcome, elapsedMs ->
                                         completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.fallbackWaitMs)
@@ -2964,7 +2959,7 @@ class FloatingOverlayService : Service() {
             setPadding(UiTheme.dp(7, density), UiTheme.dp(8, density), UiTheme.dp(7, density), UiTheme.dp(8, density))
             setBackgroundColor(UiTheme.SCRIM_SIDEBAR)
             layoutParams = LinearLayout.LayoutParams(
-                OverlayGeometry.sidebarWidth(panelParams.width, effectiveScaledDensity(density)),
+                OverlayGeometry.sidebarWidth(spec.innerWidthPx, effectiveScaledDensity(density)),
                 LinearLayout.LayoutParams.MATCH_PARENT
             )
         }
@@ -3170,7 +3165,7 @@ class FloatingOverlayService : Service() {
             typeface = Typeface.MONOSPACE
             setTextColor(UiTheme.TEXT_SECONDARY)
             minLines = 2
-            maxLines = OverlayGeometry.miniLogMaxLines(panelParams.height, effectiveScaledDensity(density))
+            maxLines = OverlayGeometry.miniLogMaxLines(spec.innerHeightPx, effectiveScaledDensity(density))
             setPadding(UiTheme.dp(7, density), UiTheme.dp(4, density), UiTheme.dp(7, density), UiTheme.dp(4, density))
             background = UiTheme.rounded(UiTheme.BG_LOG, UiTheme.BORDER, 6f, density)
             layoutParams = LinearLayout.LayoutParams(

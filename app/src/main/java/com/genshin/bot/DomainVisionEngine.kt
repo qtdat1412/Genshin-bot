@@ -94,12 +94,12 @@ object DomainVisionEngine {
     suspend fun scanRetry(retryXPct: Float, retryYPct: Float): VisionRoiScanResult? =
         scanRoi(DomainVisionRois.retryRoi(retryXPct, retryYPct))
 
-    /** Cắt Minimap góc trên trái và tính `headingOffsetDeg` so với hướng 12 giờ; luôn recycle() bitmap. */
-    fun detectMinimapHeadingOffsetDeg(): Float? {
-        val capture = ScreenCaptureService.instance ?: return null
+    /** Cắt Minimap góc trên trái trên Dispatchers.Default và tính `headingOffsetDeg` so với hướng 12 giờ; luôn recycle() bitmap. */
+    suspend fun detectMinimapHeadingOffsetDeg(): Float? = withContext(Dispatchers.Default) {
+        val capture = ScreenCaptureService.instance ?: return@withContext null
         val roi = MinimapHeadingDetector.MINIMAP_ROI
-        val bmp = capture.cropRoiBitmap(roi.leftPct, roi.topPct, roi.rightPct, roi.bottomPct) ?: return null
-        return try {
+        val bmp = capture.cropRoiBitmap(roi.leftPct, roi.topPct, roi.rightPct, roi.bottomPct) ?: return@withContext null
+        try {
             MinimapHeadingDetector.detectHeading(bmp)
         } finally {
             if (!bmp.isRecycled) {

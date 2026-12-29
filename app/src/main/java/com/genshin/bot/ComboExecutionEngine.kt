@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -158,6 +159,15 @@ sealed class ResumeDecision {
     data object NoActiveTeam : ResumeDecision()
     data class Resumed(val token: Int, val team: ResinTeam, val resumeStepIndex: Int) : ResumeDecision()
     data class ResumedPlan(val token: Int, val plan: ResinPlan, val resumeStepIndex: Int) : ResumeDecision()
+}
+
+sealed class BurstCheckDecision {
+    data class FireBurst(val waitMs: Long) : BurstCheckDecision()
+    data class SkipToFallback(
+        val fallbackButton: BotButton,
+        val waitMs: Long,
+        val skipLog: String
+    ) : BurstCheckDecision()
 }
 
 class ComboExecutionEngine(
@@ -344,6 +354,40 @@ class ComboExecutionEngine(
         val slotNum = if (action.slot in 1..4) action.slot else activeSlot
         val tail = if (suffix.isNullOrBlank()) "" else " $suffix"
         return "[Slot $slotNum] ${action.name}$tail"
+    }
+
+    fun formatBurstSkipLog(slot: Int, stepName: String = "", detail: String? = null): String {
+        val safeSlot = (if (slot in 1..4) slot else activeSlot).coerceIn(1, 4)
+        val namePart = if (stepName.isBlank()) "" else " ($stepName)"
+        val detailPart = if (detail.isNullOrBlank()) "" else " — $detail"
+        return "[Soi Q] Bỏ qua Q ở Slot $safeSlot$namePart$detailPart"
+    }
+
+    /**
+     * Đánh giá `Soi Q` tại đúng thời điểm bước [step] thực thi (chỉ gọi SAU KHI đã chờ xong toàn bộ delay thoát hoạt ảnh
+     * của bước `E` liền trước). Nếu `Soi Q` quyết định bỏ qua (`ready == false`), trả về log `[Soi Q] Bỏ qua Q ở Slot X`.
+     */
+    fun evaluateBurstStep(
+        step: ResinAction,
+        bypassBurstColorCheck: Boolean,
+        inspectBurstReady: (slot: Int) -> Boolean?,
+        detailReason: String? = null
+    ): BurstCheckDecision {
+        val slotNum = (if (step.slot in 1..4) step.slot else activeSlot).coerceIn(1, 4)
+        val burstWait = step.burstWaitMs.coerceAtLeast(200L)
+        if (bypassBurstColorCheck) {
+            return BurstCheckDecision.FireBurst(burstWait)
+        }
+        val ready = inspectBurstReady(slotNum)
+        return if (ready == null || ready) {
+            BurstCheckDecision.FireBurst(burstWait)
+        } else {
+            BurstCheckDecision.SkipToFallback(
+                fallbackButton = step.fallbackButton,
+                waitMs = step.fallbackWaitMs.coerceAtLeast(120L),
+                skipLog = formatBurstSkipLog(slotNum, step.name, detailReason)
+            )
+        }
     }
 
     fun onStepFinished(
@@ -563,7 +607,7 @@ interface VisionActionGateway {
     suspend fun tapButton(button: BotButton)
     suspend fun tapExtraButton(button: DomainExtraButton)
     suspend fun tapDash()
-    /** Giữ nút (với ATTACK chia từng đoạn 400ms kiểm tra [shouldContinue] để nhả ngay dưới 0.5s). */
+    /** Giữ nút (với ATTACK giữ liền mạch >= 1500ms/đoạn để không rớt cảm ứng trên HyperOS). */
     suspend fun holdButton(button: BotButton, holdMs: Long, chunkMs: Long, shouldContinue: () -> Boolean)
     /** Đẩy Joystick thẳng lên cho tới khi [shouldContinue] trả false hoặc hết [maxHoldMs]. */
     suspend fun pushJoystickUntil(maxHoldMs: Long, shouldContinue: () -> Boolean)
@@ -595,8 +639,9 @@ data class VisionSessionReport(
 /**
  * Điều phối viên Full Auto bằng "Đôi Mắt" (ML Kit OCR + HSV Minimap):
  * 1) Mở ải (tắt Địa Mạch -> chạy thẳng & quét INTERACT mỗi 250ms -> thấy "bat dau"/"khoi dong" thả tay bấm T.Tác -> chờ 700ms).
- * 2) Đánh combo song song `VisionWatcher` độc lập quét `TOP_BANNER` + `LEFT_OBJECTIVE` mỗi 250ms; thấy hoàn thành ->
- *    đặt `domainCleared = true`, ghi Mini-log và gọi `comboJob.cancel()` ngay lập tức (ngắt `HOLD_ATTACK` 400ms dưới 0.5s).
+ * 2) Đánh combo song song `VisionWatcher` độc lập trên `Dispatchers.Default` quét `TOP_BANNER` + `LEFT_OBJECTIVE`
+ *    (xác nhận 2 khung hình liên tiếp cách nhau 250-300ms); thấy hoàn thành -> đặt `domainCleared = true`, ghi Mini-log
+ *    và gọi `comboJob.cancel()` ngay lập tức mà vẫn giữ nguyên `activeSlot` thực tế.
  * 3) Chờ 400ms -> xoay hướng Bắc tối đa 4 lần về ±12° -> chạy thẳng & quét INTERACT mỗi 250ms (timeout 4800ms) mở Cổ Thụ.
  * 4) Chờ 700ms -> quét `RESIN_POPUP` xả đúng loại nhựa (chặn cứng Nguyên Thạch, hỗ trợ nút Xác nhận phụ) -> chờ 2200ms ->
  *    quét `RETRY` tối đa 6000ms bấm Tiếp tục -> chờ 5500ms hồi sinh -> lặp quãng chạy ngắn tới `maxVisionRuns`.
@@ -800,8 +845,10 @@ class VisionDomainCoordinator(
                         val fromSlot = comboEngine.activeSlot
                         val uiTag = MobilePartySlotMapper.uiLabel(syncBtn) ?: syncBtn.shortLabel
                         actions.onLog("[Slot $fromSlot -> $startSlot, tap $uiTag] Đồng bộ đầu vòng")
-                        actions.tapButton(syncBtn)
-                        comboEngine.syncActiveSlotAfterSwitch(syncBtn)
+                        withContext(NonCancellable) {
+                            actions.tapButton(syncBtn)
+                            comboEngine.syncActiveSlotAfterSwitch(syncBtn)
+                        }
                         if (!isActive || comboEngine.domainCleared) break
                         delay(ResinDomainConfig.MAVUIKA_SWITCH_DELAY_MS)
                     }
@@ -815,8 +862,10 @@ class VisionDomainCoordinator(
                         val mappedBtn = MobilePartySlotMapper.slotButtonFor(fromSlot, toSlot) ?: continue
                         val uiTag = MobilePartySlotMapper.uiLabel(mappedBtn) ?: mappedBtn.shortLabel
                         actions.onLog("[Slot $fromSlot -> $toSlot, tap $uiTag] ${raw.name}")
-                        actions.tapButton(mappedBtn)
-                        comboEngine.syncActiveSlotAfterSwitch(mappedBtn)
+                        withContext(NonCancellable) {
+                            actions.tapButton(mappedBtn)
+                            comboEngine.syncActiveSlotAfterSwitch(mappedBtn)
+                        }
                         if (!isActive || comboEngine.domainCleared) break
                         delay(raw.delayMs.coerceAtLeast(80L))
                         continue
@@ -844,11 +893,17 @@ class VisionDomainCoordinator(
             while (isActive && comboJob.isActive && !comboEngine.domainCleared) {
                 val topBoxes = vision.scanTopBanner()
                 val topHit = VisionTextMatcher.findDomainClearedText(topBoxes, emptyList())
-                val rawMatched = topHit ?: VisionTextMatcher.findDomainClearedText(emptyList(), vision.scanLeftObjective())
+                val leftHit = if (topHit == null) {
+                    VisionTextMatcher.findDomainClearedText(emptyList(), vision.scanLeftObjective())
+                } else null
+                val rawMatched = topHit ?: leftHit
                 val confirmed = debouncer.onMatchedText(rawMatched)
                 if (confirmed != null) {
+                    val sourceLabel = if (topHit != null) "TOP_BANNER" else "LEFT_OBJECTIVE"
                     comboEngine.markDomainCleared(confirmed)
-                    actions.onLog("Hết trận (domainCleared=\"$confirmed\", giữ Slot ${comboEngine.activeSlot}) — ngắt combo")
+                    actions.onLog(
+                        "Hết trận (domainCleared=\"$confirmed\" từ $sourceLabel 2/2 frame, giữ Slot ${comboEngine.activeSlot}) — ngắt combo"
+                    )
                     comboJob.cancel()
                     break
                 }
@@ -891,17 +946,19 @@ class VisionDomainCoordinator(
                 if (shouldContinue()) delay(step.delayMs.coerceAtLeast(80L))
             }
             ResinActionType.CHECK_BURST_Q -> {
-                if (cfg.bypassBurstColorCheck) {
-                    actions.tapButton(step.button)
-                    if (shouldContinue()) delay(step.burstWaitMs.coerceAtLeast(200L))
-                } else {
-                    val ready = actions.inspectBurstReady(step.slot)
-                    if (ready == null || ready) {
+                when (val decision = comboEngine.evaluateBurstStep(
+                    step = step,
+                    bypassBurstColorCheck = cfg.bypassBurstColorCheck,
+                    inspectBurstReady = actions::inspectBurstReady
+                )) {
+                    is BurstCheckDecision.FireBurst -> {
                         actions.tapButton(step.button)
-                        if (shouldContinue()) delay(step.burstWaitMs.coerceAtLeast(200L))
-                    } else {
-                        actions.tapButton(step.fallbackButton)
-                        if (shouldContinue()) delay(step.fallbackWaitMs.coerceAtLeast(120L))
+                        if (shouldContinue()) delay(decision.waitMs)
+                    }
+                    is BurstCheckDecision.SkipToFallback -> {
+                        actions.onLog(decision.skipLog)
+                        actions.tapButton(decision.fallbackButton)
+                        if (shouldContinue()) delay(decision.waitMs)
                     }
                 }
             }

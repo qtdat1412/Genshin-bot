@@ -17,7 +17,8 @@ class MavuikaVisionPinchRegressionTest {
 
     @Test
     fun mavuikaMeltCombo_matchesKqmOrder_noHoldBelow1500ms_andTotalCycleAtLeast18000ms() {
-        val steps = ResinDomainConfig.getCombo(ResinTeam.MAVUIKA)
+        val steps = DomainMacroSteps.buildMavuikaMeltCombo()
+        assertEquals(steps, ResinDomainConfig.getCombo(ResinTeam.MAVUIKA))
         val actorPhases = mutableListOf<String>()
         for (s in steps) {
             if (MobilePartySlotMapper.isSwitchButton(s.button)) continue
@@ -103,6 +104,16 @@ class MavuikaVisionPinchRegressionTest {
             "Khiêu chiến thành công",
             debouncer.onFrame(listOf(VisionTextBox("Khiêu chiến thành công", 100, 40, 600, 90)), emptyList())
         )
+
+        // Chốt phụ LEFT_OBJECTIVE cũng chỉ khớp 4 cụm rõ ràng sau khi hết quái và cần 2 lần xác nhận liên tiếp
+        for (leftPhrase in listOf("Nhận Báu Vật", "Cổ Thụ Hóa Thạch", "Tự động rời khỏi", "Đóng sau 10s")) {
+            debouncer.reset()
+            assertNull(debouncer.onFrame(emptyList(), listOf(VisionTextBox(leftPhrase, 15, 95, 240, 130))))
+            assertEquals(
+                leftPhrase,
+                debouncer.onFrame(emptyList(), listOf(VisionTextBox(leftPhrase, 15, 95, 240, 130)))
+            )
+        }
     }
 
     @Test
@@ -192,6 +203,162 @@ class MavuikaVisionPinchRegressionTest {
         assertEquals(listOf(BotButton.SLOT_1), tappedButtons.toList())
         assertEquals("Sau bước chuẩn bị ván mới, activeSlot phải về đúng 1 (Mavuika)", 1, engine.activeSlot)
         assertTrue(logs.any { it.contains("[Slot 3 -> 1, tap UI_1]") })
+    }
+
+    @Test
+    fun flinsCombo_ainoAndSucroseExitDelays_andSoiQRunsStrictlyAfterSkillEAnimationExit() = runBlocking {
+        // 1. Preset Flins: Aino E -> Q >= 750ms (780ms, Q lock 950ms); Sucrose E -> Q >= 550ms (550ms, Q lock 950ms)
+        val flinsSteps = DomainMacroSteps.buildFlinsCombo()
+        assertEquals(flinsSteps, ResinDomainConfig.getCombo(ResinTeam.FLINS))
+
+        val ainoEIndex = flinsSteps.indexOfFirst { it.name == "Aino E" }
+        val ainoQIndex = flinsSteps.indexOfFirst { it.name == "Aino Q" }
+        val sucroseEIndex = flinsSteps.indexOfFirst { it.name == "Sucrose E" }
+        val sucroseQIndex = flinsSteps.indexOfFirst { it.name == "Sucrose Q" }
+
+        assertEquals(ainoEIndex + 1, ainoQIndex)
+        assertEquals(sucroseEIndex + 1, sucroseQIndex)
+        assertTrue("Aino E -> Q phải >= 750ms", flinsSteps[ainoEIndex].delayMs >= 750L)
+        assertEquals(780L, flinsSteps[ainoEIndex].delayMs)
+        assertEquals(950L, flinsSteps[ainoQIndex].burstWaitMs)
+        assertTrue("Sucrose E -> Q phải >= 550ms", flinsSteps[sucroseEIndex].delayMs >= 550L)
+        assertEquals(550L, flinsSteps[sucroseEIndex].delayMs)
+        assertEquals(950L, flinsSteps[sucroseQIndex].burstWaitMs)
+
+        // ComboExecutionEngine.minSafeStepDelayMs khóa cứng delay E -> Q chống jitter âm cắt ngắn
+        val checkEngine = ComboExecutionEngine(BotSessionController())
+        checkEngine.startCombo(ResinTeam.FLINS, nowMs = 0L)
+        assertTrue(checkEngine.minSafeStepDelayMs(ainoEIndex) >= 780L)
+        assertTrue(checkEngine.minSafeStepDelayMs(sucroseEIndex) >= 550L)
+
+        // 2. Xác minh thứ tự Soi Q: chỉ lấy mẫu màu nút Q SAU KHI đã chờ xong hoàn toàn delay thoát hoạt ảnh của E,
+        // và khi Soi Q bỏ qua (ready = false ở Slot 4 Aino) thì ghi rõ "[Soi Q] Bỏ qua Q ở Slot 4" vào Mini-log.
+        val engine = ComboExecutionEngine(BotSessionController())
+        val testAinoDelayMs = 120L
+        val testSucroseDelayMs = 90L
+        val plan = ResinPlan(
+            key = "flins_soiq_order",
+            displayName = "Flins Soi Q",
+            startActiveSlot = 1,
+            steps = listOf(
+                ResinAction("Sang Aino", BotButton.SLOT_3, 80L, slot = 4, actorName = "Aino"),
+                ResinAction("Aino E", BotButton.SKILL_E, testAinoDelayMs, slot = 4, actorName = "Aino", shortToken = "E"),
+                ResinAction(
+                    name = "Aino Q",
+                    button = BotButton.BURST_Q,
+                    delayMs = 200L,
+                    type = ResinActionType.CHECK_BURST_Q,
+                    burstWaitMs = 200L,
+                    fallbackButton = BotButton.ATTACK,
+                    fallbackWaitMs = 120L,
+                    slot = 4,
+                    actorName = "Aino",
+                    shortToken = "Q",
+                    isFourStarBurst = true
+                ),
+                ResinAction("Sang Sucrose", BotButton.SLOT_3, 80L, slot = 3, actorName = "Sucrose"),
+                ResinAction("Sucrose E", BotButton.SKILL_E, testSucroseDelayMs, slot = 3, actorName = "Sucrose", shortToken = "E"),
+                ResinAction(
+                    name = "Sucrose Q",
+                    button = BotButton.BURST_Q,
+                    delayMs = 200L,
+                    type = ResinActionType.CHECK_BURST_Q,
+                    burstWaitMs = 200L,
+                    fallbackButton = BotButton.ATTACK,
+                    fallbackWaitMs = 120L,
+                    slot = 3,
+                    actorName = "Sucrose",
+                    shortToken = "Q",
+                    isFourStarBurst = true
+                )
+            )
+        )
+        engine.startPlan(plan, nowMs = 0L, presetTeam = ResinTeam.FLINS)
+
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val logs = Collections.synchronizedList(mutableListOf<String>())
+        var ainoETapDoneAtNs = 0L
+        var ainoInspectAtNs = 0L
+        var sucroseETapDoneAtNs = 0L
+        var sucroseInspectAtNs = 0L
+        val finishedSucroseQ = AtomicBoolean(false)
+
+        val fakeVision = object : VisionPerceptionGateway {
+            override fun isMediaProjectionReady(): Boolean = true
+            override fun screenWidthPx(): Int = 2400
+            override suspend fun scanTopBanner(): List<VisionTextBox> =
+                if (finishedSucroseQ.get()) listOf(VisionTextBox("Hoan thanh khieu chien", 100, 30, 500, 80)) else emptyList()
+            override suspend fun scanLeftObjective(): List<VisionTextBox> = emptyList()
+            override suspend fun scanInteract(): List<VisionTextBox> = emptyList()
+            override suspend fun scanResinPopup(): VisionRoiScanResult? = null
+            override suspend fun scanRetry(): List<VisionTextBox> = emptyList()
+            override suspend fun detectMinimapHeadingOffsetDeg(): Float = 0f
+        }
+
+        val fakeActions = object : VisionActionGateway {
+            override fun isAccessibilityReady(): Boolean = true
+            override suspend fun collapseOverlayIfExpanded(): Boolean = false
+            override suspend fun tapPercent(xPct: Float, yPct: Float) = Unit
+            override suspend fun tapButton(button: BotButton) {
+                val curSlot = engine.activeSlot
+                events += "tap:$curSlot:${button.name}"
+                if (button == BotButton.SKILL_E && curSlot == 4) {
+                    ainoETapDoneAtNs = System.nanoTime()
+                } else if (button == BotButton.SKILL_E && curSlot == 3) {
+                    sucroseETapDoneAtNs = System.nanoTime()
+                } else if (button == BotButton.BURST_Q && curSlot == 3) {
+                    finishedSucroseQ.set(true)
+                }
+            }
+            override suspend fun tapExtraButton(button: DomainExtraButton) = Unit
+            override suspend fun tapDash() = Unit
+            override suspend fun holdButton(b: BotButton, h: Long, c: Long, s: () -> Boolean) = Unit
+            override suspend fun pushJoystickUntil(maxHoldMs: Long, shouldContinue: () -> Boolean) = Unit
+            override suspend fun swipeCameraHorizontalPx(swipePx: Int) = Unit
+            override fun inspectBurstReady(slot: Int): Boolean {
+                events += "inspect:$slot"
+                if (slot == 4) {
+                    ainoInspectAtNs = System.nanoTime()
+                    return false // Giả lập Aino chưa đủ Nộ -> Soi Q bỏ qua Q
+                }
+                if (slot == 3) {
+                    sucroseInspectAtNs = System.nanoTime()
+                    return true // Sucrose đủ Nộ -> bấm Q
+                }
+                return true
+            }
+            override fun onLog(message: String) {
+                logs += message
+            }
+            override fun onRunClaimed(completedRuns: Int) = Unit
+        }
+
+        val cfg = DomainFarmConfig.DEFAULT.copy(bypassBurstColorCheck = false)
+        val coordinator = VisionDomainCoordinator(engine, fakeVision, fakeActions, pollIntervalMs = 15L)
+        coordinator.runCombatWithParallelWatcher(plan, cfg)
+
+        val ainoWaitBeforeSoiQMs = (ainoInspectAtNs - ainoETapDoneAtNs) / 1_000_000L
+        val sucroseWaitBeforeSoiQMs = (sucroseInspectAtNs - sucroseETapDoneAtNs) / 1_000_000L
+        assertTrue(
+            "Soi Q của Aino phải chạy SAU KHI chờ đủ delay thoát hoạt ảnh E (${ainoWaitBeforeSoiQMs}ms < ${testAinoDelayMs}ms)",
+            ainoWaitBeforeSoiQMs >= testAinoDelayMs - 15L
+        )
+        assertTrue(
+            "Soi Q của Sucrose phải chạy SAU KHI chờ đủ delay thoát hoạt ảnh E (${sucroseWaitBeforeSoiQMs}ms < ${testSucroseDelayMs}ms)",
+            sucroseWaitBeforeSoiQMs >= testSucroseDelayMs - 15L
+        )
+
+        // Thứ tự sự kiện: tap E -> chờ xong delay -> inspect Q -> Aino bị skip sang ATTACK, Sucrose đủ Nộ bấm BURST_Q
+        val ainoTapIdx = events.indexOf("tap:4:SKILL_E")
+        val ainoInspectIdx = events.indexOf("inspect:4")
+        val ainoFallbackIdx = events.indexOf("tap:4:ATTACK")
+        assertTrue(ainoTapIdx in 0 until ainoInspectIdx && ainoInspectIdx < ainoFallbackIdx)
+        assertFalse("Aino bị Soi Q bỏ qua không được bấm BURST_Q", events.contains("tap:4:BURST_Q"))
+        assertTrue("Sucrose đủ Nộ phải bấm BURST_Q sau inspect", events.indexOf("inspect:3") < events.indexOf("tap:3:BURST_Q"))
+        assertTrue(
+            "Mini-log phải ghi rõ '[Soi Q] Bỏ qua Q ở Slot 4': logs=$logs",
+            logs.any { it.contains("[Soi Q] Bỏ qua Q ở Slot 4") }
+        )
     }
 
     @Test

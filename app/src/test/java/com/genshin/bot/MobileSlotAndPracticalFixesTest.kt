@@ -331,9 +331,10 @@ class MobileSlotAndPracticalFixesTest {
             ),
             flinsSteps.map { it.name }
         )
-        assertEquals(420L, flinsSteps.first { it.name == "Aino E" }.delayMs)
-        assertEquals(900L, flinsSteps.first { it.name == "Aino Q" }.burstWaitMs)
-        assertEquals(900L, flinsSteps.first { it.name == "Sucrose Q" }.burstWaitMs)
+        assertEquals(780L, flinsSteps.first { it.name == "Aino E" }.delayMs)
+        assertEquals(950L, flinsSteps.first { it.name == "Aino Q" }.burstWaitMs)
+        assertEquals(550L, flinsSteps.first { it.name == "Sucrose E" }.delayMs)
+        assertEquals(950L, flinsSteps.first { it.name == "Sucrose Q" }.burstWaitMs)
         assertTrue(flinsSteps.first { it.name == "Flins Q1" }.isQuickBurst)
         assertTrue(flinsSteps.first { it.name == "Flins Q2" }.isQuickBurst)
         assertEquals(850L, flinsSteps.first { it.name == "Flins Q1" }.burstWaitMs)

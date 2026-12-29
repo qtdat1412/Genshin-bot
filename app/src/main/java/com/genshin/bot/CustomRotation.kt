@@ -327,20 +327,19 @@ object CustomRotationStore {
                     }
                 }
             }
-            // Flins (s0) -> Aino (s1) -> Ineffa (s2) -> Sucrose (s3) -> Flins (s0)
+            // Flins (s0) -> Ineffa (s1) -> Aino (s3) -> Sucrose (s2) -> Flins (s0)
             ResinTeam.FLINS -> listOf(
-                RotationStep(s1, RotationActionKind.TAP_E, 450),
-                RotationStep(s1, RotationActionKind.TAP_E, 520),
-                RotationStep(s1, RotationActionKind.BURST_Q, 2000),
-                RotationStep(s2, RotationActionKind.TAP_E, 580),
-                RotationStep(s3, RotationActionKind.TAP_E, 620),
-                RotationStep(s3, RotationActionKind.BURST_Q, 2000),
-                RotationStep(s0, RotationActionKind.TAP_E, 450),
+                RotationStep(s1, RotationActionKind.TAP_E, 420),
+                RotationStep(s3, RotationActionKind.TAP_E, 780),
+                RotationStep(s3, RotationActionKind.BURST_Q, 950),
+                RotationStep(s2, RotationActionKind.TAP_E, 550),
+                RotationStep(s2, RotationActionKind.BURST_Q, 950),
+                RotationStep(s0, RotationActionKind.TAP_E, 350),
                 RotationStep(s0, RotationActionKind.ATTACK_N, 3),
-                RotationStep(s0, RotationActionKind.QUICK_BURST_Q, 1000),
-                RotationStep(s0, RotationActionKind.TAP_E, 450),
+                RotationStep(s0, RotationActionKind.QUICK_BURST_Q, 850),
+                RotationStep(s0, RotationActionKind.TAP_E, 350),
                 RotationStep(s0, RotationActionKind.ATTACK_N, 2),
-                RotationStep(s0, RotationActionKind.QUICK_BURST_Q, 1000),
+                RotationStep(s0, RotationActionKind.QUICK_BURST_Q, 850),
                 RotationStep(s0, RotationActionKind.ATTACK_N, 2)
             )
         }

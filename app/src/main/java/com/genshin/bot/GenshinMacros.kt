@@ -119,4 +119,13 @@ object DomainMacroSteps {
         delayMs = ResinDomainConfig.AFTER_KEY_TAP_WAIT_MS,
         jitterMs = 0L
     )
+
+    fun buildMavuikaMeltCombo(
+        mapping: TeamSlotMapping = TeamSlotMapping.DEFAULT,
+        mavuikaSpinHoldMs: Long = ResinDomainConfig.DEFAULT_MAVUIKA_SPIN_HOLD_MS
+    ): List<ResinAction> = ResinDomainConfig.getCombo(ResinTeam.MAVUIKA, mapping, mavuikaSpinHoldMs)
+
+    fun buildFlinsCombo(
+        mapping: TeamSlotMapping = TeamSlotMapping.DEFAULT
+    ): List<ResinAction> = ResinDomainConfig.getCombo(ResinTeam.FLINS, mapping)
 }

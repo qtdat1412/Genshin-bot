@@ -474,6 +474,9 @@ object ResinDomainConfig {
     const val SWITCH_DELAY_MS = FLINS_SWITCH_DELAY_MS
     const val MIN_POST_SWITCH_DELAY_MS = SWITCH_DELAY_MS
     const val DOUBLE_SKILL_E_GAP_MS = 420L
+    const val FLINS_AINO_E_EXIT_DELAY_MS = 780L
+    const val FLINS_SUCROSE_E_EXIT_DELAY_MS = 550L
+    const val FLINS_FOUR_STAR_BURST_WAIT_MS = 950L
     const val FOUR_STAR_BURST_LOCK_MS = 900L
     const val FIVE_STAR_BURST_LOCK_MS = 2100L
     const val FULL_BURST_LOCK_MS = FIVE_STAR_BURST_LOCK_MS
@@ -699,22 +702,29 @@ object ResinDomainConfig {
             }
 
             // Mặc định Flins Lunar-Charged tốc độ cao (1=Flins, 2=Ineffa, 3=Sucrose, 4=Aino, switchDelayMs = 360L):
-            // Ineffa E (420ms) -> Aino E (420ms) + Q (900ms) -> Sucrose E (420ms) + Q (900ms)
+            // Ineffa E (420ms) -> Aino E (780ms) + Q (950ms) -> Sucrose E (550ms) + Q (950ms)
             // -> Flins E (350ms) + 3NA + Mini-Q (850ms) + E (350ms) + 2NA + Mini-Q (850ms) + 2NA
             ResinTeam.FLINS -> {
                 // 1. Đổi sang Ineffa (roleIndex=1, mặc định Ô2): E (420ms)
                 switchToRole(1, "Sang Ineffa")
                 out += ResinAction("Ineffa E", BotButton.SKILL_E, 420L, slot = active, actorName = "Ineffa", shortToken = "E")
 
-                // 2. Đổi sang Aino (roleIndex=3, mặc định Ô4): E (420ms) + Q (900ms, Nộ 4 sao)
+                // 2. Đổi sang Aino (roleIndex=3, mặc định Ô4): E (780ms thoát hoạt ảnh & hút hạt) + Q (950ms, Nộ 4 sao)
                 switchToRole(3, "Sang Aino")
-                out += ResinAction("Aino E", BotButton.SKILL_E, 420L, slot = active, actorName = "Aino", shortToken = "E")
+                out += ResinAction(
+                    name = "Aino E",
+                    button = BotButton.SKILL_E,
+                    delayMs = FLINS_AINO_E_EXIT_DELAY_MS,
+                    slot = active,
+                    actorName = "Aino",
+                    shortToken = "E"
+                )
                 out += ResinAction(
                     name = "Aino Q",
                     button = BotButton.BURST_Q,
-                    delayMs = FOUR_STAR_BURST_LOCK_MS,
+                    delayMs = FLINS_FOUR_STAR_BURST_WAIT_MS,
                     type = ResinActionType.CHECK_BURST_Q,
-                    burstWaitMs = FOUR_STAR_BURST_LOCK_MS,
+                    burstWaitMs = FLINS_FOUR_STAR_BURST_WAIT_MS,
                     fallbackWaitMs = 260L,
                     slot = active,
                     actorName = "Aino",
@@ -722,15 +732,22 @@ object ResinDomainConfig {
                     isFourStarBurst = true
                 )
 
-                // 3. Đổi sang Sucrose (roleIndex=2, mặc định Ô3): E (420ms) + Q (900ms, Nộ 4 sao)
+                // 3. Đổi sang Sucrose (roleIndex=2, mặc định Ô3): E (550ms ổn định ping ~100ms) + Q (950ms, Nộ 4 sao)
                 switchToRole(2, "Sang Sucrose")
-                out += ResinAction("Sucrose E", BotButton.SKILL_E, 420L, slot = active, actorName = "Sucrose", shortToken = "E")
+                out += ResinAction(
+                    name = "Sucrose E",
+                    button = BotButton.SKILL_E,
+                    delayMs = FLINS_SUCROSE_E_EXIT_DELAY_MS,
+                    slot = active,
+                    actorName = "Sucrose",
+                    shortToken = "E"
+                )
                 out += ResinAction(
                     name = "Sucrose Q",
                     button = BotButton.BURST_Q,
-                    delayMs = FOUR_STAR_BURST_LOCK_MS,
+                    delayMs = FLINS_FOUR_STAR_BURST_WAIT_MS,
                     type = ResinActionType.CHECK_BURST_Q,
-                    burstWaitMs = FOUR_STAR_BURST_LOCK_MS,
+                    burstWaitMs = FLINS_FOUR_STAR_BURST_WAIT_MS,
                     fallbackWaitMs = 260L,
                     slot = active,
                     actorName = "Sucrose",
