@@ -3074,7 +3074,7 @@ class FloatingOverlayService : Service() {
             setPadding(0, UiTheme.dp(1, density), 0, UiTheme.dp(4, density))
         }
         val titleTv = TextView(this).apply {
-            text = "GenshinBot"
+            text = "GenshinBot v${BuildConfig.VERSION_NAME}"
             textSize = 12.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(UiTheme.TEXT_PRIMARY)

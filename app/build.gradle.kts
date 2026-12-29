@@ -3,6 +3,20 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val BASE_VERSION_CODE = 2
+val BASE_COMMIT_COUNT = 51
+
+val currentCommitCount: Int? = runCatching {
+    val process = ProcessBuilder("git", "rev-list", "--count", "HEAD")
+        .directory(rootProject.projectDir)
+        .redirectErrorStream(true)
+        .start()
+    val output = process.inputStream.bufferedReader().use { it.readText().trim() }
+    if (process.waitFor() == 0) output.toIntOrNull() else null
+}.getOrNull()
+
+val patch = currentCommitCount?.let { (it - BASE_COMMIT_COUNT).coerceAtLeast(0) } ?: 1
+
 val generatedAssetsDir = layout.buildDirectory.dir("generated/genshinAssets")
 
 val syncGenshinAssets = tasks.register<Sync>("syncGenshinAssets") {
@@ -21,8 +35,12 @@ android {
         applicationId = "com.genshin.bot"
         minSdk = 24
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = BASE_VERSION_CODE + patch
+        versionName = "1.1.$patch"
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     sourceSets {
@@ -63,6 +81,15 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+    }
+
+    applicationVariants.all {
+        val variantName = name
+        val vName = versionName
+        outputs.all {
+            (this as? com.android.build.gradle.internal.api.BaseVariantOutputImpl)?.outputFileName =
+                "GenshinBot-v$vName-$variantName.apk"
+        }
     }
 }
 
