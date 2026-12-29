@@ -41,7 +41,7 @@ data class BatteryReading(
 ) {
     fun shortLabel(): String {
         val tStr = String.format(Locale.US, "%.1f°C", temperatureCelsius)
-        val chargeTag = if (isCharging) " ⚡" else ""
+        val chargeTag = if (isCharging) " (Sạc)" else ""
         return "$tStr • ${batteryPercent}%$chargeTag"
     }
 

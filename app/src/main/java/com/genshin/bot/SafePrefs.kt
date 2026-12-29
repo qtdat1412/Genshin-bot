@@ -110,7 +110,10 @@ data class OverlayPrefsState(
     val humanizedInputEnabled: Boolean = true,
     val thermalBatteryConfig: ThermalBatteryConfig = ThermalBatteryConfig.DEFAULT,
     val resinBudgetConfig: ResinBudgetConfig = ResinBudgetConfig.DEFAULT,
-    val emergencyKeyConfig: EmergencyKeyConfig = EmergencyKeyConfig.DEFAULT
+    val emergencyKeyConfig: EmergencyKeyConfig = EmergencyKeyConfig.DEFAULT,
+    val menuX: Int = UNSET_MENU_COORD,
+    val menuY: Int = UNSET_MENU_COORD,
+    val menuScale: Float = DomainFarmConfig.DEFAULT_MENU_SCALE
 ) {
     companion object {
         const val MIN_PANEL_ALPHA = 25
@@ -118,6 +121,7 @@ data class OverlayPrefsState(
         const val DEFAULT_PANEL_ALPHA = 95
         const val MAX_AUTO_STOP_LOOPS = 10_000
         const val MAX_AUTO_STOP_MINUTES = 1_440
+        const val UNSET_MENU_COORD = Int.MIN_VALUE
     }
 }
 
@@ -137,6 +141,9 @@ object OverlayPrefsStore {
     const val KEY_RESIN_AVAILABLE = "resin_budget_available"
     const val KEY_VOL_DOWN_ENABLED = "vol_down_emergency_enabled"
     const val KEY_VOL_DOWN_ACTION = "vol_down_emergency_action"
+    const val KEY_MENU_X = "menu_x"
+    const val KEY_MENU_Y = "menu_y"
+    const val KEY_MENU_SCALE = "menu_scale"
 
     private val CUSTOM_ID_REGEX = Regex("^[a-z0-9]{1,12}$")
 
@@ -203,6 +210,12 @@ object OverlayPrefsStore {
             runCatching { EmergencyKeyAction.valueOf(volActionName) }.getOrDefault(EmergencyKeyAction.STOP)
         }
 
+        val menuX = SafePrefs.getIntSafe(prefs, KEY_MENU_X, OverlayPrefsState.UNSET_MENU_COORD)
+        val menuY = SafePrefs.getIntSafe(prefs, KEY_MENU_Y, OverlayPrefsState.UNSET_MENU_COORD)
+        val menuScale = DomainFarmConfig.clampMenuScale(
+            SafePrefs.getFloatSafe(prefs, KEY_MENU_SCALE, DomainFarmConfig.DEFAULT_MENU_SCALE)
+        )
+
         return OverlayPrefsState(
             panelAlpha = alpha,
             resinGuideDismissed = guideDismissed,
@@ -212,7 +225,10 @@ object OverlayPrefsStore {
             humanizedInputEnabled = humanizedEnabled,
             thermalBatteryConfig = thermalConfig,
             resinBudgetConfig = resinBudget,
-            emergencyKeyConfig = EmergencyKeyConfig(enabled = volEnabled, action = volAction)
+            emergencyKeyConfig = EmergencyKeyConfig(enabled = volEnabled, action = volAction),
+            menuX = menuX,
+            menuY = menuY,
+            menuScale = menuScale
         )
     }
 }

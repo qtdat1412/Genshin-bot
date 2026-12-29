@@ -332,7 +332,10 @@ object BotConfigBackup {
             appendLine("    \"bypassBurstColorCheck\": ${cleanDomain.bypassBurstColorCheck},")
             appendLine("    \"mavuikaSpinHoldMs\": ${cleanDomain.mavuikaSpinHoldMs},")
             appendLine("    \"mavuikaSlotMapping\": \"${cleanDomain.mavuikaSlotMapping.encode()}\",")
-            appendLine("    \"flinsSlotMapping\": \"${cleanDomain.flinsSlotMapping.encode()}\"")
+            appendLine("    \"flinsSlotMapping\": \"${cleanDomain.flinsSlotMapping.encode()}\",")
+            appendLine("    \"visionModeEnabled\": ${cleanDomain.visionModeEnabled},")
+            appendLine("    \"maxVisionRuns\": ${cleanDomain.maxVisionRuns},")
+            appendLine("    \"menuScale\": ${fmt(cleanDomain.menuScale)}")
             appendLine("  },")
             appendLine("  \"burstThresholds\": {")
             appendLine("    \"minColoredSat\": ${fmt(cleanThresholds.minColoredSat)},")
@@ -573,7 +576,10 @@ object BotConfigBackup {
                     bypassBurstColorCheck = (dfRaw["bypassBurstColorCheck"] as? Boolean) ?: def.bypassBurstColorCheck,
                     mavuikaSpinHoldMs = (dfRaw["mavuikaSpinHoldMs"] as? Number)?.toLong() ?: def.mavuikaSpinHoldMs,
                     mavuikaSlotMapping = TeamSlotMapping.decode(dfRaw["mavuikaSlotMapping"] as? String),
-                    flinsSlotMapping = TeamSlotMapping.decode(dfRaw["flinsSlotMapping"] as? String)
+                    flinsSlotMapping = TeamSlotMapping.decode(dfRaw["flinsSlotMapping"] as? String),
+                    visionModeEnabled = (dfRaw["visionModeEnabled"] as? Boolean) ?: def.visionModeEnabled,
+                    maxVisionRuns = (dfRaw["maxVisionRuns"] as? Number)?.toInt() ?: def.maxVisionRuns,
+                    menuScale = (dfRaw["menuScale"] as? Number)?.toFloat() ?: def.menuScale
                 ).sanitized()
             }
             else -> {

@@ -107,6 +107,7 @@ class BotAccessibilityService : AccessibilityService() {
         holdMs: Long = 800L,
         jitterPx: Int = 8,
         exactDuration: Boolean = false,
+        chunkMs: Long = HOLD_CHUNK_MS,
         shouldContinue: () -> Boolean = { true },
         onDone: ((GestureOutcome, Long) -> Unit)? = null
     ) {
@@ -130,11 +131,12 @@ class BotAccessibilityService : AccessibilityService() {
                 config = cfg
             )
         }
+        val safeChunkMs = chunkMs.coerceAtLeast(MIN_HOLD_CHUNK_MS)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && actualDuration > HOLD_CHUNK_MS) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && actualDuration > safeChunkMs) {
             val startElapsedMs = SystemClock.elapsedRealtime()
             val finish = guardedOutcome(actualDuration + GESTURE_WATCHDOG_MARGIN_MS, startElapsedMs, onDone)
-            dispatchChunkedHold(x, y, actualDuration, HOLD_CHUNK_MS, shouldContinue, finish)
+            dispatchChunkedHold(x, y, actualDuration, safeChunkMs, shouldContinue, finish)
             return
         }
 
@@ -150,11 +152,12 @@ class BotAccessibilityService : AccessibilityService() {
         dispatchSafe(gesture, actualDuration, onDone)
     }
 
-    /** Giữ lì liên tục đúng tâm nút Đánh (HOLD_ATTACK > 3s) qua continueStroke vi dịch chuyển 1.5px. */
+    /** Giữ lì tâm nút Đánh (HOLD_ATTACK) chia đoạn 400ms qua continueStroke để nhả tay dưới 0.5s khi hết trận. */
     fun holdAttackPercent(
         xPct: Float,
         yPct: Float,
         holdMs: Long,
+        chunkMs: Long = HOLD_ATTACK_CHUNK_MS,
         shouldContinue: () -> Boolean = { true },
         onDone: ((GestureOutcome, Long) -> Unit)? = null
     ) {
@@ -164,9 +167,114 @@ class BotAccessibilityService : AccessibilityService() {
             holdMs = holdMs,
             jitterPx = 0,
             exactDuration = true,
+            chunkMs = chunkMs,
             shouldContinue = shouldContinue,
             onDone = onDone
         )
+    }
+
+    /** Vuốt ngang thuần trên nửa phải màn hình (không nhiễu cong) để xoay camera về hướng Bắc. */
+    fun swipeCameraHorizontalPx(
+        swipePx: Int,
+        durationMs: Long = 210L,
+        onDone: ((GestureOutcome, Long) -> Unit)? = null
+    ) {
+        val (width, height) = ScreenMetrics.realSize(this)
+        val safeW = width.coerceAtLeast(320).toFloat()
+        val safeH = height.coerceAtLeast(320).toFloat()
+        val startX = (safeW * MinimapHeadingDetector.CAMERA_SWIPE_START_X_PCT).coerceIn(safeW * 0.45f, safeW * 0.90f)
+        val y = (safeH * MinimapHeadingDetector.CAMERA_SWIPE_Y_PCT).coerceIn(16f, safeH - 16f)
+        val endX = (startX + swipePx.toFloat()).coerceIn(safeW * 0.40f, safeW * 0.95f)
+        if (kotlin.math.abs(endX - startX) < 4f) {
+            onDone?.invoke(GestureOutcome.COMPLETED, 0L)
+            return
+        }
+        val path = Path().apply {
+            moveTo(startX, y)
+            lineTo(endX, y)
+        }
+        val safeDur = durationMs.coerceIn(90L, 600L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, safeDur)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        dispatchSafe(gesture, safeDur, onDone)
+    }
+
+    /**
+     * Đẩy Joystick thẳng lên nhưng chia Pha 2 thành từng đoạn [chunkMs] (mặc định 250ms) qua `continueStroke`
+     * để khi Đôi mắt phát hiện `INTERACT` ("Bắt đầu" / "Cổ Thụ") thì nhả ngón tay ra ngay lập tức.
+     */
+    fun pushJoystickUntilStopPercent(
+        centerXPct: Float,
+        centerYPct: Float,
+        apexYPct: Float,
+        maxHoldMs: Long,
+        chunkMs: Long = VISION_WALK_CHUNK_MS,
+        shouldContinue: () -> Boolean,
+        onDone: ((GestureOutcome, Long) -> Unit)? = null
+    ): JoystickPushPlan {
+        val (width, height) = ScreenMetrics.realSize(this)
+        val plan = JoystickGesturePlanner.buildPushPlan(
+            centerXPct = centerXPct,
+            centerYPct = centerYPct,
+            apexYPct = apexYPct,
+            screenWidth = width,
+            screenHeight = height,
+            holdDurationMs = maxHoldMs,
+            swipeDurationMs = JoystickGesturePlanner.DEFAULT_SWIPE_MS
+        )
+        val strokes = buildVerticalJoystickStrokes(plan)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return pushJoystickForwardPercent(
+                centerXPct = centerXPct,
+                centerYPct = centerYPct,
+                apexYPct = apexYPct,
+                holdMs = maxHoldMs,
+                shouldContinue = shouldContinue,
+                onDone = onDone
+            )
+        }
+        val swipePath = Path().apply {
+            moveTo(strokes.phase1StartX, strokes.phase1StartY)
+            lineTo(strokes.phase1EndX, strokes.phase1EndY)
+        }
+        val stroke1 = GestureDescription.StrokeDescription(swipePath, 0L, plan.swipeDurationMs, true)
+        val phase1Gesture = GestureDescription.Builder().addStroke(stroke1).build()
+        val startElapsedMs = SystemClock.elapsedRealtime()
+        val finish = guardedOutcome(
+            plan.swipeDurationMs + plan.totalHoldDurationMs + GESTURE_WATCHDOG_MARGIN_MS,
+            startElapsedMs,
+            onDone
+        )
+        val safeChunk = chunkMs.coerceAtLeast(MIN_HOLD_CHUNK_MS)
+        val dispatched = runCatching {
+            dispatchGesture(
+                phase1Gesture,
+                object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        continueHoldChunks(
+                            prevStroke = stroke1,
+                            x = strokes.phase2StartX,
+                            baseY = strokes.phase2StartY,
+                            atAltY = false,
+                            remainingMs = plan.totalHoldDurationMs,
+                            chunkMs = safeChunk,
+                            shouldContinue = shouldContinue,
+                            finish = finish
+                        )
+                    }
+
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        finish(GestureOutcome.CANCELLED)
+                    }
+                },
+                null
+            )
+        }.getOrDefault(false)
+
+        if (!dispatched) {
+            finish(GestureOutcome.DISPATCH_FAILED)
+        }
+        return plan
     }
 
     fun swipePercent(
@@ -606,7 +714,10 @@ class BotAccessibilityService : AccessibilityService() {
         private const val GESTURE_WATCHDOG_MARGIN_MS = 2_500L
         private const val RELEASE_RETRY_DELAY_MS = 90L
         private const val MAX_STROKE_MS = 60_000L
-        const val HOLD_CHUNK_MS = 1_200L
+        private const val MIN_HOLD_CHUNK_MS = 180L
+        const val HOLD_ATTACK_CHUNK_MS = 400L
+        const val VISION_WALK_CHUNK_MS = 250L
+        const val HOLD_CHUNK_MS = HOLD_ATTACK_CHUNK_MS
         const val HOLD_MICRO_SHIFT_PX = 1.5f
 
         fun computeMicroShiftY(baseY: Float): Float =

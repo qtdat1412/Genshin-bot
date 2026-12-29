@@ -92,4 +92,40 @@ object OverlayRuntimePolicy {
         val maxH = (safeH * 0.90f).toInt().coerceAtLeast(minOf(dp(240), safeH))
         return minOf(dp(470), maxW) to minOf(dp(360), maxH)
     }
+
+    fun clampMenuScale(rawScale: Float): Float = DomainFarmConfig.clampMenuScale(rawScale)
+
+    /**
+     * Tính kích thước panel theo tỷ lệ thu phóng 2 ngón tay [menuScale] (kẹp `0.65f..1.35f`)
+     * và luôn nằm gọn trong khung hiển thị an toàn (trừ tai thỏ / thanh điều hướng [insets]).
+     */
+    fun computeScaledPanelSize(
+        screenW: Int,
+        screenH: Int,
+        density: Float,
+        menuScale: Float,
+        insets: OverlaySafeInsets = OverlaySafeInsets()
+    ): Pair<Int, Int> {
+        val safeDensity = if (density.isFinite() && density > 0f) density else 1f
+        val scale = clampMenuScale(menuScale)
+        val safeW = screenW.coerceAtLeast(1)
+        val safeH = screenH.coerceAtLeast(1)
+        val usableW = (safeW - insets.left.coerceAtLeast(0) - insets.right.coerceAtLeast(0)).coerceAtLeast(1)
+        val usableH = (safeH - insets.top.coerceAtLeast(0) - insets.bottom.coerceAtLeast(0)).coerceAtLeast(1)
+        val (baseW, baseH) = computePanelSize(safeW, safeH, safeDensity)
+        val maxW = minOf((safeW * 0.96f).toInt().coerceAtLeast(1), usableW)
+        val maxH = minOf((safeH * 0.94f).toInt().coerceAtLeast(1), usableH)
+        val minW = minOf((240f * safeDensity * DomainFarmConfig.MIN_MENU_SCALE).toInt().coerceAtLeast(1), maxW)
+        val minH = minOf((190f * safeDensity * DomainFarmConfig.MIN_MENU_SCALE).toInt().coerceAtLeast(1), maxH)
+        val scaledW = (baseW * scale).toInt().coerceIn(minW, maxW)
+        val scaledH = (baseH * scale).toInt().coerceIn(minH, maxH)
+        return scaledW to scaledH
+    }
+
+    /** Tách xung đột cử chỉ: khóa kéo 1 ngón khi đang thu phóng 2 ngón hoặc còn >= 2 ngón trên màn hình. */
+    fun canDragSingleFinger(
+        pointerCount: Int,
+        isScaleInProgress: Boolean,
+        multiTouchLocked: Boolean
+    ): Boolean = pointerCount == 1 && !isScaleInProgress && !multiTouchLocked
 }

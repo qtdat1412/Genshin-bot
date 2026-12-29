@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.drawable.Icon
 import android.hardware.display.DisplayManager
@@ -283,6 +284,71 @@ class ScreenCaptureService : Service() {
             }
             runCatching {
                 PixelColorSampler.measureBurst(img, qBtnX, qBtnY, sampleRadiusPx = SAMPLE_RADIUS_PX)
+            }.getOrNull()
+        }
+    }
+
+    fun hasActiveProjection(): Boolean = mediaProjection != null
+
+    /**
+     * Cắt trực tiếp vùng ROI nhỏ từ [latestImage] dưới [frameLock] (không cấp phát Bitmap toàn màn hình).
+     * Người gọi bắt buộc gọi `bitmap.recycle()` sau khi xử lý xong.
+     */
+    fun cropRoiBitmap(
+        leftPct: Float,
+        topPct: Float,
+        rightPct: Float,
+        bottomPct: Float
+    ): Bitmap? {
+        if (mediaProjection == null) return null
+        val (w, h) = ScreenMetrics.realSize(this)
+        if (w > 1 && h > 1 && (w != screenWidth || h != screenHeight)) {
+            mainHandler.post {
+                if (mediaProjection != null && (w != screenWidth || h != screenHeight)) {
+                    resizeCaptureSafely(w, h)
+                }
+            }
+            return null
+        }
+        return synchronized(frameLock) {
+            val img = latestImage ?: return@synchronized null
+            if (latestFrameAtMs > 0L && (SystemClock.elapsedRealtime() - latestFrameAtMs) > MAX_FRAME_AGE_MS) {
+                return@synchronized null
+            }
+            runCatching {
+                val plane = img.planes.firstOrNull() ?: return@runCatching null
+                val buffer = plane.buffer ?: return@runCatching null
+                val pixelStride = plane.pixelStride
+                val rowStride = plane.rowStride
+                val imgW = img.width
+                val imgH = img.height
+                if (imgW <= 2 || imgH <= 2 || pixelStride < 4 || rowStride < imgW * pixelStride) {
+                    return@runCatching null
+                }
+                val l = (imgW * leftPct.coerceIn(0f, 1f)).toInt().coerceIn(0, imgW - 2)
+                val t = (imgH * topPct.coerceIn(0f, 1f)).toInt().coerceIn(0, imgH - 2)
+                val r = (imgW * rightPct.coerceIn(0f, 1f)).toInt().coerceIn(l + 1, imgW)
+                val b = (imgH * bottomPct.coerceIn(0f, 1f)).toInt().coerceIn(t + 1, imgH)
+                val cropW = (r - l).coerceAtLeast(1)
+                val cropH = (b - t).coerceAtLeast(1)
+                val limit = buffer.limit()
+                val pixels = IntArray(cropW * cropH)
+                var dstIdx = 0
+                for (y in t until b) {
+                    var offset = y * rowStride + l * pixelStride
+                    for (x in 0 until cropW) {
+                        if (offset >= 0 && offset + 3 < limit) {
+                            val red = buffer.get(offset).toInt() and 0xFF
+                            val green = buffer.get(offset + 1).toInt() and 0xFF
+                            val blue = buffer.get(offset + 2).toInt() and 0xFF
+                            val alpha = buffer.get(offset + 3).toInt() and 0xFF
+                            pixels[dstIdx] = (alpha shl 24) or (red shl 16) or (green shl 8) or blue
+                        }
+                        dstIdx++
+                        offset += pixelStride
+                    }
+                }
+                Bitmap.createBitmap(pixels, cropW, cropH, Bitmap.Config.ARGB_8888)
             }.getOrNull()
         }
     }

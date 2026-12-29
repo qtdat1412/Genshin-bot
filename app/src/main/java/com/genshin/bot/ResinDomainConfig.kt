@@ -18,16 +18,25 @@ enum class ResinActionType {
     DASH
 }
 
-/** Chế độ nhận thưởng cuối trận tại Cây Cổ Thụ (Hoa Địa Mạch Bí cảnh). */
+/** Chế độ nhận thưởng cuối trận tại Cổ Thụ Hóa Thạch (Petrified Tree) trong Bí Cảnh. */
 enum class DomainClaimMode(val code: String, val label: String, val shortLabel: String) {
-    MANUAL("MANUAL", "Thủ công (không tự mở Cây)", "Thủ công"),
-    CONDENSED_40("CONDENSED_40", "Nhựa Cô Đặc (40)", "Cô Đặc (40)"),
-    ORIGINAL_20("ORIGINAL_20", "Nhựa Nguyên Chất (20)", "Thường (20)");
+    MANUAL("MANUAL", "Thủ công (không tự xả nhựa)", "Thủ công"),
+    ORIGINAL("ORIGINAL", "Nhựa Nguyên Chất", "Nguyên Chất"),
+    CONDENSED("CONDENSED", "Nhựa Cô Đặc", "Cô Đặc"),
+    FRAGILE("FRAGILE", "Nhựa Dễ Vỡ", "Dễ Vỡ"),
+    TRANSIENT("TRANSIENT", "Nhựa Khoảnh Khắc", "Khoảnh Khắc");
 
     companion object {
+        val CONDENSED_40: DomainClaimMode get() = CONDENSED
+        val ORIGINAL_20: DomainClaimMode get() = ORIGINAL
+
         fun fromCode(raw: String?): DomainClaimMode {
             val clean = raw?.trim() ?: return MANUAL
-            return DomainClaimMode.entries.firstOrNull { it.code.equals(clean, ignoreCase = true) } ?: MANUAL
+            return when {
+                clean.equals("CONDENSED_40", ignoreCase = true) -> CONDENSED
+                clean.equals("ORIGINAL_20", ignoreCase = true) -> ORIGINAL
+                else -> DomainClaimMode.entries.firstOrNull { it.code.equals(clean, ignoreCase = true) } ?: MANUAL
+            }
         }
     }
 }
@@ -140,7 +149,7 @@ data class TeamSlotMapping(
     }
 }
 
-/** Cấu hình thực chiến cho Bí cảnh (tự tắt Địa Mạch, di chuyển chìa, tự xả Nhựa Cô Đặc, ánh xạ ô 1-4, bỏ qua soi Q). */
+/** Cấu hình thực chiến cho Bí cảnh (tự tắt Địa Mạch, di chuyển chìa, tự xả 4 loại nhựa, Đôi mắt Full Auto, ánh xạ ô 1-4). */
 data class DomainFarmConfig(
     val autoDismissLeyLineDisorder: Boolean = true,
     val doorWalkToKeyMs: Long = ResinDomainConfig.DOOR_TO_KEY_MS,
@@ -154,7 +163,10 @@ data class DomainFarmConfig(
     val flinsSlotMapping: TeamSlotMapping = TeamSlotMapping.DEFAULT,
     val rewardAnimWaitMs: Long = ResinDomainConfig.REWARD_ANIM_WAIT_MS,
     val runFromGateOnStart: Boolean = true,
-    val comboOnlyInPlace: Boolean = false
+    val comboOnlyInPlace: Boolean = false,
+    val visionModeEnabled: Boolean = false,
+    val maxVisionRuns: Int = DEFAULT_MAX_VISION_RUNS,
+    val menuScale: Float = DEFAULT_MENU_SCALE
 ) {
     val gateRunDurationMs: Long get() = doorWalkToKeyMs
     val retryRunDurationMs: Long get() = retryWalkToKeyMs
@@ -172,7 +184,10 @@ data class DomainFarmConfig(
         flinsSlotMapping = flinsSlotMapping.sanitized(),
         rewardAnimWaitMs = rewardAnimWaitMs.coerceIn(MIN_REWARD_WAIT_MS, MAX_REWARD_WAIT_MS),
         runFromGateOnStart = runFromGateOnStart,
-        comboOnlyInPlace = comboOnlyInPlace
+        comboOnlyInPlace = comboOnlyInPlace,
+        visionModeEnabled = visionModeEnabled,
+        maxVisionRuns = maxVisionRuns.coerceIn(MIN_VISION_RUNS, MAX_VISION_RUNS),
+        menuScale = clampMenuScale(menuScale)
     )
 
     /** Khi người dùng chưa học bất kỳ mẫu màu Q nào, mặc định BẬT bỏ qua soi màu Q để không làm gãy combo. */
@@ -199,7 +214,16 @@ data class DomainFarmConfig(
         const val MAX_SPIN_HOLD_MS = 9_000L
         const val MIN_REWARD_WAIT_MS = 800L
         const val MAX_REWARD_WAIT_MS = 8_000L
+        const val MIN_VISION_RUNS = 1
+        const val MAX_VISION_RUNS = 99
+        const val DEFAULT_MAX_VISION_RUNS = 5
+        const val MIN_MENU_SCALE = 0.65f
+        const val MAX_MENU_SCALE = 1.35f
+        const val DEFAULT_MENU_SCALE = 1.0f
         val DEFAULT = DomainFarmConfig()
+
+        fun clampMenuScale(raw: Float): Float =
+            if (raw.isFinite()) raw.coerceIn(MIN_MENU_SCALE, MAX_MENU_SCALE) else DEFAULT_MENU_SCALE
     }
 }
 
@@ -218,6 +242,9 @@ object DomainFarmStore {
     const val KEY_REWARD_ANIM_WAIT_MS = "reward_anim_wait_ms_v2"
     const val KEY_RUN_FROM_GATE = "run_from_gate_on_start"
     const val KEY_COMBO_ONLY_IN_PLACE = "combo_only_in_place"
+    const val KEY_VISION_MODE_ENABLED = "vision_mode_enabled"
+    const val KEY_MAX_VISION_RUNS = "max_vision_runs"
+    const val KEY_MENU_SCALE = "menu_scale"
 
     fun loadFrom(prefs: SharedPreferences): DomainFarmConfig {
         val d = DomainFarmConfig.DEFAULT
@@ -234,6 +261,9 @@ object DomainFarmStore {
         val rewardWaitMs = SafePrefs.getIntSafe(prefs, KEY_REWARD_ANIM_WAIT_MS, d.rewardAnimWaitMs.toInt()).toLong()
         val runFromGate = SafePrefs.getBooleanSafe(prefs, KEY_RUN_FROM_GATE, d.runFromGateOnStart)
         val comboOnly = SafePrefs.getBooleanSafe(prefs, KEY_COMBO_ONLY_IN_PLACE, d.comboOnlyInPlace)
+        val visionEnabled = SafePrefs.getBooleanSafe(prefs, KEY_VISION_MODE_ENABLED, d.visionModeEnabled)
+        val maxVisionRuns = SafePrefs.getIntSafe(prefs, KEY_MAX_VISION_RUNS, d.maxVisionRuns)
+        val menuScale = SafePrefs.getFloatSafe(prefs, KEY_MENU_SCALE, d.menuScale)
         return DomainFarmConfig(
             autoDismissLeyLineDisorder = autoDismiss,
             doorWalkToKeyMs = doorMs,
@@ -247,7 +277,10 @@ object DomainFarmStore {
             flinsSlotMapping = flinsSlots,
             rewardAnimWaitMs = rewardWaitMs,
             runFromGateOnStart = runFromGate,
-            comboOnlyInPlace = comboOnly
+            comboOnlyInPlace = comboOnly,
+            visionModeEnabled = visionEnabled,
+            maxVisionRuns = maxVisionRuns,
+            menuScale = menuScale
         ).sanitized()
     }
 
@@ -273,6 +306,9 @@ object DomainFarmStore {
                 .putInt(KEY_REWARD_ANIM_WAIT_MS, c.rewardAnimWaitMs.toInt())
                 .putBoolean(KEY_RUN_FROM_GATE, c.runFromGateOnStart)
                 .putBoolean(KEY_COMBO_ONLY_IN_PLACE, c.comboOnlyInPlace)
+                .putBoolean(KEY_VISION_MODE_ENABLED, c.visionModeEnabled)
+                .putInt(KEY_MAX_VISION_RUNS, c.maxVisionRuns)
+                .putFloat(KEY_MENU_SCALE, c.menuScale)
                 .apply()
         }
     }
@@ -351,9 +387,11 @@ object DomainClaimPlanner {
     ): List<DomainClaimStep> {
         val clean = config.sanitized()
         val resinBtn = when (clean.claimMode) {
-            DomainClaimMode.MANUAL -> return emptyList()
-            DomainClaimMode.CONDENSED_40 -> DomainExtraButton.CONDENSED_RESIN
-            DomainClaimMode.ORIGINAL_20 -> DomainExtraButton.ORIGINAL_RESIN
+            DomainClaimMode.MANUAL,
+            DomainClaimMode.FRAGILE,
+            DomainClaimMode.TRANSIENT -> return emptyList()
+            DomainClaimMode.CONDENSED -> DomainExtraButton.CONDENSED_RESIN
+            DomainClaimMode.ORIGINAL -> DomainExtraButton.ORIGINAL_RESIN
         }
         val list = ArrayList<DomainClaimStep>(4)
         list += DomainClaimStep.WalkToTree(

@@ -1,5 +1,14 @@
 package com.genshin.bot
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.coroutineContext
+
 enum class GestureOutcome {
     COMPLETED,
     CANCELLED,
@@ -173,6 +182,24 @@ class ComboExecutionEngine(
     var pausedByAccessibilityLoss: Boolean = false
         private set
 
+    @Volatile
+    var domainCleared: Boolean = false
+        private set
+
+    @Volatile
+    var lastClearedBannerText: String? = null
+        private set
+
+    fun resetDomainCleared() {
+        domainCleared = false
+        lastClearedBannerText = null
+    }
+
+    fun markDomainCleared(detectedText: String) {
+        lastClearedBannerText = detectedText
+        domainCleared = true
+    }
+
     fun startCombo(team: ResinTeam, nowMs: Long): Int {
         return startPlan(ResinDomainConfig.presetPlan(team), nowMs, presetTeam = team)
     }
@@ -188,6 +215,7 @@ class ComboExecutionEngine(
         currentStepIndex = 0
         activeSlot = safeStartSlot
         pausedByAccessibilityLoss = false
+        resetDomainCleared()
         frameDropGuard.reset()
         runToken++
         session.start(nowMs, "Bí cảnh (${plan.displayName})")
@@ -428,6 +456,7 @@ class ComboExecutionEngine(
         currentStepIndex = 0
         activeSlot = 1
         pausedByAccessibilityLoss = false
+        resetDomainCleared()
         frameDropGuard.reset()
         session.stop(nowMs, reason)
     }
@@ -501,5 +530,410 @@ class ComboExecutionEngine(
                 "[Slot $fromSlot->$toSlot | $uiTag] $charName: $chain"
             }
         }
+    }
+}
+
+/** Giao diện trừu tượng hóa OCR + Minimap và cử chỉ để luồng Full Auto chạy thật trên Android & kiểm thử JUnit thuần. */
+interface VisionPerceptionGateway {
+    fun isMediaProjectionReady(): Boolean
+    fun screenWidthPx(): Int
+    suspend fun scanTopBanner(): List<VisionTextBox>
+    suspend fun scanLeftObjective(): List<VisionTextBox>
+    suspend fun scanInteract(): List<VisionTextBox>
+    suspend fun scanResinPopup(): VisionRoiScanResult?
+    suspend fun scanRetry(): List<VisionTextBox>
+    suspend fun detectMinimapHeadingOffsetDeg(): Float?
+}
+
+interface VisionActionGateway {
+    fun isAccessibilityReady(): Boolean
+    suspend fun collapseOverlayIfExpanded(): Boolean
+    suspend fun tapPercent(xPct: Float, yPct: Float)
+    suspend fun tapButton(button: BotButton)
+    suspend fun tapExtraButton(button: DomainExtraButton)
+    suspend fun tapDash()
+    /** Giữ nút (với ATTACK chia từng đoạn 400ms kiểm tra [shouldContinue] để nhả ngay dưới 0.5s). */
+    suspend fun holdButton(button: BotButton, holdMs: Long, chunkMs: Long, shouldContinue: () -> Boolean)
+    /** Đẩy Joystick thẳng lên cho tới khi [shouldContinue] trả false hoặc hết [maxHoldMs]. */
+    suspend fun pushJoystickUntil(maxHoldMs: Long, shouldContinue: () -> Boolean)
+    suspend fun swipeCameraHorizontalPx(swipePx: Int)
+    fun inspectBurstReady(slot: Int): Boolean?
+    fun onLog(message: String)
+    fun onRunClaimed(completedRuns: Int)
+}
+
+enum class VisionStopOutcome {
+    COMPLETED_MAX_RUNS,
+    STOPPED_AT_TREE_MANUAL,
+    STOPPED_RESIN_EXHAUSTED,
+    STOPPED_NO_MEDIA_PROJECTION,
+    STOPPED_NO_ACCESSIBILITY,
+    STOPPED_TREE_NOT_FOUND,
+    STOPPED_RETRY_NOT_FOUND,
+    STOPPED_COMBAT_TIMEOUT,
+    STOPPED_SESSION_LIMIT,
+    CANCELLED
+}
+
+data class VisionSessionReport(
+    val outcome: VisionStopOutcome,
+    val completedRuns: Int,
+    val lastDetectedText: String? = null
+)
+
+/**
+ * Điều phối viên Full Auto bằng "Đôi Mắt" (ML Kit OCR + HSV Minimap):
+ * 1) Mở ải (tắt Địa Mạch -> chạy thẳng & quét INTERACT mỗi 250ms -> thấy "bat dau"/"khoi dong" thả tay bấm T.Tác -> chờ 700ms).
+ * 2) Đánh combo song song `VisionWatcher` độc lập quét `TOP_BANNER` + `LEFT_OBJECTIVE` mỗi 250ms; thấy hoàn thành ->
+ *    đặt `domainCleared = true`, ghi Mini-log và gọi `comboJob.cancel()` ngay lập tức (ngắt `HOLD_ATTACK` 400ms dưới 0.5s).
+ * 3) Chờ 400ms -> xoay hướng Bắc tối đa 4 lần về ±12° -> chạy thẳng & quét INTERACT mỗi 250ms (timeout 4800ms) mở Cổ Thụ.
+ * 4) Chờ 700ms -> quét `RESIN_POPUP` xả đúng loại nhựa (chặn cứng Nguyên Thạch, hỗ trợ nút Xác nhận phụ) -> chờ 2200ms ->
+ *    quét `RETRY` tối đa 6000ms bấm Tiếp tục -> chờ 5500ms hồi sinh -> lặp quãng chạy ngắn tới `maxVisionRuns`.
+ */
+class VisionDomainCoordinator(
+    private val comboEngine: ComboExecutionEngine,
+    private val vision: VisionPerceptionGateway,
+    private val actions: VisionActionGateway,
+    private val pollIntervalMs: Long = POLL_INTERVAL_MS
+) {
+    suspend fun runFullAuto(
+        plan: ResinPlan,
+        config: DomainFarmConfig,
+        nowMsProvider: () -> Long = { System.currentTimeMillis() }
+    ): VisionSessionReport {
+        val cfg = config.sanitized()
+        if (!vision.isMediaProjectionReady()) {
+            actions.onLog("Cảnh báo: Chưa cấp quyền MediaProjection (Đôi mắt) — dừng an toàn")
+            return VisionSessionReport(VisionStopOutcome.STOPPED_NO_MEDIA_PROJECTION, 0)
+        }
+        if (!actions.isAccessibilityReady()) {
+            actions.onLog("Cảnh báo: Chưa bật Trợ năng — dừng an toàn")
+            return VisionSessionReport(VisionStopOutcome.STOPPED_NO_ACCESSIBILITY, 0)
+        }
+
+        if (actions.collapseOverlayIfExpanded()) {
+            delay(ResinDomainConfig.PANEL_COLLAPSE_SETTLE_MS)
+        }
+
+        val targetRuns = cfg.maxVisionRuns.coerceIn(DomainFarmConfig.MIN_VISION_RUNS, DomainFarmConfig.MAX_VISION_RUNS)
+        var completedRuns = 0
+
+        for (runNumber in 1..targetRuns) {
+            if (!coroutineContext.isActive) {
+                return VisionSessionReport(VisionStopOutcome.CANCELLED, completedRuns)
+            }
+            comboEngine.resetDomainCleared()
+
+            // 1) Mở ải
+            if (!cfg.comboOnlyInPlace) {
+                if (runNumber == 1 && cfg.autoDismissLeyLineDisorder) {
+                    val taps = DomainMacroSteps.buildLeyLineDismissSteps()
+                    taps.forEachIndexed { idx, tap ->
+                        actions.onLog("Tắt Địa Mạch #${idx + 1}")
+                        actions.tapPercent(tap.xPct, tap.yPct)
+                        delay(tap.delayMs)
+                    }
+                }
+                val walkMaxMs = if (runNumber == 1 && cfg.runFromGateOnStart) {
+                    KEY_FIRST_WALK_TIMEOUT_MS
+                } else {
+                    KEY_SHORT_RETRY_WALK_TIMEOUT_MS
+                }
+                val keyMatched = walkForwardUntilInteract(
+                    maxWalkMs = walkMaxMs,
+                    matcher = { boxes -> VisionTextMatcher.matchesInteractKey(boxes) }
+                )
+                if (keyMatched != null) {
+                    actions.onLog("Thấy chìa \"$keyMatched\" — mở ải")
+                } else {
+                    actions.onLog("Tới vị trí chìa — bấm T.Tác mở ải")
+                }
+                actions.tapButton(BotButton.INTERACT)
+                delay(KEY_POST_INTERACT_WAIT_MS)
+            }
+
+            // 2) Đánh combo song song VisionWatcher tự ngắt tức thì
+            val clearedText = runCombatWithParallelWatcher(plan, cfg)
+            if (clearedText == null) {
+                actions.onLog("Quá thời gian đánh bí cảnh — dừng an toàn")
+                return VisionSessionReport(VisionStopOutcome.STOPPED_COMBAT_TIMEOUT, completedRuns)
+            }
+
+            // 3) Xoay hướng Bắc & chạy về Cổ Thụ
+            delay(PRE_COMPASS_WAIT_MS)
+            alignCameraToNorth()
+
+            val treeMatched = walkForwardUntilInteract(
+                maxWalkMs = TREE_WALK_TIMEOUT_MS,
+                matcher = { boxes -> VisionTextMatcher.matchesInteractTree(boxes) }
+            )
+            if (treeMatched == null) {
+                actions.onLog("Không thấy Cổ Thụ sau ${TREE_WALK_TIMEOUT_MS}ms — dừng an toàn")
+                return VisionSessionReport(VisionStopOutcome.STOPPED_TREE_NOT_FOUND, completedRuns, clearedText)
+            }
+            actions.onLog("Mở Cổ Thụ (\"$treeMatched\")")
+            actions.tapButton(BotButton.INTERACT)
+
+            // 4) Xả đúng loại nhựa & đánh tiếp
+            delay(POPUP_OPEN_WAIT_MS)
+            val popupScan = vision.scanResinPopup()
+            if (cfg.claimMode == DomainClaimMode.MANUAL) {
+                actions.onLog("Đã mở bảng Cổ Thụ (Thủ công) — dừng chờ người chơi")
+                return VisionSessionReport(VisionStopOutcome.STOPPED_AT_TREE_MANUAL, completedRuns, treeMatched)
+            }
+
+            val selection = if (popupScan != null) {
+                VisionTextMatcher.selectSafeResinUsePoint(
+                    mode = cfg.claimMode,
+                    boxes = popupScan.boxes,
+                    roiWidthPx = popupScan.bitmapWidth,
+                    roiHeightPx = popupScan.bitmapHeight,
+                    popupRoi = popupScan.roi
+                )
+            } else null
+
+            if (selection == null) {
+                actions.onLog("Đã hết ${cfg.claimMode.label} — dừng an toàn")
+                return VisionSessionReport(VisionStopOutcome.STOPPED_RESIN_EXHAUSTED, completedRuns)
+            }
+
+            actions.onLog("Xả ${cfg.claimMode.shortLabel} (${selection.matchedLabel})")
+            actions.tapPercent(selection.xPct, selection.yPct)
+
+            // Xử lý hộp thoại Xác nhận phụ nếu có (VD: Nhựa Dễ Vỡ / Nhựa Khoảnh Khắc)
+            delay(CONFIRM_CHECK_DELAY_MS)
+            val confirmScan = vision.scanResinPopup()
+            if (confirmScan != null) {
+                val confirmPt = VisionTextMatcher.findSafeConfirmPoint(
+                    boxes = confirmScan.boxes,
+                    roiWidthPx = confirmScan.bitmapWidth,
+                    roiHeightPx = confirmScan.bitmapHeight,
+                    popupRoi = confirmScan.roi
+                )
+                if (confirmPt != null) {
+                    actions.onLog("Xác nhận dùng ${cfg.claimMode.shortLabel}")
+                    actions.tapPercent(confirmPt.first, confirmPt.second)
+                }
+            }
+
+            completedRuns++
+            actions.onRunClaimed(completedRuns)
+
+            delay(POST_CLAIM_REWARD_WAIT_MS)
+
+            val autoStopReason = comboEngine.session.checkAutoStop(nowMsProvider())
+            if (autoStopReason != null) {
+                actions.onLog(autoStopReason)
+                return VisionSessionReport(VisionStopOutcome.STOPPED_SESSION_LIMIT, completedRuns, selection.matchedLabel)
+            }
+            if (completedRuns >= targetRuns) {
+                actions.onLog("Hoàn thành $completedRuns/$targetRuns lượt Full Auto")
+                return VisionSessionReport(VisionStopOutcome.COMPLETED_MAX_RUNS, completedRuns, selection.matchedLabel)
+            }
+
+            val retryText = waitForRetryButton(RETRY_SCAN_TIMEOUT_MS)
+            if (retryText == null) {
+                actions.onLog("Không thấy nút Tiếp tục sau ${RETRY_SCAN_TIMEOUT_MS}ms — dừng an toàn")
+                return VisionSessionReport(VisionStopOutcome.STOPPED_RETRY_NOT_FOUND, completedRuns)
+            }
+            actions.onLog("Đánh tiếp lượt #${completedRuns + 1} (\"$retryText\")")
+            actions.tapExtraButton(DomainExtraButton.CONTINUE_CHALLENGE)
+            delay(RESPAWN_RELOAD_WAIT_MS)
+        }
+
+        return VisionSessionReport(VisionStopOutcome.COMPLETED_MAX_RUNS, completedRuns)
+    }
+
+    /**
+     * Chạy song song `VisionWatcher` (quét `TOP_BANNER` + `LEFT_OBJECTIVE` mỗi 250ms) và `comboJob`.
+     * Ngay khi phát hiện hoàn thành trận -> `domainCleared = true`, ghi Mini-log, `comboJob.cancel()` tức thì.
+     */
+    suspend fun runCombatWithParallelWatcher(
+        plan: ResinPlan,
+        cfg: DomainFarmConfig
+    ): String? = coroutineScope {
+        comboEngine.resetDomainCleared()
+        val lockedSteps = ResinDomainConfig.enforceAnimationLocks(
+            ResinDomainConfig.withSlots(plan.steps, startActive = plan.startActiveSlot.coerceIn(1, 4))
+        )
+
+        val comboJob: Job = launch {
+            var activeSlot = plan.startActiveSlot.coerceIn(1, 4)
+            var rotations = 0
+            while (isActive && !comboEngine.domainCleared && rotations < MAX_VISION_COMBAT_ROTATIONS) {
+                comboEngine.session.recordLoop()
+                for (raw in lockedSteps) {
+                    if (!isActive || comboEngine.domainCleared) break
+                    var actionToRun = raw
+                    if (MobilePartySlotMapper.isSwitchButton(raw.button) && raw.slot in 1..4) {
+                        val mappedBtn = MobilePartySlotMapper.slotButtonFor(activeSlot, raw.slot) ?: continue
+                        actionToRun = if (mappedBtn == raw.button) raw else raw.copy(button = mappedBtn)
+                    } else if (raw.slot != activeSlot) {
+                        actionToRun = raw.copy(slot = activeSlot)
+                    }
+
+                    executeSingleComboAction(actionToRun, cfg) {
+                        isActive && !comboEngine.domainCleared
+                    }
+                    if (!isActive || comboEngine.domainCleared) break
+
+                    if (MobilePartySlotMapper.isSwitchButton(actionToRun.button)) {
+                        activeSlot = MobilePartySlotMapper.nextActiveSlot(activeSlot, actionToRun.button)
+                    }
+                }
+                rotations++
+                if (isActive && !comboEngine.domainCleared) {
+                    delay(ResinDomainConfig.LOOP_COOLDOWN_MS)
+                }
+            }
+        }
+
+        val watcherJob: Job = launch {
+            while (isActive && comboJob.isActive && !comboEngine.domainCleared) {
+                val topBoxes = vision.scanTopBanner()
+                val topHit = VisionTextMatcher.findDomainClearedText(topBoxes, emptyList())
+                val matched = topHit ?: VisionTextMatcher.findDomainClearedText(emptyList(), vision.scanLeftObjective())
+                if (matched != null) {
+                    comboEngine.markDomainCleared(matched)
+                    actions.onLog("Hết trận: \"$matched\" — ngắt combo")
+                    comboJob.cancel()
+                    break
+                }
+                delay(pollIntervalMs)
+            }
+        }
+
+        try {
+            comboJob.join()
+        } catch (_: CancellationException) {
+            if (!isActive) throw CancellationException()
+        } finally {
+            watcherJob.cancel()
+        }
+        comboEngine.lastClearedBannerText
+    }
+
+    private suspend fun executeSingleComboAction(
+        step: ResinAction,
+        cfg: DomainFarmConfig,
+        shouldContinue: () -> Boolean
+    ) {
+        if (!shouldContinue()) return
+        when (step.type) {
+            ResinActionType.WAIT -> {
+                delay(step.delayMs.coerceAtLeast(50L))
+            }
+            ResinActionType.DASH -> {
+                actions.tapDash()
+                if (shouldContinue()) delay(step.delayMs.coerceAtLeast(80L))
+            }
+            ResinActionType.HOLD -> {
+                val holdMs = step.holdMs.coerceAtLeast(200L)
+                val chunkMs = if (step.button == BotButton.ATTACK) {
+                    BotAccessibilityService.HOLD_ATTACK_CHUNK_MS
+                } else {
+                    BotAccessibilityService.HOLD_CHUNK_MS
+                }
+                actions.holdButton(step.button, holdMs, chunkMs, shouldContinue)
+                if (shouldContinue()) delay(step.delayMs.coerceAtLeast(80L))
+            }
+            ResinActionType.CHECK_BURST_Q -> {
+                if (cfg.bypassBurstColorCheck) {
+                    actions.tapButton(step.button)
+                    if (shouldContinue()) delay(step.burstWaitMs.coerceAtLeast(200L))
+                } else {
+                    val ready = actions.inspectBurstReady(step.slot)
+                    if (ready == null || ready) {
+                        actions.tapButton(step.button)
+                        if (shouldContinue()) delay(step.burstWaitMs.coerceAtLeast(200L))
+                    } else {
+                        actions.tapButton(step.fallbackButton)
+                        if (shouldContinue()) delay(step.fallbackWaitMs.coerceAtLeast(120L))
+                    }
+                }
+            }
+            ResinActionType.TAP -> {
+                actions.tapButton(step.button)
+                if (shouldContinue()) delay(step.delayMs.coerceAtLeast(80L))
+            }
+        }
+    }
+
+    private suspend fun alignCameraToNorth() {
+        for (attempt in 1..MAX_NORTH_ALIGN_ATTEMPTS) {
+            if (!coroutineContext.isActive) return
+            val offsetDeg = vision.detectMinimapHeadingOffsetDeg() ?: return
+            if (MinimapHeadingDetector.isAlignedNorth(offsetDeg)) {
+                actions.onLog("Camera hướng Bắc (${"%.1f".format(offsetDeg)}°)")
+                return
+            }
+            val swipePx = MinimapHeadingDetector.computeCameraSwipePx(offsetDeg, vision.screenWidthPx())
+            if (swipePx == 0) return
+            actions.onLog("Chỉnh hướng Bắc #$attempt (${"%.1f".format(offsetDeg)}° -> ${swipePx}px)")
+            actions.swipeCameraHorizontalPx(swipePx)
+            delay(CAMERA_SETTLE_MS)
+        }
+    }
+
+    private suspend fun walkForwardUntilInteract(
+        maxWalkMs: Long,
+        matcher: (List<VisionTextBox>) -> String?
+    ): String? = coroutineScope {
+        matcher(vision.scanInteract())?.let { return@coroutineScope it }
+
+        val stopWalking = AtomicBoolean(false)
+        var detected: String? = null
+
+        val walkJob = launch {
+            actions.pushJoystickUntil(maxWalkMs) {
+                isActive && !stopWalking.get()
+            }
+        }
+
+        var elapsedMs = 0L
+        while (isActive && walkJob.isActive && !stopWalking.get()) {
+            delay(pollIntervalMs)
+            elapsedMs += pollIntervalMs
+            val hit = matcher(vision.scanInteract())
+            if (hit != null) {
+                detected = hit
+                stopWalking.set(true)
+                break
+            }
+            if (elapsedMs >= maxWalkMs) {
+                stopWalking.set(true)
+                break
+            }
+        }
+        walkJob.join()
+        detected
+    }
+
+    private suspend fun waitForRetryButton(timeoutMs: Long): String? {
+        var waited = 0L
+        while (coroutineContext.isActive && waited <= timeoutMs) {
+            val hit = VisionTextMatcher.matchesRetryContinue(vision.scanRetry())
+            if (hit != null) return hit
+            delay(pollIntervalMs)
+            waited += pollIntervalMs
+        }
+        return null
+    }
+
+    companion object {
+        const val POLL_INTERVAL_MS = 250L
+        const val KEY_FIRST_WALK_TIMEOUT_MS = 5_200L
+        const val KEY_SHORT_RETRY_WALK_TIMEOUT_MS = 2_600L
+        const val KEY_POST_INTERACT_WAIT_MS = 700L
+        const val PRE_COMPASS_WAIT_MS = 400L
+        const val MAX_NORTH_ALIGN_ATTEMPTS = 4
+        const val CAMERA_SETTLE_MS = 180L
+        const val TREE_WALK_TIMEOUT_MS = 4_800L
+        const val POPUP_OPEN_WAIT_MS = 700L
+        const val CONFIRM_CHECK_DELAY_MS = 550L
+        const val POST_CLAIM_REWARD_WAIT_MS = 2_200L
+        const val RETRY_SCAN_TIMEOUT_MS = 6_000L
+        const val RESPAWN_RELOAD_WAIT_MS = 5_500L
+        const val MAX_VISION_COMBAT_ROTATIONS = 12
     }
 }
