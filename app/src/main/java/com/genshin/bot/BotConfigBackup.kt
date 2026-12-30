@@ -23,7 +23,10 @@ data class BotConfigSnapshot(
     val learnedQSamples: List<LearnedBurstSample?> = List(4) { null },
     val smartSkipLoot: SmartSkipLootConfig = SmartSkipLootConfig(),
     val multiTap: MultiTapConfig = MultiTapConfig(),
-    val domainFarm: DomainFarmConfig = DomainFarmConfig.DEFAULT
+    val domainFarm: DomainFarmConfig = DomainFarmConfig.DEFAULT,
+    val menuX: Int = OverlayPrefsState.UNSET_MENU_COORD,
+    val menuY: Int = OverlayPrefsState.UNSET_MENU_COORD,
+    val thermalBatteryGuard: ThermalBatteryGuardConfig = ThermalBatteryGuardConfig.DEFAULT
 )
 
 sealed class ConfigImportResult {
@@ -156,7 +159,10 @@ object BotConfigBackup {
             learnedQSamples = List(4) { idx -> qSamples.getOrNull(idx) },
             smartSkipLoot = SmartSkipLootStore.load(context),
             multiTap = MultiTapStore.load(context),
-            domainFarm = DomainFarmStore.load(context)
+            domainFarm = DomainFarmStore.load(context),
+            menuX = overlayState.menuX,
+            menuY = overlayState.menuY,
+            thermalBatteryGuard = ThermalBatteryGuardStore.load(context)
         )
     }
 
@@ -179,6 +185,7 @@ object BotConfigBackup {
 
         SmartSkipLootStore.save(context, snapshot.smartSkipLoot)
         MultiTapStore.save(context, snapshot.multiTap.normalized())
+        ThermalBatteryGuardStore.save(context, snapshot.thermalBatteryGuard.sanitized())
 
         val validCustomId = snapshot.selectedCustomRotationId
             ?.trim()
@@ -214,6 +221,15 @@ object BotConfigBackup {
                 .putInt(OverlayPrefsStore.KEY_RESIN_AVAILABLE, cleanResin.safeAvailableResin)
                 .putBoolean(OverlayPrefsStore.KEY_VOL_DOWN_ENABLED, snapshot.emergencyKey.enabled)
                 .putString(OverlayPrefsStore.KEY_VOL_DOWN_ACTION, snapshot.emergencyKey.action.name)
+                .putFloat(OverlayPrefsStore.KEY_MENU_SCALE, DomainFarmConfig.clampMenuScale(snapshot.domainFarm.menuScale))
+                .apply {
+                    if (snapshot.menuX != OverlayPrefsState.UNSET_MENU_COORD) {
+                        putInt(OverlayPrefsStore.KEY_MENU_X, snapshot.menuX)
+                    }
+                    if (snapshot.menuY != OverlayPrefsState.UNSET_MENU_COORD) {
+                        putInt(OverlayPrefsStore.KEY_MENU_Y, snapshot.menuY)
+                    }
+                }
                 .apply()
         }
     }
@@ -377,6 +393,16 @@ object BotConfigBackup {
                 appendLine("      { \"x\": ${fmt(px)}, \"y\": ${fmt(py)} }$comma")
             }
             appendLine("    ]")
+            appendLine("  },")
+            appendLine("  \"menuPosition\": {")
+            appendLine("    \"x\": ${snapshot.menuX},")
+            appendLine("    \"y\": ${snapshot.menuY}")
+            appendLine("  },")
+            val cleanGuard = snapshot.thermalBatteryGuard.sanitized()
+            appendLine("  \"thermalBatteryGuard\": {")
+            appendLine("    \"enabled\": ${cleanGuard.enabled},")
+            appendLine("    \"maxTempCelsius\": ${fmt(cleanGuard.maxTempCelsius)},")
+            appendLine("    \"minBatteryPercent\": ${cleanGuard.minBatteryPercent}")
             appendLine("  }")
             append("}")
         }
@@ -808,6 +834,35 @@ object BotConfigBackup {
             }
         }
 
+        val (menuX, menuY) = when (val mpRaw = root["menuPosition"]) {
+            null -> OverlayPrefsState.UNSET_MENU_COORD to OverlayPrefsState.UNSET_MENU_COORD
+            is Map<*, *> -> {
+                val mx = (mpRaw["x"] as? Number)?.toInt() ?: OverlayPrefsState.UNSET_MENU_COORD
+                val my = (mpRaw["y"] as? Number)?.toInt() ?: OverlayPrefsState.UNSET_MENU_COORD
+                mx.coerceIn(-1, 10_000) to my.coerceIn(-1, 10_000)
+            }
+            else -> {
+                warnings.add("Trường menuPosition sai kiểu — dùng vị trí mặc định")
+                OverlayPrefsState.UNSET_MENU_COORD to OverlayPrefsState.UNSET_MENU_COORD
+            }
+        }
+
+        val thermalBatteryGuard = when (val tgRaw = root["thermalBatteryGuard"]) {
+            null -> ThermalBatteryGuardConfig.DEFAULT
+            is Map<*, *> -> {
+                val en = (tgRaw["enabled"] as? Boolean) ?: ThermalBatteryGuardConfig.DEFAULT.enabled
+                val maxT = (tgRaw["maxTempCelsius"] as? Number)?.toFloat()
+                    ?: ThermalBatteryGuardConfig.DEFAULT_MAX_TEMP_C
+                val minB = (tgRaw["minBatteryPercent"] as? Number)?.toInt()
+                    ?: ThermalBatteryGuardConfig.DEFAULT_MIN_BATTERY_PCT
+                ThermalBatteryGuardConfig(en, maxT, minB).sanitized()
+            }
+            else -> {
+                warnings.add("Trường thermalBatteryGuard sai kiểu — dùng mặc định 43°C / 15%")
+                ThermalBatteryGuardConfig.DEFAULT
+            }
+        }
+
         return ConfigImportResult.Success(
             snapshot = BotConfigSnapshot(
                 schemaVersion = schemaVersion,
@@ -827,7 +882,10 @@ object BotConfigBackup {
                 learnedQSamples = learnedQSamples,
                 smartSkipLoot = smartSkipLoot,
                 multiTap = multiTap,
-                domainFarm = domainFarm
+                domainFarm = domainFarm,
+                menuX = menuX,
+                menuY = menuY,
+                thermalBatteryGuard = thermalBatteryGuard
             ),
             warnings = warnings
         )

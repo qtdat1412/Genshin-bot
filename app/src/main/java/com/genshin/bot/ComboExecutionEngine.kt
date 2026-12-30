@@ -616,7 +616,9 @@ interface VisionActionGateway {
     suspend fun swipeCameraHorizontalPx(swipePx: Int)
     fun inspectBurstReady(slot: Int): Boolean?
     fun onLog(message: String)
+    fun onRunStarted(runNumber: Int) = Unit
     fun onRunClaimed(completedRuns: Int)
+    fun onVisionComboInterrupted() = Unit
     fun consumeDeferredThermalStopReason(): String? = null
 }
 
@@ -713,6 +715,7 @@ class VisionDomainCoordinator(
                 return VisionSessionReport(VisionStopOutcome.STOPPED_NO_MEDIA_PROJECTION, completedRuns)
             }
             comboEngine.resetDomainCleared()
+            actions.onRunStarted(runNumber)
             prepareNextRunActiveSlot(startSlot)
 
             // 1) Mở ải
@@ -1100,6 +1103,7 @@ class VisionDomainCoordinator(
                 if (confirmed != null) {
                     val sourceLabel = if (topHit != null) "TOP_BANNER" else "LEFT_OBJECTIVE"
                     comboEngine.markDomainCleared(confirmed)
+                    actions.onVisionComboInterrupted()
                     actions.onLog(
                         "Hết trận (domainCleared=\"$confirmed\" từ $sourceLabel 2/2 frame, giữ Slot ${comboEngine.activeSlot}) — ngắt combo"
                     )

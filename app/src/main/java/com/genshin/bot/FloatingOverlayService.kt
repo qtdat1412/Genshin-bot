@@ -108,6 +108,7 @@ class FloatingOverlayService : Service() {
     private val foregroundGameGuard = ForegroundGameGuard()
     private val thermalWatchdog = ThermalBatteryWatchdog()
     private val thermalBatteryGuard = ThermalBatteryGuard()
+    private val farmSessionStats = FarmSessionStats()
 
     private var humanizedInputEnabled = true
     private var emergencyKeyConfig = EmergencyKeyConfig.DEFAULT
@@ -674,7 +675,16 @@ class FloatingOverlayService : Service() {
                 logAndRefresh(message)
             }
 
+            override fun onRunStarted(runNumber: Int) {
+                farmSessionStats.beginRun(nowMs())
+            }
+
+            override fun onVisionComboInterrupted() {
+                farmSessionStats.recordVisionInterrupt()
+            }
+
             override fun onRunClaimed(completedRuns: Int) {
+                farmSessionStats.recordRunCompleted(cfg.claimMode, nowMs())
                 if (Looper.myLooper() != Looper.getMainLooper()) {
                     handler.post {
                         if (!isServiceDestroyed) {
@@ -4491,6 +4501,43 @@ class FloatingOverlayService : Service() {
         }
         rightContentContainer.addView(btnPrimaryAction)
 
+        // 5b. Thống kê phiên Farm gọn 1 dòng Dark Matte + nút Xóa thống kê
+        val statsStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiTheme.dp(7, density), UiTheme.dp(5, density), UiTheme.dp(7, density), UiTheme.dp(5, density))
+            background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 6f, density)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = UiTheme.dp(6, density) }
+        }
+        statsStrip.addView(TextView(this).apply {
+            text = farmSessionStats.formatOneLineSummary()
+            textSize = 9.5f
+            setTextColor(UiTheme.TEXT_SECONDARY)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = UiTheme.dp(6, density)
+            }
+        })
+        statsStrip.addView(TextView(this).apply {
+            text = "Xóa thống kê"
+            textSize = 9f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(UiTheme.ACCENT)
+            maxLines = 1
+            setPadding(UiTheme.dp(6, density), UiTheme.dp(3, density), UiTheme.dp(6, density), UiTheme.dp(3, density))
+            background = UiTheme.interactiveButtonBg(UiTheme.ACCENT_SUBTLE, UiTheme.BG_ELEVATED, UiTheme.BORDER, 5f, density)
+            setOnClickListener {
+                farmSessionStats.reset()
+                logAndRefresh("Đã xóa thống kê phiên farm")
+                rightContentContainer.post { rebuildRightContent(density) }
+            }
+        })
+        rightContentContainer.addView(statsStrip)
+
         // 6. Mục gập gọn các thông số ms nâng cao & tùy chỉnh combo
         val toggleHeader = TextView(this).apply {
             text = if (advancedMsExpanded) "Thông số ms & nâng cao [-]" else "Thông số ms & nâng cao [+]"
@@ -4515,6 +4562,46 @@ class FloatingOverlayService : Service() {
         if (!advancedMsExpanded) return
 
         rightContentContainer.addView(UiTheme.hairlineDivider(this, density, verticalMarginDp = 6))
+
+        // Sao lưu / Khôi phục cấu hình JSON (schemaVersion = 1) qua Clipboard
+        val backupRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = UiTheme.dp(6, density) }
+        }
+        backupRow.addView(makeMiniBtn("Sao lưu", density, endMarginDp = 4, accent = true) {
+            when (val res = ConfigBackupManager.exportToClipboard(this)) {
+                is ConfigBackupOpResult.Exported -> {
+                    logAndRefresh(res.message)
+                    Toast.makeText(this, "Đã sao lưu cấu hình vào Clipboard", Toast.LENGTH_SHORT).show()
+                }
+                is ConfigBackupOpResult.Failed -> {
+                    logAndRefresh(res.errorMessage)
+                    Toast.makeText(this, res.errorMessage, Toast.LENGTH_SHORT).show()
+                }
+                is ConfigBackupOpResult.Restored -> Unit
+            }
+        })
+        backupRow.addView(makeMiniBtn("Khôi phục", density, endMarginDp = 0) {
+            when (val res = ConfigBackupManager.restoreFromClipboard(this)) {
+                is ConfigBackupOpResult.Restored -> {
+                    if (session.isActive) stopBot("Dừng để khôi phục cấu hình")
+                    loadSavedPrefs()
+                    relayoutForScreenChange()
+                    rightContentContainer.post { rebuildRightContent(density) }
+                    logAndRefresh(res.message)
+                    Toast.makeText(this, res.message, Toast.LENGTH_SHORT).show()
+                }
+                is ConfigBackupOpResult.Failed -> {
+                    logAndRefresh(res.errorMessage)
+                    Toast.makeText(this, res.errorMessage, Toast.LENGTH_LONG).show()
+                }
+                is ConfigBackupOpResult.Exported -> Unit
+            }
+        })
+        rightContentContainer.addView(backupRow)
 
         val selectedCustom = selectedCustomRotationId?.let { cid -> customRotations.firstOrNull { it.id == cid } }
         val rotActionRow = LinearLayout(this).apply {
@@ -5481,6 +5568,7 @@ class FloatingOverlayService : Service() {
         nextRunAtMs = 0L
         handler.removeCallbacksAndMessages(null)
         if (wasResin || comboEngine.activePlan != null) {
+            farmSessionStats.recordStopReason(reason)
             comboEngine.stop(nowMs(), reason)
             runToken = comboEngine.runToken
         } else {
