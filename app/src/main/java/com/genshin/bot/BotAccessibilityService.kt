@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Path
 import android.os.Build
 import android.os.Handler
+import androidx.annotation.RequiresApi
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -301,13 +302,25 @@ class BotAccessibilityService : AccessibilityService() {
                 onDone = onDone
             )
         }
+        val safeChunk = chunkMs.coerceAtLeast(MIN_HOLD_CHUNK_MS)
+        dispatchChunkedJoystick(plan, strokes, safeChunk, shouldContinue, onDone)
+        return plan
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun dispatchChunkedJoystick(
+        plan: JoystickPushPlan,
+        strokes: JoystickVerticalStrokes,
+        safeChunk: Long,
+        shouldContinue: () -> Boolean,
+        onDone: ((GestureOutcome, Long) -> Unit)?
+    ) {
         val swipePath = Path().apply {
             moveTo(strokes.phase1StartX, strokes.phase1StartY)
             lineTo(strokes.phase1EndX, strokes.phase1EndY)
         }
         val stroke1 = GestureDescription.StrokeDescription(swipePath, 0L, plan.swipeDurationMs, true)
         val phase1Gesture = GestureDescription.Builder().addStroke(stroke1).build()
-        val safeChunk = chunkMs.coerceAtLeast(MIN_HOLD_CHUNK_MS)
         gestureQueue.enqueue { releaseSlot ->
             val startElapsedMs = SystemClock.elapsedRealtime()
             val finish = guardedOutcome(
@@ -346,7 +359,6 @@ class BotAccessibilityService : AccessibilityService() {
                 finish(GestureOutcome.DISPATCH_FAILED)
             }
         }
-        return plan
     }
 
     fun swipePercent(
@@ -432,6 +444,17 @@ class BotAccessibilityService : AccessibilityService() {
             return plan
         }
 
+        dispatchTwoPhaseJoystick(plan, strokes, shouldContinue, onDone)
+        return plan
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun dispatchTwoPhaseJoystick(
+        plan: JoystickPushPlan,
+        strokes: JoystickVerticalStrokes,
+        shouldContinue: () -> Boolean,
+        onDone: ((GestureOutcome, Long) -> Unit)?
+    ) {
         val swipePath = Path().apply {
             moveTo(strokes.phase1StartX, strokes.phase1StartY)
             lineTo(strokes.phase1EndX, strokes.phase1EndY)
@@ -506,7 +529,6 @@ class BotAccessibilityService : AccessibilityService() {
                 finish(GestureOutcome.DISPATCH_FAILED)
             }
         }
-        return plan
     }
 
     /** Hàm chạy thẳng tới chìa dùng chung cho cả nút "Bắt đầu" và "Test chạy tới chìa" (Joystick 2 pha khóa trục X). */
@@ -552,6 +574,7 @@ class BotAccessibilityService : AccessibilityService() {
         )
     }
 
+    @RequiresApi(Build.VERSION_CODES.O)
     private fun dispatchChunkedHold(
         x: Float,
         y: Float,
@@ -560,10 +583,6 @@ class BotAccessibilityService : AccessibilityService() {
         shouldContinue: () -> Boolean,
         finish: (GestureOutcome) -> Unit
     ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            finish(GestureOutcome.COMPLETED)
-            return
-        }
         val firstMs = minOf(totalMs, chunkMs)
         val remaining = (totalMs - firstMs).coerceAtLeast(0L)
         val willContinue = remaining > 0L && shouldContinue()
@@ -607,6 +626,7 @@ class BotAccessibilityService : AccessibilityService() {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.O)
     private fun continueHoldChunks(
         prevStroke: GestureDescription.StrokeDescription,
         x: Float,
@@ -617,10 +637,6 @@ class BotAccessibilityService : AccessibilityService() {
         shouldContinue: () -> Boolean,
         finish: (GestureOutcome) -> Unit
     ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            finish(GestureOutcome.COMPLETED)
-            return
-        }
         val altY = computeMicroShiftY(baseY)
         val fromY = if (atAltY) altY else baseY
         val toY = if (atAltY) baseY else altY

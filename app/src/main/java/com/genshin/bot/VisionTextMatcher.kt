@@ -142,9 +142,11 @@ object VisionTextMatcher {
 
     val INVENTORY_FULL_KEYWORDS: List<String> = listOf(
         "tui do da day",
+        "thanh di vat da day",
         "da dat gioi han",
+        "khong the nhan them",
         "inventory full",
-        "thanh di vat"
+        "artifact inventory is full"
     )
 
     val CHALLENGE_FAILED_KEYWORDS: List<String> = listOf(

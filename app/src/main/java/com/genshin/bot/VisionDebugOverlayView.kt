@@ -71,6 +71,8 @@ class VisionDebugOverlayView(
     private val screenHeightPx: Int
 ) : View(context) {
 
+    constructor(context: Context) : this(context, emptyList(), 0, 0)
+
     private val density = context.resources.displayMetrics.density
 
     private val strokeNormalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

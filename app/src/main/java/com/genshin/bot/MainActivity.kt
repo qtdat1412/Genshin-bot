@@ -131,8 +131,16 @@ class MainActivity : AppCompatActivity() {
         mainLayout.addView(tabContainer)
         mainLayout.addView(buildBottomNav(density))
 
-        val restoredMode = savedInstanceState?.getInt(STATE_MODE_ID, 0) ?: 0
-        if (restoredMode > 0 && modeGroup.findViewById<View>(restoredMode) != null) modeGroup.check(restoredMode)
+        val restoredModeName = savedInstanceState?.getString(STATE_MODE_NAME)
+        if (!restoredModeName.isNullOrBlank()) {
+            for (i in 0 until modeGroup.childCount) {
+                val rb = modeGroup.getChildAt(i) as? RadioButton ?: continue
+                if ((rb.tag as? MacroMode)?.name == restoredModeName) {
+                    rb.isChecked = true
+                    break
+                }
+            }
+        }
         switchTab((savedInstanceState?.getInt(STATE_TAB, 0) ?: 0).coerceIn(0, 2), density)
         applyCatalogFilter((savedInstanceState?.getInt(STATE_FILTER, 0) ?: 0).coerceIn(0, 2), density)
         setContentView(mainLayout)
@@ -243,7 +251,7 @@ class MainActivity : AppCompatActivity() {
         )
         MacroMode.entries.forEachIndexed { idx, mode ->
             modeGroup.addView(RadioButton(this).apply {
-                id = idx + 1
+                id = View.generateViewId()
                 text = "${mode.label} (${mode.section.title})"
                 tag = mode
                 textSize = 14f
@@ -251,9 +259,9 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(UiTheme.TEXT_PRIMARY)
                 buttonTintList = radioTint
                 setPadding(dp(8, density), dp(6, density), dp(4, density), dp(6, density))
+                if (idx == 0) isChecked = true
             })
         }
-        if (MacroMode.entries.isNotEmpty()) modeGroup.check(1)
         modeCard.addView(modeGroup)
         content.addView(modeCard)
 
@@ -707,14 +715,12 @@ class MainActivity : AppCompatActivity() {
             density = density
         ).apply {
             setOnClickListener {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    runCatching {
-                        startActivity(
-                            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-                        )
-                    }.onFailure {
-                        statusMessageText.text = "Không mở được cài đặt quyền hiển thị nổi."
-                    }
+                runCatching {
+                    startActivity(
+                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                    )
+                }.onFailure {
+                    statusMessageText.text = "Không mở được cài đặt quyền hiển thị nổi."
                 }
             }
         })
@@ -1129,7 +1135,10 @@ class MainActivity : AppCompatActivity() {
         outState.putInt(STATE_TAB, currentTab)
         outState.putInt(STATE_FILTER, catalogFilter)
         if (::modeGroup.isInitialized) {
-            outState.putInt(STATE_MODE_ID, modeGroup.checkedRadioButtonId)
+            val selectedMode = (findViewById<RadioButton>(modeGroup.checkedRadioButtonId)?.tag as? MacroMode)?.name
+            if (selectedMode != null) {
+                outState.putString(STATE_MODE_NAME, selectedMode)
+            }
         }
     }
 
@@ -1308,11 +1317,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openBatteryOptimizationSettings() {
-        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-        } else {
-            Intent(Settings.ACTION_SETTINGS)
-        }
+        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
         runCatching { startActivity(intent) }
             .onFailure {
                 runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
@@ -1320,15 +1325,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun isIgnoringBatteryOptimizations(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
         val pm = getSystemService(POWER_SERVICE) as? PowerManager ?: return true
         return runCatching { pm.isIgnoringBatteryOptimizations(packageName) }.getOrDefault(false)
     }
 
     private fun hasOverlayPermission(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            Settings.canDrawOverlays(this)
-        } else true
+        return Settings.canDrawOverlays(this)
     }
 
     private fun isAccessibilityEnabled(): Boolean {
@@ -1343,7 +1345,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_TREE_IMAGES = "tree_images"
         private const val STATE_TAB = "state_tab"
         private const val STATE_FILTER = "state_filter"
-        private const val STATE_MODE_ID = "state_mode_id"
+        private const val STATE_MODE_NAME = "state_mode_name"
 
         private const val LINK_DISCORD = "https://discord.gg/usagdva9"
         private const val LINK_FACEBOOK = "https://www.facebook.com/share/19y54EsyEA/"

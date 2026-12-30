@@ -13,16 +13,29 @@ class Phase2AfkShieldTest {
     @Test
     fun visionTextMatcher_detectsInventoryFullVariants() {
         val samples = listOf(
-            "Túi đồ đã đầy, không thể nhận thêm",
+            "Túi đồ đã đầy",
+            "Thánh Di Vật đã đầy",
             "Đã đạt giới hạn Thánh Di Vật",
+            "Không thể nhận thêm vật phẩm",
             "Inventory full - clear space",
-            "Thánh Di Vật vượt quá giới hạn"
+            "Artifact inventory is full"
         )
         for (sample in samples) {
             val hit = VisionTextMatcher.matchesInventoryFull(listOf(VisionTextBox(sample, 10, 10, 200, 40)))
             assertNotNull("Expected inventory full match for: $sample", hit)
         }
-        assertNull(VisionTextMatcher.matchesInventoryFull(listOf(VisionTextBox("Nhựa Cô Đặc Dùng", 10, 10, 200, 40))))
+        val safePopupTexts = listOf(
+            "Nhựa Cô Đặc Dùng",
+            "Thánh Di Vật",
+            "Nhận Thánh Di Vật 5 sao",
+            "Bí cảnh Thánh Di Vật"
+        )
+        for (safeText in safePopupTexts) {
+            assertNull(
+                "Must NOT false-positive on normal text: $safeText",
+                VisionTextMatcher.matchesInventoryFull(listOf(VisionTextBox(safeText, 10, 10, 200, 40)))
+            )
+        }
     }
 
     @Test

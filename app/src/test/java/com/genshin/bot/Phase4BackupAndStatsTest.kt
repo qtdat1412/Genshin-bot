@@ -18,10 +18,15 @@ class Phase4BackupAndStatsTest {
             },
             domainFarm = DomainFarmConfig(
                 claimMode = DomainClaimMode.CONDENSED,
+                rewardAnimWaitMs = 3_200L,
+                runFromGateOnStart = false,
+                comboOnlyInPlace = true,
                 visionModeEnabled = true,
                 maxVisionRuns = 8,
                 menuScale = 0.85f
             ),
+            smartSkipLoot = SmartSkipLootConfig(speed = TapSpeed.FAST, maxLoops = 60),
+            multiTap = MultiTapConfig(pointCount = 2, intervalMs = 350L, repeatCount = 45),
             menuX = 140,
             menuY = 90,
             thermalBatteryGuard = ThermalBatteryGuardConfig(
@@ -45,6 +50,14 @@ class Phase4BackupAndStatsTest {
         assertEquals(0.9125f, snap.buttons[BotButton.BURST_Q]!!.first, 0.001f)
         assertEquals(0.7850f, snap.buttons[BotButton.BURST_Q]!!.second, 0.001f)
         assertEquals(0.85f, snap.domainFarm.menuScale, 0.001f)
+        assertEquals(3_200L, snap.domainFarm.rewardAnimWaitMs)
+        assertEquals(false, snap.domainFarm.runFromGateOnStart)
+        assertEquals(true, snap.domainFarm.comboOnlyInPlace)
+        assertEquals(TapSpeed.FAST, snap.smartSkipLoot.speed)
+        assertEquals(60, snap.smartSkipLoot.safeMaxLoops)
+        assertEquals(2, snap.multiTap.safePointCount)
+        assertEquals(350L, snap.multiTap.safeIntervalMs)
+        assertEquals(45, snap.multiTap.safeRepeatCount)
         assertEquals(140, snap.menuX)
         assertEquals(90, snap.menuY)
         assertEquals(45.0f, snap.thermalBatteryGuard.maxTempCelsius, 0.01f)

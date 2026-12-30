@@ -357,4 +357,53 @@ object CustomRotationStore {
             steps = steps
         )
     }
+
+    fun fromCustomTeamPreset(
+        existing: List<CustomRotation>,
+        preset: CustomTeamRotationConfig
+    ): CustomRotation {
+        val cleanStages = preset.sanitized().stages
+        val steps = buildList {
+            for (stage in cleanStages) {
+                val s = stage.slot
+                val dur = stage.durationMs.toInt()
+                when (stage.action) {
+                    CustomStageAction.SKILL_E -> add(RotationStep(s, RotationActionKind.TAP_E, dur))
+                    CustomStageAction.BURST_Q -> add(RotationStep(s, RotationActionKind.BURST_Q, dur))
+                    CustomStageAction.E_THEN_Q -> {
+                        add(RotationStep(s, RotationActionKind.TAP_E, dur))
+                        add(RotationStep(s, RotationActionKind.BURST_Q, 2000))
+                    }
+                    CustomStageAction.Q_THEN_E -> {
+                        add(RotationStep(s, RotationActionKind.BURST_Q, 2000))
+                        add(RotationStep(s, RotationActionKind.TAP_E, dur))
+                    }
+                    CustomStageAction.E_PLUS_2NA -> {
+                        add(RotationStep(s, RotationActionKind.TAP_E, dur))
+                        add(RotationStep(s, RotationActionKind.ATTACK_N, 2))
+                    }
+                    CustomStageAction.Q_PLUS_HOLD_CA -> {
+                        add(RotationStep(s, RotationActionKind.BURST_Q, 2000))
+                        add(RotationStep(s, RotationActionKind.HOLD_ATTACK, dur))
+                    }
+                    CustomStageAction.NORMAL_ATTACK_ONLY -> add(RotationStep(s, RotationActionKind.ATTACK_N, 3))
+                }
+            }
+        }.ifEmpty {
+            listOf(RotationStep(1, RotationActionKind.ATTACK_N, 3))
+        }.take(MAX_STEPS).map { it.normalized() }
+
+        val existingNames = existing.map { it.name }.toSet()
+        var candidate = sanitizeName("Tự chỉnh (sao)", "Combo")
+        var suffix = 2
+        while (candidate in existingNames) {
+            candidate = sanitizeName("Tự chỉnh ($suffix)", "Combo")
+            suffix++
+        }
+        return CustomRotation(
+            id = nextId(existing),
+            name = candidate,
+            steps = steps
+        )
+    }
 }

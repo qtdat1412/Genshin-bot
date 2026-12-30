@@ -144,7 +144,8 @@ class FloatingOverlayService : Service() {
             val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
             val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, 0)
             val reading = BatteryReading.fromAndroidExtras(tempTenths, level, scale, status) ?: return
-            val isMidDomainRun = runningResinMode && domainFarmConfig.visionModeEnabled && session.isRunning
+            val isMidDomainRun = runningResinMode && session.isRunning &&
+                (domainFarmConfig.visionModeEnabled || domainFarmConfig.claimMode != DomainClaimMode.MANUAL)
             when (val guardAct = thermalBatteryGuard.evaluate(reading, session.isRunning, isMidDomainRun)) {
                 is ThermalBatteryGuardDecision.DeferStopAfterCurrentRun -> {
                     logAndRefresh(guardAct.reason)
@@ -155,19 +156,10 @@ class FloatingOverlayService : Service() {
                 }
                 is ThermalBatteryGuardDecision.Ok -> Unit
             }
-            // Cập nhật số đo cho watchdog nền; khi đang chạy Xả nhựa Vision có ThermalBatteryGuard bật thì để guard hoãn dừng cuối ván.
-            val delegateToLegacyWatchdog = !(isMidDomainRun && thermalBatteryGuard.config.enabled)
-            when (val act = thermalWatchdog.evaluate(reading, session.isRunning && delegateToLegacyWatchdog)) {
-                is ThermalGuardAction.Warn -> logAndRefresh(act.reason)
-                is ThermalGuardAction.AutoPause -> {
-                    pauseForSafetyGuard(act.reason)
-                    Toast.makeText(this@FloatingOverlayService, act.reason, Toast.LENGTH_LONG).show()
-                }
-                is ThermalGuardAction.Ok -> {
-                    publishLiveStats()
-                    if (expanded) updateStatsUi()
-                }
-            }
+            // Đồng bộ số đo cho bộ trạng thái trực quan (không gọi AutoPause trùng lặp với ThermalBatteryGuard).
+            thermalWatchdog.evaluate(reading, isBotRunning = false)
+            publishLiveStats()
+            if (expanded) updateStatsUi()
         }
     }
 
@@ -523,14 +515,18 @@ class FloatingOverlayService : Service() {
             collapsePanel(immediate = true)
         }
 
-        val presetTeam = if (selectedCustomRotationId == null) selectedResinTeam else null
+        val presetTeam = if (!useCustomTeamPreset && selectedCustomRotationId == null) selectedResinTeam else null
         runningResinMode = true
         pausedMacroByAccLoss = false
         pausedMacroStepIndex = 0
         rotationsInCurrentClear = 0
         completedDomainClears = 0
         nextRunAtMs = 0L
+        thermalBatteryGuard.clearPendingStop()
         val token = comboEngine.startPlan(plan, nowMs(), presetTeam = presetTeam)
+        if (!cfg.visionModeEnabled) {
+            farmSessionStats.beginRun(nowMs())
+        }
         if (cfg.claimMode != DomainClaimMode.MANUAL || cfg.visionModeEnabled) {
             session.domainClaimCountOverride = 0
         }
@@ -1017,14 +1013,17 @@ class FloatingOverlayService : Service() {
                     if (!resinAlive(token)) return@tapPercent
                     completedDomainClears++
                     session.domainClaimCountOverride = completedDomainClears
+                    farmSessionStats.recordRunCompleted(domainFarmConfig.claimMode, nowMs())
                     refreshPanelInfo()
                     handler.postDelayed({
                         if (!resinAlive(token)) return@postDelayed
-                        val stopReason = session.checkAutoStop(nowMs())
+                        val stopReason = thermalBatteryGuard.consumeDeferredStopAfterRun()
+                            ?: session.checkAutoStop(nowMs())
                         if (stopReason != null) {
                             stopBot(stopReason)
                             Toast.makeText(this, stopReason, Toast.LENGTH_LONG).show()
                         } else {
+                            farmSessionStats.beginRun(nowMs())
                             executeClaimSteps(plan, token, claimSteps, index + 1)
                         }
                     }, s.waitRewardAnimMs)
@@ -1305,6 +1304,7 @@ class FloatingOverlayService : Service() {
         nextRunAtMs = 0L
         runToken = comboEngine.runToken
         handler.removeCallbacksAndMessages(null)
+        farmSessionStats.recordStopReason(reason)
         updateCooldownUi(0)
         if (selectedSection == MacroSection.RESIN_FARM && ::rightContentContainer.isInitialized) {
             rightContentContainer.post {
@@ -1460,22 +1460,80 @@ class FloatingOverlayService : Service() {
             reloadPanelBackground()
             expandPanel()
         } else if (intent?.action == ACTION_RELOAD_CONFIG) {
-            ButtonCoordsStore.clearCache()
-            BurstThresholdsStore.clearCache()
-            loadSavedPrefs()
-            if (::panelView.isInitialized) {
-                panelView.alpha = uiAlphaPercent / 100f
-            }
-            if (::opacityLabelText.isInitialized) {
-                opacityLabelText.text = "$uiAlphaPercent%"
-            }
-            if (::rightContentContainer.isInitialized) {
-                rebuildRightContent(resources.displayMetrics.density)
-            }
+            if (session.isActive) stopBot("Dừng để áp dụng cấu hình mới")
+            applyReloadedConfigToUi()
             logAndRefresh("Đã áp dụng cấu hình JSON mới")
         }
         refreshPanelInfo()
         return START_STICKY
+    }
+
+    private fun applyReloadedConfigToUi() {
+        ButtonCoordsStore.clearCache()
+        BurstThresholdsStore.clearCache()
+        loadSavedPrefs()
+        if (::panelView.isInitialized) {
+            panelView.alpha = uiAlphaPercent / 100f
+        }
+        if (::opacityLabelText.isInitialized) {
+            opacityLabelText.text = "$uiAlphaPercent%"
+        }
+        panelOpacitySeekBar?.progress = (uiAlphaPercent - 25).coerceIn(0, 75)
+        if (::panelParams.isInitialized &&
+            savedMenuX != OverlayPrefsState.UNSET_MENU_COORD &&
+            savedMenuY != OverlayPrefsState.UNSET_MENU_COORD
+        ) {
+            panelParams.x = savedMenuX
+            panelParams.y = savedMenuY
+        }
+        relayoutForScreenChange()
+        if (::rightContentContainer.isInitialized) {
+            rebuildRightContent(resources.displayMetrics.density)
+        }
+        refreshPanelInfo()
+    }
+
+    private fun updateThermalGuardConfig(next: ThermalBatteryGuardConfig) {
+        val clean = next.sanitized()
+        thermalBatteryGuard.config = clean
+        ThermalBatteryGuardStore.save(this, clean)
+        thermalWatchdog.config = ThermalBatteryConfig(
+            enabled = clean.enabled,
+            maxTempCelsius = clean.maxTempCelsius,
+            minBatteryPercent = clean.minBatteryPercent
+        ).sanitized()
+        saveSafetyAndResinPrefs()
+    }
+
+    private fun handleConfigBackupExport() {
+        when (val res = ConfigBackupManager.exportToClipboard(this)) {
+            is ConfigBackupOpResult.Exported -> {
+                logAndRefresh(res.message)
+                Toast.makeText(this, "Đã sao lưu cấu hình vào Clipboard", Toast.LENGTH_SHORT).show()
+            }
+            is ConfigBackupOpResult.Failed -> {
+                logAndRefresh(res.errorMessage)
+                Toast.makeText(this, res.errorMessage, Toast.LENGTH_SHORT).show()
+            }
+            is ConfigBackupOpResult.Restored -> Unit
+        }
+    }
+
+    private fun handleConfigBackupRestore(density: Float) {
+        when (val res = ConfigBackupManager.restoreFromClipboard(this)) {
+            is ConfigBackupOpResult.Restored -> {
+                if (session.isActive) stopBot("Dừng để khôi phục cấu hình")
+                applyReloadedConfigToUi()
+                rightContentContainer.post { rebuildRightContent(density) }
+                logAndRefresh(res.message)
+                Toast.makeText(this, res.message, Toast.LENGTH_SHORT).show()
+            }
+            is ConfigBackupOpResult.Failed -> {
+                logAndRefresh(res.errorMessage)
+                Toast.makeText(this, res.errorMessage, Toast.LENGTH_LONG).show()
+            }
+            is ConfigBackupOpResult.Exported -> Unit
+        }
     }
 
     private fun loadSavedPrefs() {
@@ -1485,21 +1543,25 @@ class FloatingOverlayService : Service() {
         resinFirstGuideDismissed = true
         session.autoStopConfig = loaded.autoStopConfig
         session.resinBudgetConfig = loaded.resinBudgetConfig
-        selectedResinTeam = loaded.selectedResinTeam ?: ResinTeam.MAVUIKA
         humanizedInputEnabled = loaded.humanizedInputEnabled
-        thermalWatchdog.config = loaded.thermalBatteryConfig
         thermalBatteryGuard.config = ThermalBatteryGuardStore.load(this)
+        thermalWatchdog.config = ThermalBatteryConfig(
+            enabled = thermalBatteryGuard.config.enabled,
+            maxTempCelsius = thermalBatteryGuard.config.maxTempCelsius,
+            minBatteryPercent = thermalBatteryGuard.config.minBatteryPercent
+        ).sanitized()
         customTeamRotationConfig = CustomTeamRotationStore.load(this)
-        useCustomTeamPreset = CustomTeamRotationStore.isSelected(this)
-        emergencyKeyConfig = loaded.emergencyKeyConfig
-        savedMenuX = loaded.menuX
-        savedMenuY = loaded.menuY
         customRotations = CustomRotationStore.load(this)
         selectedCustomRotationId = loaded.selectedCustomRotationId
             ?.takeIf { id -> customRotations.any { it.id == id } }
-        if (selectedCustomRotationId != null) {
-            selectedResinTeam = null
+        useCustomTeamPreset = selectedCustomRotationId == null && CustomTeamRotationStore.isSelected(this)
+        selectedResinTeam = when {
+            useCustomTeamPreset || selectedCustomRotationId != null -> null
+            else -> loaded.selectedResinTeam ?: ResinTeam.MAVUIKA
         }
+        emergencyKeyConfig = loaded.emergencyKeyConfig
+        savedMenuX = loaded.menuX
+        savedMenuY = loaded.menuY
         learnedQSamples = BurstSampleStore.load(this)
         smartSkipLootConfig = SmartSkipLootStore.load(this)
         multiTapConfig = MultiTapStore.load(this)
@@ -1809,13 +1871,9 @@ class FloatingOverlayService : Service() {
     }
 
     private fun runOverlayPreflightCheck() {
-        val hasOverlay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            Settings.canDrawOverlays(this)
-        } else true
-        val ignoreBattery = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val pm = getSystemService(POWER_SERVICE) as? PowerManager
-            runCatching { pm?.isIgnoringBatteryOptimizations(packageName) == true }.getOrDefault(false)
-        } else true
+        val hasOverlay = Settings.canDrawOverlays(this)
+        val pm = getSystemService(POWER_SERVICE) as? PowerManager
+        val ignoreBattery = runCatching { pm?.isIgnoringBatteryOptimizations(packageName) == true }.getOrDefault(false)
         val report = PreflightChecker.evaluate(
             PreflightInput(
                 hasOverlayPermission = hasOverlay,
@@ -2154,7 +2212,7 @@ class FloatingOverlayService : Service() {
         DomainExtraButton.entries.forEach { eb ->
             val ebBase = Color.parseColor(eb.badgeColorHex)
             val ebFill = Color.argb(190, Color.red(ebBase), Color.green(ebBase), Color.blue(ebBase))
-            val ebMarker = FrameLayout(this).apply {
+            val ebMarker = DraggableMarkerFrame(this).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(ebFill)
@@ -2217,7 +2275,10 @@ class FloatingOverlayService : Service() {
                             coordHintTv.text = "${eb.detailLabel}: (${"%.3f".format(norm.first)}, ${"%.3f".format(norm.second)})"
                             true
                         }
-                        MotionEvent.ACTION_UP -> true
+                        MotionEvent.ACTION_UP -> {
+                            v.performClick()
+                            true
+                        }
                         else -> false
                     }
                 }
@@ -2234,7 +2295,7 @@ class FloatingOverlayService : Service() {
         // Chấm phụ nút Lướt (cho Combo tùy biến)
         val dashBase = Color.parseColor("#0EA5E9")
         val dashFill = Color.argb(185, Color.red(dashBase), Color.green(dashBase), Color.blue(dashBase))
-        val dashMarker = FrameLayout(this).apply {
+        val dashMarker = DraggableMarkerFrame(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(dashFill)
@@ -2294,7 +2355,10 @@ class FloatingOverlayService : Service() {
                         coordHintTv.text = "Lướt: (${"%.3f".format(draftDash.first)}, ${"%.3f".format(draftDash.second)})"
                         true
                     }
-                    MotionEvent.ACTION_UP -> true
+                    MotionEvent.ACTION_UP -> {
+                        v.performClick()
+                        true
+                    }
                     else -> false
                 }
             }
@@ -2312,7 +2376,7 @@ class FloatingOverlayService : Service() {
             val fillColor = Color.argb(if (isBurstQ) 235 else 195, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
             val strokeWidthPx = ((if (isBurstQ) 2.3f else 1.6f) * density).toInt().coerceAtLeast(1)
 
-            val marker = FrameLayout(this).apply {
+            val marker = DraggableMarkerFrame(this).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(fillColor)
@@ -2382,7 +2446,10 @@ class FloatingOverlayService : Service() {
                             coordHintTv.text = "${describeButton(btn)}: (${"%.3f".format(px)}, ${"%.3f".format(py)})"
                             true
                         }
-                        MotionEvent.ACTION_UP -> true
+                        MotionEvent.ACTION_UP -> {
+                            v.performClick()
+                            true
+                        }
                         else -> false
                     }
                 }
@@ -2573,7 +2640,7 @@ class FloatingOverlayService : Service() {
         for (idx in 0 until activeCount) {
             val c = Color.parseColor(palette[idx % palette.size])
             val fill = Color.argb(200, Color.red(c), Color.green(c), Color.blue(c))
-            val marker = FrameLayout(this).apply {
+            val marker = DraggableMarkerFrame(this).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(fill)
@@ -2624,7 +2691,10 @@ class FloatingOverlayService : Service() {
                         hintTv.text = "Đ${idx + 1}: (${"%.3f".format(norm.first)}, ${"%.3f".format(norm.second)})"
                         true
                     }
-                    MotionEvent.ACTION_UP -> true
+                    MotionEvent.ACTION_UP -> {
+                        v.performClick()
+                        true
+                    }
                     else -> false
                 }
             }
@@ -3963,7 +4033,7 @@ class FloatingOverlayService : Service() {
         }
 
         card.addView(TextView(this).apply {
-            text = "An toàn & Giả lập tự nhiên (${thermalWatchdog.statusLabel()})"
+            text = "An toàn & Giả lập tự nhiên (${thermalBatteryGuard.statusLabel()})"
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
             setTextColor(UiTheme.TEXT_SECONDARY)
@@ -4011,18 +4081,21 @@ class FloatingOverlayService : Service() {
             card.addView(volRow)
         }
 
-        val tCfg = thermalWatchdog.config
-        card.addView(createStyledSwitch("Bảo vệ nhiệt & pin (${tCfg.shortLabel()})").apply {
+        val tgCfg = thermalBatteryGuard.config.sanitized()
+        card.addView(createStyledSwitch("Bảo vệ nhiệt & pin (${tgCfg.shortLabel()})").apply {
             textSize = 11f
-            isChecked = tCfg.enabled
+            isChecked = tgCfg.enabled
             setOnCheckedChangeListener { _, isChecked ->
-                thermalWatchdog.config = tCfg.copy(enabled = isChecked)
-                saveSafetyAndResinPrefs()
+                updateThermalGuardConfig(tgCfg.copy(enabled = isChecked))
+                logAndRefresh(
+                    if (isChecked) "Bật Bảo vệ nhiệt & pin (${thermalBatteryGuard.config.shortLabel()})"
+                    else "Tắt Bảo vệ nhiệt & pin"
+                )
                 rightContentContainer.post { rebuildRightContent(density) }
             }
         })
 
-        if (tCfg.enabled) {
+        if (tgCfg.enabled) {
             val tempRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -4037,12 +4110,12 @@ class FloatingOverlayService : Service() {
                 setTextColor(UiTheme.TEXT_MUTED)
                 layoutParams = LinearLayout.LayoutParams(UiTheme.dp(38, density), LinearLayout.LayoutParams.WRAP_CONTENT)
             })
-            val tempPresets = listOf(40f, 42f, 45f)
+            val tempPresets = listOf(41f, 43f, 45f)
             tempPresets.forEachIndexed { idx, c ->
+                val selected = kotlin.math.abs(tgCfg.maxTempCelsius - c) < 0.5f
                 tempRow.addView(
-                    makeChip("${c.toInt()}°C", tCfg.maxTempCelsius.toInt() == c.toInt(), density, if (idx < tempPresets.lastIndex) 4 else 0) {
-                        thermalWatchdog.config = thermalWatchdog.config.copy(maxTempCelsius = c)
-                        saveSafetyAndResinPrefs()
+                    makeChip("${c.toInt()}°C", selected, density, if (idx < tempPresets.lastIndex) 4 else 0) {
+                        updateThermalGuardConfig(tgCfg.copy(maxTempCelsius = c))
                         rightContentContainer.post { rebuildRightContent(density) }
                     }
                 )
@@ -4066,14 +4139,31 @@ class FloatingOverlayService : Service() {
             val batPresets = listOf(10, 15, 20, 25)
             batPresets.forEachIndexed { idx, pct ->
                 batRow.addView(
-                    makeChip("$pct%", tCfg.minBatteryPercent == pct, density, if (idx < batPresets.lastIndex) 4 else 0) {
-                        thermalWatchdog.config = thermalWatchdog.config.copy(minBatteryPercent = pct)
-                        saveSafetyAndResinPrefs()
+                    makeChip("$pct%", tgCfg.minBatteryPercent == pct, density, if (idx < batPresets.lastIndex) 4 else 0) {
+                        updateThermalGuardConfig(tgCfg.copy(minBatteryPercent = pct))
                         rightContentContainer.post { rebuildRightContent(density) }
                     }
                 )
             }
             card.addView(batRow)
+        }
+
+        if (selectedSection != MacroSection.RESIN_FARM) {
+            card.addView(UiTheme.hairlineDivider(this, density, verticalMarginDp = 6))
+            val backupRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+            backupRow.addView(makeMiniBtn("Sao lưu", density, endMarginDp = 4, accent = true) {
+                handleConfigBackupExport()
+            })
+            backupRow.addView(makeMiniBtn("Khôi phục", density, endMarginDp = 0) {
+                handleConfigBackupRestore(density)
+            })
+            card.addView(backupRow)
         }
 
         return card
@@ -4458,8 +4548,7 @@ class FloatingOverlayService : Service() {
             textSize = 10.5f
             isChecked = tgCfg.enabled
             setOnCheckedChangeListener { _, isChecked ->
-                thermalBatteryGuard.config = thermalBatteryGuard.config.copy(enabled = isChecked).sanitized()
-                ThermalBatteryGuardStore.save(this@FloatingOverlayService, thermalBatteryGuard.config)
+                updateThermalGuardConfig(tgCfg.copy(enabled = isChecked))
                 logAndRefresh(
                     if (isChecked) "Bật Bảo vệ nhiệt & pin (${thermalBatteryGuard.config.shortLabel()})"
                     else "Tắt Bảo vệ nhiệt & pin"
@@ -4481,8 +4570,7 @@ class FloatingOverlayService : Service() {
                 val selected = kotlin.math.abs(tgCfg.maxTempCelsius - tempOpt) < 0.5f
                 tgQuickRow.addView(
                     makeChip("${tempOpt.toInt()}°C", selected, density, endMarginDp = 3) {
-                        thermalBatteryGuard.config = thermalBatteryGuard.config.copy(maxTempCelsius = tempOpt).sanitized()
-                        ThermalBatteryGuardStore.save(this, thermalBatteryGuard.config)
+                        updateThermalGuardConfig(tgCfg.copy(maxTempCelsius = tempOpt))
                         rightContentContainer.post { rebuildRightContent(density) }
                     }
                 )
@@ -4491,8 +4579,7 @@ class FloatingOverlayService : Service() {
                 val selected = tgCfg.minBatteryPercent == batOpt
                 tgQuickRow.addView(
                     makeChip("$batOpt%", selected, density, endMarginDp = if (idx == 0) 3 else 0) {
-                        thermalBatteryGuard.config = thermalBatteryGuard.config.copy(minBatteryPercent = batOpt).sanitized()
-                        ThermalBatteryGuardStore.save(this, thermalBatteryGuard.config)
+                        updateThermalGuardConfig(tgCfg.copy(minBatteryPercent = batOpt))
                         rightContentContainer.post { rebuildRightContent(density) }
                     }
                 )
@@ -4603,34 +4690,10 @@ class FloatingOverlayService : Service() {
             ).apply { bottomMargin = UiTheme.dp(6, density) }
         }
         backupRow.addView(makeMiniBtn("Sao lưu", density, endMarginDp = 4, accent = true) {
-            when (val res = ConfigBackupManager.exportToClipboard(this)) {
-                is ConfigBackupOpResult.Exported -> {
-                    logAndRefresh(res.message)
-                    Toast.makeText(this, "Đã sao lưu cấu hình vào Clipboard", Toast.LENGTH_SHORT).show()
-                }
-                is ConfigBackupOpResult.Failed -> {
-                    logAndRefresh(res.errorMessage)
-                    Toast.makeText(this, res.errorMessage, Toast.LENGTH_SHORT).show()
-                }
-                is ConfigBackupOpResult.Restored -> Unit
-            }
+            handleConfigBackupExport()
         })
         backupRow.addView(makeMiniBtn("Khôi phục", density, endMarginDp = 0) {
-            when (val res = ConfigBackupManager.restoreFromClipboard(this)) {
-                is ConfigBackupOpResult.Restored -> {
-                    if (session.isActive) stopBot("Dừng để khôi phục cấu hình")
-                    loadSavedPrefs()
-                    relayoutForScreenChange()
-                    rightContentContainer.post { rebuildRightContent(density) }
-                    logAndRefresh(res.message)
-                    Toast.makeText(this, res.message, Toast.LENGTH_SHORT).show()
-                }
-                is ConfigBackupOpResult.Failed -> {
-                    logAndRefresh(res.errorMessage)
-                    Toast.makeText(this, res.errorMessage, Toast.LENGTH_LONG).show()
-                }
-                is ConfigBackupOpResult.Exported -> Unit
-            }
+            handleConfigBackupRestore(density)
         })
         rightContentContainer.addView(backupRow)
 
@@ -4657,23 +4720,33 @@ class FloatingOverlayService : Service() {
                 return@makeMiniBtn
             }
             val presetTeam = selectedResinTeam
-            if (selectedCustom != null) {
-                customRotations = CustomRotationStore.duplicate(customRotations, selectedCustom.id)
-                CustomRotationStore.save(this, customRotations)
-                val newest = customRotations.lastOrNull()
-                if (newest != null) saveResinSelectionPrefs(team = null, customId = newest.id)
-                rightContentContainer.post { rebuildRightContent(density) }
-            } else if (presetTeam != null) {
-                val cloned = CustomRotationStore.fromPreset(
-                    existing = customRotations,
-                    team = presetTeam,
-                    mapping = domainFarmConfig.mappingFor(presetTeam),
-                    mavuikaSpinHoldMs = domainFarmConfig.mavuikaSpinHoldMs
-                )
-                customRotations = CustomRotationStore.upsert(customRotations, cloned)
-                CustomRotationStore.save(this, customRotations)
-                saveResinSelectionPrefs(team = null, customId = cloned.id)
-                rightContentContainer.post { rebuildRightContent(density) }
+            when {
+                selectedCustom != null -> {
+                    customRotations = CustomRotationStore.duplicate(customRotations, selectedCustom.id)
+                    CustomRotationStore.save(this, customRotations)
+                    val newest = customRotations.lastOrNull()
+                    if (newest != null) saveResinSelectionPrefs(team = null, customId = newest.id)
+                    rightContentContainer.post { rebuildRightContent(density) }
+                }
+                useCustomTeamPreset -> {
+                    val cloned = CustomRotationStore.fromCustomTeamPreset(customRotations, customTeamRotationConfig)
+                    customRotations = CustomRotationStore.upsert(customRotations, cloned)
+                    CustomRotationStore.save(this, customRotations)
+                    saveResinSelectionPrefs(team = null, customId = cloned.id)
+                    rightContentContainer.post { rebuildRightContent(density) }
+                }
+                presetTeam != null -> {
+                    val cloned = CustomRotationStore.fromPreset(
+                        existing = customRotations,
+                        team = presetTeam,
+                        mapping = domainFarmConfig.mappingFor(presetTeam),
+                        mavuikaSpinHoldMs = domainFarmConfig.mavuikaSpinHoldMs
+                    )
+                    customRotations = CustomRotationStore.upsert(customRotations, cloned)
+                    CustomRotationStore.save(this, customRotations)
+                    saveResinSelectionPrefs(team = null, customId = cloned.id)
+                    rightContentContainer.post { rebuildRightContent(density) }
+                }
             }
         })
         rotActionRow.addView(makeMiniBtn("Sửa", density, endMarginDp = 4) {
@@ -5512,7 +5585,10 @@ class FloatingOverlayService : Service() {
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) onClick?.invoke()
+                    if (!moved) {
+                        targetView.performClick()
+                        onClick?.invoke()
+                    }
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
@@ -5521,6 +5597,13 @@ class FloatingOverlayService : Service() {
                 }
                 else -> false
             }
+        }
+    }
+
+    private class DraggableMarkerFrame(context: Context) : FrameLayout(context) {
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
         }
     }
 
@@ -5824,6 +5907,7 @@ class FloatingOverlayService : Service() {
 
     private fun publishLiveStats() {
         val resinRuns = session.domainClaimCountOverride ?: session.loopCount
+        val reading = thermalBatteryGuard.latestReading ?: thermalWatchdog.latestReading
         LiveSessionStatsHolder.update(
             SessionLiveSnapshot(
                 state = session.state,
@@ -5834,7 +5918,7 @@ class FloatingOverlayService : Service() {
                 burstCheckValid = session.burstCheckValid,
                 burstCheckReady = session.burstCheckReady,
                 resinBudget = session.resinBudgetConfig,
-                batteryReading = thermalWatchdog.latestReading,
+                batteryReading = reading,
                 thermalState = thermalWatchdog.state,
                 resinClaimsCompleted = resinRuns
             )
@@ -5857,7 +5941,7 @@ class FloatingOverlayService : Service() {
         val resinPart = if (session.resinBudgetConfig.enabled) {
             " • Nhựa:${session.resinBudgetConfig.remainingResin(resinRuns)}"
         } else ""
-        val batPart = thermalWatchdog.latestReading?.let { " • ${it.shortLabel()}" } ?: ""
+        val batPart = (thermalBatteryGuard.latestReading ?: thermalWatchdog.latestReading)?.let { " • ${it.shortLabel()}" } ?: ""
         panelStatsText.text = "$stateLabel • Lượt:${session.loopCount} • $elapsedStr$qPart$resinPart$batPart"
         panelStatsText.setTextColor(
             when (session.state) {

@@ -355,6 +355,9 @@ object BotConfigBackup {
             appendLine("    \"mavuikaSpinHoldMs\": ${cleanDomain.mavuikaSpinHoldMs},")
             appendLine("    \"mavuikaSlotMapping\": \"${cleanDomain.mavuikaSlotMapping.encode()}\",")
             appendLine("    \"flinsSlotMapping\": \"${cleanDomain.flinsSlotMapping.encode()}\",")
+            appendLine("    \"rewardAnimWaitMs\": ${cleanDomain.rewardAnimWaitMs},")
+            appendLine("    \"runFromGateOnStart\": ${cleanDomain.runFromGateOnStart},")
+            appendLine("    \"comboOnlyInPlace\": ${cleanDomain.comboOnlyInPlace},")
             appendLine("    \"visionModeEnabled\": ${cleanDomain.visionModeEnabled},")
             appendLine("    \"maxVisionRuns\": ${cleanDomain.maxVisionRuns},")
             appendLine("    \"menuScale\": ${fmt(cleanDomain.menuScale)}")
@@ -613,6 +616,9 @@ object BotConfigBackup {
                     mavuikaSpinHoldMs = (dfRaw["mavuikaSpinHoldMs"] as? Number)?.toLong() ?: def.mavuikaSpinHoldMs,
                     mavuikaSlotMapping = TeamSlotMapping.decode(dfRaw["mavuikaSlotMapping"] as? String),
                     flinsSlotMapping = TeamSlotMapping.decode(dfRaw["flinsSlotMapping"] as? String),
+                    rewardAnimWaitMs = (dfRaw["rewardAnimWaitMs"] as? Number)?.toLong() ?: def.rewardAnimWaitMs,
+                    runFromGateOnStart = (dfRaw["runFromGateOnStart"] as? Boolean) ?: def.runFromGateOnStart,
+                    comboOnlyInPlace = (dfRaw["comboOnlyInPlace"] as? Boolean) ?: def.comboOnlyInPlace,
                     visionModeEnabled = (dfRaw["visionModeEnabled"] as? Boolean) ?: def.visionModeEnabled,
                     maxVisionRuns = (dfRaw["maxVisionRuns"] as? Number)?.toInt() ?: def.maxVisionRuns,
                     menuScale = (dfRaw["menuScale"] as? Number)?.toFloat() ?: def.menuScale
