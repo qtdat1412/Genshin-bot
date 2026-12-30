@@ -64,6 +64,17 @@ data class ResinRowSelection(
     val matchedLabel: String
 )
 
+enum class VisionAlertType {
+    INVENTORY_FULL,
+    CHALLENGE_FAILED,
+    RECONNECTING
+}
+
+data class VisionAlertMatch(
+    val type: VisionAlertType,
+    val matchedText: String
+)
+
 /**
  * Bộ khớp từ khóa OCR thuần Kotlin cho Bí cảnh & Cổ Thụ Hóa Thạch (tiếng Việt không dấu + tiếng Anh).
  * Tích hợp chốt chặn tuyệt đối Nguyên Thạch / Primogem trên từng hàng và hộp thoại xác nhận phụ.
@@ -127,6 +138,26 @@ object VisionTextMatcher {
         "tiep tuc",
         "khieu chien lai",
         "continue"
+    )
+
+    val INVENTORY_FULL_KEYWORDS: List<String> = listOf(
+        "tui do da day",
+        "da dat gioi han",
+        "inventory full",
+        "thanh di vat"
+    )
+
+    val CHALLENGE_FAILED_KEYWORDS: List<String> = listOf(
+        "khieu chien that bai",
+        "that bai",
+        "challenge failed",
+        "hoi sinh"
+    )
+
+    val RECONNECTING_KEYWORDS: List<String> = listOf(
+        "tai ket noi",
+        "mat ket noi",
+        "reconnecting"
     )
 
     private val USE_BUTTON_KEYWORDS: List<String> = listOf(
@@ -211,6 +242,29 @@ object VisionTextMatcher {
 
     fun matchesRetryContinue(boxes: List<VisionTextBox>): String? =
         firstMatchingText(boxes, RETRY_KEYWORDS)
+
+    fun matchesInventoryFull(boxes: List<VisionTextBox>): String? =
+        firstMatchingText(boxes, INVENTORY_FULL_KEYWORDS)
+
+    fun matchesChallengeFailed(boxes: List<VisionTextBox>): String? =
+        firstMatchingText(boxes, CHALLENGE_FAILED_KEYWORDS)
+
+    fun matchesReconnecting(boxes: List<VisionTextBox>): String? =
+        firstMatchingText(boxes, RECONNECTING_KEYWORDS)
+
+    /** Quét ngoại lệ AFK theo thứ tự ưu tiên: Mất kết nối -> Khiêu chiến thất bại -> Túi Thánh Di Vật đầy. */
+    fun detectAlert(
+        boxes: List<VisionTextBox>,
+        checkInventoryFull: Boolean = true
+    ): VisionAlertMatch? {
+        if (boxes.isEmpty()) return null
+        matchesReconnecting(boxes)?.let { return VisionAlertMatch(VisionAlertType.RECONNECTING, it) }
+        matchesChallengeFailed(boxes)?.let { return VisionAlertMatch(VisionAlertType.CHALLENGE_FAILED, it) }
+        if (checkInventoryFull) {
+            matchesInventoryFull(boxes)?.let { return VisionAlertMatch(VisionAlertType.INVENTORY_FULL, it) }
+        }
+        return null
+    }
 
     private fun firstMatchingText(boxes: List<VisionTextBox>, keywords: List<String>): String? {
         for (box in boxes) {

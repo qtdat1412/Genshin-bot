@@ -92,6 +92,8 @@ object DomainVisionEngine {
 
     suspend fun scanResinPopup(): VisionRoiScanResult? = scanRoi(DomainVisionRois.RESIN_POPUP)
 
+    suspend fun scanAlertPopup(): VisionRoiScanResult? = scanRoi(DomainVisionRois.RESIN_POPUP)
+
     suspend fun scanRetry(retryXPct: Float, retryYPct: Float): VisionRoiScanResult? =
         scanRoi(DomainVisionRois.retryRoi(retryXPct, retryYPct))
 

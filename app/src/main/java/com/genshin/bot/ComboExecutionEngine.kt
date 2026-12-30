@@ -11,6 +11,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.coroutineContext
 
 enum class GestureOutcome {
@@ -596,6 +597,7 @@ interface VisionPerceptionGateway {
     suspend fun scanLeftObjective(): List<VisionTextBox>
     suspend fun scanInteract(): List<VisionTextBox>
     suspend fun scanResinPopup(): VisionRoiScanResult?
+    suspend fun scanAlertPopup(): List<VisionTextBox> = scanResinPopup()?.boxes.orEmpty()
     suspend fun scanRetry(): List<VisionTextBox>
     suspend fun detectMinimapHeadingOffsetDeg(): Float?
 }
@@ -615,12 +617,17 @@ interface VisionActionGateway {
     fun inspectBurstReady(slot: Int): Boolean?
     fun onLog(message: String)
     fun onRunClaimed(completedRuns: Int)
+    fun consumeDeferredThermalStopReason(): String? = null
 }
 
 enum class VisionStopOutcome {
     COMPLETED_MAX_RUNS,
     STOPPED_AT_TREE_MANUAL,
     STOPPED_RESIN_EXHAUSTED,
+    STOPPED_INVENTORY_FULL,
+    STOPPED_CHALLENGE_FAILED,
+    STOPPED_NETWORK_DISCONNECTED,
+    STOPPED_THERMAL_BATTERY_GUARD,
     STOPPED_NO_MEDIA_PROJECTION,
     STOPPED_NO_ACCESSIBILITY,
     STOPPED_TREE_NOT_FOUND,
@@ -746,7 +753,11 @@ class VisionDomainCoordinator(
 
             // 2) Đánh combo song song VisionWatcher tự ngắt tức thì (2x debounce trên Dispatchers.Default)
             watchdog.beginPhase(DomainWatchdogPhase.COMBAT, nowMsProvider())
-            val clearedText = runCombatWithParallelWatcher(plan, cfg, nowMsProvider)
+            val combatResult = runCombatWithParallelWatcherDetailed(plan, cfg, nowMsProvider)
+            if (combatResult.abortOutcome != null) {
+                return VisionSessionReport(combatResult.abortOutcome, completedRuns, combatResult.detailText)
+            }
+            val clearedText = combatResult.clearedText
             if (!vision.isMediaProjectionReady()) {
                 actions.onLog("Quyền quay màn hình bị thu hồi giữa trận — Soi Q Tắt / Mắt Tắt, dừng an toàn")
                 return VisionSessionReport(VisionStopOutcome.STOPPED_NO_MEDIA_PROJECTION, completedRuns)
@@ -828,13 +839,29 @@ class VisionDomainCoordinator(
                 }
             }
 
-            val selection = if (popupScan != null) {
+            popupScan?.let { scan ->
+                VisionTextMatcher.matchesReconnecting(scan.boxes)?.let { hit ->
+                    if (!waitForNetworkRecovery(hit, nowMsProvider)) {
+                        return VisionSessionReport(VisionStopOutcome.STOPPED_NETWORK_DISCONNECTED, completedRuns, hit)
+                    }
+                    popupScan = withContext(watcherDispatcher) { vision.scanResinPopup() }
+                }
+            }
+            val finalPopupScan = popupScan
+            if (finalPopupScan != null) {
+                VisionTextMatcher.matchesInventoryFull(finalPopupScan.boxes)?.let { hit ->
+                    actions.onLog("Túi Thánh Di Vật đầy - dừng an toàn")
+                    return VisionSessionReport(VisionStopOutcome.STOPPED_INVENTORY_FULL, completedRuns, hit)
+                }
+            }
+
+            val selection = if (finalPopupScan != null) {
                 VisionTextMatcher.selectSafeResinUsePoint(
                     mode = cfg.claimMode,
-                    boxes = popupScan.boxes,
-                    roiWidthPx = popupScan.bitmapWidth,
-                    roiHeightPx = popupScan.bitmapHeight,
-                    popupRoi = popupScan.roi
+                    boxes = finalPopupScan.boxes,
+                    roiWidthPx = finalPopupScan.bitmapWidth,
+                    roiHeightPx = finalPopupScan.bitmapHeight,
+                    popupRoi = finalPopupScan.roi
                 )
             } else null
 
@@ -846,10 +873,14 @@ class VisionDomainCoordinator(
             actions.onLog("Xả ${cfg.claimMode.shortLabel} (${selection.matchedLabel})")
             actions.tapPercent(selection.xPct, selection.yPct)
 
-            // Xử lý hộp thoại Xác nhận phụ nếu có (VD: Nhựa Dễ Vỡ / Nhựa Khoảnh Khắc)
+            // Xử lý hộp thoại Xác nhận phụ hoặc cảnh báo Túi đầy sau khi bấm Dùng nhựa
             delay(CONFIRM_CHECK_DELAY_MS)
             val confirmScan = withContext(watcherDispatcher) { vision.scanResinPopup() }
             if (confirmScan != null) {
+                VisionTextMatcher.matchesInventoryFull(confirmScan.boxes)?.let { hit ->
+                    actions.onLog("Túi Thánh Di Vật đầy - dừng an toàn")
+                    return VisionSessionReport(VisionStopOutcome.STOPPED_INVENTORY_FULL, completedRuns, hit)
+                }
                 val confirmPt = VisionTextMatcher.findSafeConfirmPoint(
                     boxes = confirmScan.boxes,
                     roiWidthPx = confirmScan.bitmapWidth,
@@ -866,6 +897,17 @@ class VisionDomainCoordinator(
             actions.onRunClaimed(completedRuns)
 
             delay(POST_CLAIM_REWARD_WAIT_MS)
+
+            // Kiểm tra bảo vệ nhiệt độ & pin hoãn dừng (đánh nốt + xả nhựa xong ván này mới dừng)
+            val deferredThermalStop = actions.consumeDeferredThermalStopReason()
+            if (deferredThermalStop != null) {
+                actions.onLog(deferredThermalStop)
+                return VisionSessionReport(
+                    VisionStopOutcome.STOPPED_THERMAL_BATTERY_GUARD,
+                    completedRuns,
+                    deferredThermalStop
+                )
+            }
 
             val autoStopReason = comboEngine.session.checkAutoStop(nowMsProvider())
             if (autoStopReason != null) {
@@ -903,6 +945,12 @@ class VisionDomainCoordinator(
         return VisionSessionReport(VisionStopOutcome.COMPLETED_MAX_RUNS, completedRuns)
     }
 
+    private data class CombatWatcherOutcome(
+        val clearedText: String? = null,
+        val abortOutcome: VisionStopOutcome? = null,
+        val detailText: String? = null
+    )
+
     /**
      * Chạy song song `VisionWatcher` trên `Dispatchers.Default` (xác nhận 2 khung hình liên tiếp 250-300ms) và `comboJob`.
      * Luôn giữ đúng `comboEngine.activeSlot` thực tế khi bị ngắt giữa chừng (không tự reset mù về Slot 1).
@@ -911,16 +959,29 @@ class VisionDomainCoordinator(
         plan: ResinPlan,
         cfg: DomainFarmConfig,
         nowMsProvider: () -> Long = { System.currentTimeMillis() }
-    ): String? = coroutineScope {
+    ): String? = runCombatWithParallelWatcherDetailed(plan, cfg, nowMsProvider).clearedText
+
+    private suspend fun runCombatWithParallelWatcherDetailed(
+        plan: ResinPlan,
+        cfg: DomainFarmConfig,
+        nowMsProvider: () -> Long = { System.currentTimeMillis() }
+    ): CombatWatcherOutcome = coroutineScope {
         comboEngine.resetDomainCleared()
         val startSlot = plan.startActiveSlot.coerceIn(1, 4)
         val lockedSteps = ResinDomainConfig.enforceAnimationLocks(
             ResinDomainConfig.withSlots(plan.steps, startActive = startSlot)
         )
+        val networkPaused = AtomicBoolean(false)
+        val abortOutcomeRef = AtomicReference<VisionStopOutcome?>(null)
+        val abortDetailRef = AtomicReference<String?>(null)
 
         val comboJob: Job = launch {
             var rotations = 0
-            while (isActive && !comboEngine.domainCleared && rotations < MAX_VISION_COMBAT_ROTATIONS) {
+            while (isActive && !comboEngine.domainCleared && abortOutcomeRef.get() == null && rotations < MAX_VISION_COMBAT_ROTATIONS) {
+                while (isActive && networkPaused.get() && abortOutcomeRef.get() == null) {
+                    delay(pollIntervalMs)
+                }
+                if (!isActive || comboEngine.domainCleared || abortOutcomeRef.get() != null) break
                 if (comboEngine.activeSlot != startSlot) {
                     val syncBtn = MobilePartySlotMapper.slotButtonFor(comboEngine.activeSlot, startSlot)
                     if (syncBtn != null) {
@@ -931,13 +992,16 @@ class VisionDomainCoordinator(
                             actions.tapButton(syncBtn)
                             comboEngine.syncActiveSlotAfterSwitch(syncBtn)
                         }
-                        if (!isActive || comboEngine.domainCleared) break
+                        if (!isActive || comboEngine.domainCleared || abortOutcomeRef.get() != null) break
                         delay(ResinDomainConfig.MAVUIKA_SWITCH_DELAY_MS)
                     }
                 }
                 comboEngine.session.recordLoop()
                 for (raw in lockedSteps) {
-                    if (!isActive || comboEngine.domainCleared) break
+                    while (isActive && networkPaused.get() && abortOutcomeRef.get() == null) {
+                        delay(pollIntervalMs)
+                    }
+                    if (!isActive || comboEngine.domainCleared || abortOutcomeRef.get() != null) break
                     if (MobilePartySlotMapper.isSwitchButton(raw.button) && raw.slot in 1..4) {
                         val fromSlot = comboEngine.activeSlot
                         val toSlot = raw.slot
@@ -948,7 +1012,7 @@ class VisionDomainCoordinator(
                             actions.tapButton(mappedBtn)
                             comboEngine.syncActiveSlotAfterSwitch(mappedBtn)
                         }
-                        if (!isActive || comboEngine.domainCleared) break
+                        if (!isActive || comboEngine.domainCleared || abortOutcomeRef.get() != null) break
                         delay(raw.delayMs.coerceAtLeast(80L))
                         continue
                     }
@@ -959,12 +1023,12 @@ class VisionDomainCoordinator(
                         raw.copy(slot = comboEngine.activeSlot)
                     }
                     executeSingleComboAction(actionToRun, cfg) {
-                        isActive && !comboEngine.domainCleared
+                        isActive && !comboEngine.domainCleared && !networkPaused.get() && abortOutcomeRef.get() == null
                     }
-                    if (!isActive || comboEngine.domainCleared) break
+                    if (!isActive || comboEngine.domainCleared || abortOutcomeRef.get() != null) break
                 }
                 rotations++
-                if (isActive && !comboEngine.domainCleared) {
+                if (isActive && !comboEngine.domainCleared && abortOutcomeRef.get() == null) {
                     delay(ResinDomainConfig.LOOP_COOLDOWN_MS)
                 }
             }
@@ -972,6 +1036,7 @@ class VisionDomainCoordinator(
 
         val watcherJob: Job = launch(watcherDispatcher) {
             val debouncer = DomainClearDebouncer(DomainClearDebouncer.DEFAULT_REQUIRED_FRAMES)
+            var pollCount = 0
             while (isActive && comboJob.isActive && !comboEngine.domainCleared) {
                 if (!vision.isMediaProjectionReady()) {
                     comboJob.cancel()
@@ -985,6 +1050,47 @@ class VisionDomainCoordinator(
                     break
                 }
                 val topBoxes = vision.scanTopBanner()
+
+                // Quét ngoại lệ AFK: thất bại / mất kết nối / túi đầy
+                val topAlert = VisionTextMatcher.detectAlert(topBoxes, checkInventoryFull = false)
+                val popupAlert = if (topAlert == null && pollCount % 2 == 0) {
+                    VisionTextMatcher.detectAlert(vision.scanAlertPopup(), checkInventoryFull = true)
+                } else null
+                pollCount++
+
+                val alert = topAlert ?: popupAlert
+                if (alert != null) {
+                    when (alert.type) {
+                        VisionAlertType.CHALLENGE_FAILED -> {
+                            abortOutcomeRef.set(VisionStopOutcome.STOPPED_CHALLENGE_FAILED)
+                            abortDetailRef.set(alert.matchedText)
+                            actions.onLog("Khiêu chiến thất bại / tử trận (\"${alert.matchedText}\") — hủy combo, dừng an toàn")
+                            comboJob.cancel()
+                            break
+                        }
+                        VisionAlertType.INVENTORY_FULL -> {
+                            abortOutcomeRef.set(VisionStopOutcome.STOPPED_INVENTORY_FULL)
+                            abortDetailRef.set(alert.matchedText)
+                            actions.onLog("Túi Thánh Di Vật đầy - dừng an toàn")
+                            comboJob.cancel()
+                            break
+                        }
+                        VisionAlertType.RECONNECTING -> {
+                            networkPaused.set(true)
+                            val recovered = waitForNetworkRecovery(alert.matchedText, nowMsProvider)
+                            networkPaused.set(false)
+                            if (!recovered) {
+                                abortOutcomeRef.set(VisionStopOutcome.STOPPED_NETWORK_DISCONNECTED)
+                                abortDetailRef.set(alert.matchedText)
+                                comboJob.cancel()
+                                break
+                            }
+                            debouncer.reset()
+                            continue
+                        }
+                    }
+                }
+
                 val topHit = VisionTextMatcher.findDomainClearedText(topBoxes, emptyList())
                 val leftHit = if (topHit == null) {
                     VisionTextMatcher.findDomainClearedText(emptyList(), vision.scanLeftObjective())
@@ -1011,7 +1117,37 @@ class VisionDomainCoordinator(
         } finally {
             watcherJob.cancel()
         }
-        comboEngine.lastClearedBannerText
+        val finalAbort = abortOutcomeRef.get()
+        CombatWatcherOutcome(
+            clearedText = if (finalAbort == null) comboEngine.lastClearedBannerText else null,
+            abortOutcome = finalAbort,
+            detailText = abortDetailRef.get()
+        )
+    }
+
+    /** Tạm dừng mọi thao tác chạm khi thấy thông báo mất kết nối / tái kết nối, chờ tối đa 25s. */
+    private suspend fun waitForNetworkRecovery(
+        initialMatch: String,
+        nowMsProvider: () -> Long
+    ): Boolean {
+        actions.onLog("Mất kết nối (\"$initialMatch\") — tạm dừng chạm chờ mạng ổn định (tối đa ${RECONNECT_MAX_WAIT_MS / 1000}s)")
+        val startMs = nowMsProvider()
+        while (coroutineContext.isActive) {
+            delay(pollIntervalMs)
+            val popup = withContext(watcherDispatcher) { vision.scanAlertPopup() }
+            val top = withContext(watcherDispatcher) { vision.scanTopBanner() }
+            val stillReconnecting = VisionTextMatcher.matchesReconnecting(popup) != null ||
+                VisionTextMatcher.matchesReconnecting(top) != null
+            if (!stillReconnecting) {
+                actions.onLog("Mạng đã ổn định — tiếp tục chạy")
+                return true
+            }
+            if ((nowMsProvider() - startMs) >= RECONNECT_MAX_WAIT_MS) {
+                actions.onLog("Mất kết nối quá ${RECONNECT_MAX_WAIT_MS / 1000}s — dừng an toàn")
+                return false
+            }
+        }
+        return false
     }
 
     private suspend fun executeSingleComboAction(
@@ -1143,6 +1279,7 @@ class VisionDomainCoordinator(
         const val RESPAWN_RELOAD_WAIT_MS = 5_500L
         const val WATCHDOG_RESCUE_WALK_MS = 1_400L
         const val WATCHDOG_RESCUE_RETRY_WAIT_MS = 2_500L
+        const val RECONNECT_MAX_WAIT_MS = 25_000L
         const val MAX_VISION_COMBAT_ROTATIONS = 12
     }
 }

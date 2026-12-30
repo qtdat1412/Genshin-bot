@@ -105,6 +105,7 @@ class FloatingOverlayService : Service() {
     private val toggleDebouncer = ToggleDebouncer(ToggleDebouncer.DEFAULT_DEBOUNCE_MS)
     private val foregroundGameGuard = ForegroundGameGuard()
     private val thermalWatchdog = ThermalBatteryWatchdog()
+    private val thermalBatteryGuard = ThermalBatteryGuard()
 
     private var humanizedInputEnabled = true
     private var emergencyKeyConfig = EmergencyKeyConfig.DEFAULT
@@ -140,7 +141,20 @@ class FloatingOverlayService : Service() {
             val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
             val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, 0)
             val reading = BatteryReading.fromAndroidExtras(tempTenths, level, scale, status) ?: return
-            when (val act = thermalWatchdog.evaluate(reading, session.isRunning)) {
+            val isMidDomainRun = runningResinMode && domainFarmConfig.visionModeEnabled && session.isRunning
+            when (val guardAct = thermalBatteryGuard.evaluate(reading, session.isRunning, isMidDomainRun)) {
+                is ThermalBatteryGuardDecision.DeferStopAfterCurrentRun -> {
+                    logAndRefresh(guardAct.reason)
+                }
+                is ThermalBatteryGuardDecision.StopNow -> {
+                    stopBot(guardAct.reason)
+                    Toast.makeText(this@FloatingOverlayService, guardAct.reason, Toast.LENGTH_LONG).show()
+                }
+                is ThermalBatteryGuardDecision.Ok -> Unit
+            }
+            // Cập nhật số đo cho watchdog nền; khi đang chạy Xả nhựa Vision có ThermalBatteryGuard bật thì để guard hoãn dừng cuối ván.
+            val delegateToLegacyWatchdog = !(isMidDomainRun && thermalBatteryGuard.config.enabled)
+            when (val act = thermalWatchdog.evaluate(reading, session.isRunning && delegateToLegacyWatchdog)) {
                 is ThermalGuardAction.Warn -> logAndRefresh(act.reason)
                 is ThermalGuardAction.AutoPause -> {
                     pauseForSafetyGuard(act.reason)
@@ -555,6 +569,8 @@ class FloatingOverlayService : Service() {
             }
             override suspend fun scanResinPopup(): VisionRoiScanResult? =
                 withContext(Dispatchers.Default) { DomainVisionEngine.scanResinPopup() }
+            override suspend fun scanAlertPopup(): List<VisionTextBox> =
+                withContext(Dispatchers.Default) { DomainVisionEngine.scanAlertPopup()?.boxes.orEmpty() }
             override suspend fun scanRetry(): List<VisionTextBox> {
                 val (rx, ry) = ButtonCoordsStore.getExtra(this@FloatingOverlayService, DomainExtraButton.CONTINUE_CHALLENGE)
                 return withContext(Dispatchers.Default) { DomainVisionEngine.scanRetry(rx, ry)?.boxes.orEmpty() }
@@ -671,8 +687,12 @@ class FloatingOverlayService : Service() {
                 session.domainClaimCountOverride = completedRuns
                 refreshPanelInfo()
             }
+
+            override fun consumeDeferredThermalStopReason(): String? =
+                thermalBatteryGuard.consumeDeferredStopAfterRun()
         }
 
+        thermalBatteryGuard.clearPendingStop()
         val coordinator = VisionDomainCoordinator(comboEngine, visionGateway, actionGateway)
         visionJob = visionScope.launch {
             val report = coordinator.runFullAuto(plan, cfg) { nowMs() }
@@ -683,6 +703,11 @@ class FloatingOverlayService : Service() {
                     VisionStopOutcome.COMPLETED_MAX_RUNS -> "Đôi mắt: xong ${report.completedRuns} lượt"
                     VisionStopOutcome.STOPPED_AT_TREE_MANUAL -> "Đôi mắt: dừng tại Cổ Thụ (Thủ công)"
                     VisionStopOutcome.STOPPED_RESIN_EXHAUSTED -> "Đôi mắt: hết ${cfg.claimMode.shortLabel}"
+                    VisionStopOutcome.STOPPED_INVENTORY_FULL -> "Túi Thánh Di Vật đầy - dừng an toàn"
+                    VisionStopOutcome.STOPPED_CHALLENGE_FAILED -> "Khiêu chiến thất bại - dừng an toàn"
+                    VisionStopOutcome.STOPPED_NETWORK_DISCONNECTED -> "Mất kết nối quá 25s - dừng an toàn"
+                    VisionStopOutcome.STOPPED_THERMAL_BATTERY_GUARD ->
+                        report.lastDetectedText ?: "Bảo vệ nhiệt & pin - dừng an toàn"
                     VisionStopOutcome.STOPPED_NO_MEDIA_PROJECTION -> "Thiếu quyền Ghi màn hình"
                     VisionStopOutcome.STOPPED_NO_ACCESSIBILITY -> "Thiếu quyền Trợ năng"
                     VisionStopOutcome.STOPPED_TREE_NOT_FOUND -> "Không thấy Cổ Thụ"
@@ -1358,6 +1383,7 @@ class FloatingOverlayService : Service() {
         selectedResinTeam = loaded.selectedResinTeam ?: ResinTeam.MAVUIKA
         humanizedInputEnabled = loaded.humanizedInputEnabled
         thermalWatchdog.config = loaded.thermalBatteryConfig
+        thermalBatteryGuard.config = ThermalBatteryGuardStore.load(this)
         emergencyKeyConfig = loaded.emergencyKeyConfig
         savedMenuX = loaded.menuX
         savedMenuY = loaded.menuY
@@ -4286,6 +4312,64 @@ class FloatingOverlayService : Service() {
             rightContentContainer.post { rebuildRightContent(density) }
         })
         rightContentContainer.addView(runsRow)
+
+        // 4b. Bảo vệ nhiệt & pin chủ động (Dark Matte phẳng, mặc định BẬT 43°C / 15% không sạc)
+        val tgCfg = thermalBatteryGuard.config.sanitized()
+        val thermalBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(UiTheme.dp(8, density), UiTheme.dp(6, density), UiTheme.dp(8, density), UiTheme.dp(6, density))
+            background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 6f, density)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = UiTheme.dp(6, density) }
+        }
+        val swThermalGuard = createStyledSwitch("Bảo vệ nhiệt & pin (${thermalBatteryGuard.statusLabel()})").apply {
+            textSize = 10.5f
+            isChecked = tgCfg.enabled
+            setOnCheckedChangeListener { _, isChecked ->
+                thermalBatteryGuard.config = thermalBatteryGuard.config.copy(enabled = isChecked).sanitized()
+                ThermalBatteryGuardStore.save(this@FloatingOverlayService, thermalBatteryGuard.config)
+                logAndRefresh(
+                    if (isChecked) "Bật Bảo vệ nhiệt & pin (${thermalBatteryGuard.config.shortLabel()})"
+                    else "Tắt Bảo vệ nhiệt & pin"
+                )
+                rightContentContainer.post { rebuildRightContent(density) }
+            }
+        }
+        thermalBox.addView(swThermalGuard)
+        if (tgCfg.enabled) {
+            val tgQuickRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = UiTheme.dp(4, density) }
+            }
+            listOf(41f, 43f, 45f).forEach { tempOpt ->
+                val selected = kotlin.math.abs(tgCfg.maxTempCelsius - tempOpt) < 0.5f
+                tgQuickRow.addView(
+                    makeChip("${tempOpt.toInt()}°C", selected, density, endMarginDp = 3) {
+                        thermalBatteryGuard.config = thermalBatteryGuard.config.copy(maxTempCelsius = tempOpt).sanitized()
+                        ThermalBatteryGuardStore.save(this, thermalBatteryGuard.config)
+                        rightContentContainer.post { rebuildRightContent(density) }
+                    }
+                )
+            }
+            listOf(15, 20).forEachIndexed { idx, batOpt ->
+                val selected = tgCfg.minBatteryPercent == batOpt
+                tgQuickRow.addView(
+                    makeChip("$batOpt%", selected, density, endMarginDp = if (idx == 0) 3 else 0) {
+                        thermalBatteryGuard.config = thermalBatteryGuard.config.copy(minBatteryPercent = batOpt).sanitized()
+                        ThermalBatteryGuardStore.save(this, thermalBatteryGuard.config)
+                        rightContentContainer.post { rebuildRightContent(density) }
+                    }
+                )
+            }
+            thermalBox.addView(tgQuickRow)
+        }
+        rightContentContainer.addView(thermalBox)
 
         // 5. Nút Bắt đầu (#2F855A) / Dừng (#C53030)
         val plan = currentSelectedResinPlan() ?: ResinDomainConfig.presetPlan(ResinTeam.MAVUIKA)
