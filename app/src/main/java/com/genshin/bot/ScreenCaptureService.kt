@@ -39,6 +39,8 @@ class ScreenCaptureService : Service() {
 
     @Volatile
     private var mediaProjection: MediaProjection? = null
+    @Volatile
+    private var stoppingIntentionally = false
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var captureThread: HandlerThread? = null
@@ -70,7 +72,9 @@ class ScreenCaptureService : Service() {
     // Đăng ký trên main handler để onStop không đua với onStartCommand/onDestroy.
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
+            val revokedBySystem = !stoppingIntentionally && mediaProjection != null
             shutdown()
+            onProjectionStopped?.invoke(revokedBySystem)
         }
     }
 
@@ -119,6 +123,7 @@ class ScreenCaptureService : Service() {
         }
 
         releaseAll()
+        stoppingIntentionally = false
 
         // Android 14: token chỉ dùng được 1 lần, có thể ném SecurityException.
         val projection = runCatching {
@@ -168,14 +173,21 @@ class ScreenCaptureService : Service() {
         newReader.setOnImageAvailableListener({ reader ->
             val img = runCatching { reader.acquireLatestImage() }.getOrNull()
                 ?: return@setOnImageAvailableListener
-            synchronized(frameLock) {
-                if (reader !== imageReader) {
-                    runCatching { img.close() }
-                    return@setOnImageAvailableListener
+            var handedOff = false
+            try {
+                synchronized(frameLock) {
+                    if (reader !== imageReader) {
+                        return@setOnImageAvailableListener
+                    }
+                    runCatching { latestImage?.close() }
+                    latestImage = img
+                    latestFrameAtMs = SystemClock.elapsedRealtime()
+                    handedOff = true
                 }
-                runCatching { latestImage?.close() }
-                latestImage = img
-                latestFrameAtMs = SystemClock.elapsedRealtime()
+            } finally {
+                if (!handedOff) {
+                    runCatching { img.close() }
+                }
             }
         }, handler)
 
@@ -359,6 +371,7 @@ class ScreenCaptureService : Service() {
 
     /** Dừng soi màu, nhả MediaProjection và tắt thông báo. An toàn khi gọi nhiều lần từ bất kỳ thread nào. */
     fun shutdown() {
+        stoppingIntentionally = true
         if (Looper.myLooper() != Looper.getMainLooper()) {
             mainHandler.post { shutdown() }
             return
@@ -470,6 +483,9 @@ class ScreenCaptureService : Service() {
 
         @Volatile
         var instance: ScreenCaptureService? = null
+
+        @Volatile
+        var onProjectionStopped: ((revokedBySystem: Boolean) -> Unit)? = null
 
         fun computeCaptureDimensions(
             rawWidth: Int,

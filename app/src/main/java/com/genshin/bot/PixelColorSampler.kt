@@ -190,15 +190,22 @@ object PixelColorSampler {
             maxRingVal = cVal
         }
 
-        // Bỏ 2 điểm dị biệt cao nhất (tia lửa skill) khi đủ mẫu vòng viền.
+        // Bỏ 2 điểm dị biệt cao nhất (tia lửa skill / chớp sáng nền) khi đủ mẫu vòng viền.
         val robustRingSat = if (count >= 3) {
             ringSats.sort()
             ringSats[count - 3]
         } else {
             avgRingSat
         }
+        val robustRingVal = if (count >= 3) {
+            ringVals.sort()
+            ringVals[count - 3]
+        } else {
+            avgRingVal
+        }
 
         val ringEffectiveSat = maxOf(avgRingSat, robustRingSat * 0.85f)
+        val ringEffectiveVal = minOf(avgRingVal, robustRingVal)
         val minRingMatch = if (count >= 4) 3 else count
 
         val centerColored = cSat >= thresholds.minColoredSat && cVal >= thresholds.minColoredVal
@@ -208,13 +215,13 @@ object PixelColorSampler {
         val centerGlow = cSat >= thresholds.minGlowSat && cVal >= thresholds.minGlowVal
         val ringGlow = count > 0 &&
             ringEffectiveSat >= thresholds.minGlowSat &&
-            avgRingVal >= thresholds.minGlowVal &&
-            avgRingVal >= thresholds.minGlowRingVal
+            ringEffectiveVal >= thresholds.minGlowVal &&
+            ringEffectiveVal >= thresholds.minGlowRingVal
         val isElementalGlow = centerGlow || ringGlow
 
         val isBrightCoreGlow = cVal >= thresholds.minBrightCoreVal &&
-            avgRingVal >= thresholds.minBrightRingVal &&
-            maxOf(cSat, ringEffectiveSat) >= thresholds.minBrightMinSat
+            ringEffectiveVal >= thresholds.minBrightRingVal &&
+            maxOf(cSat, robustRingSat) >= thresholds.minBrightMinSat
 
         val (ready, reason) = when {
             isElementalColored -> true to "Màu nguyên tố"

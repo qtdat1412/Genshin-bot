@@ -688,6 +688,8 @@ class FloatingOverlayService : Service() {
                     VisionStopOutcome.STOPPED_TREE_NOT_FOUND -> "Không thấy Cổ Thụ"
                     VisionStopOutcome.STOPPED_RETRY_NOT_FOUND -> "Không thấy nút Tiếp tục"
                     VisionStopOutcome.STOPPED_COMBAT_TIMEOUT -> "Quá thời gian đánh"
+                    VisionStopOutcome.STOPPED_WATCHDOG_STUCK ->
+                        "Watchdog kẹt pha: ${report.lastDetectedText ?: "không rõ"}"
                     VisionStopOutcome.STOPPED_SESSION_LIMIT -> "Đạt giới hạn phiên"
                     VisionStopOutcome.CANCELLED -> null
                 }
@@ -1208,6 +1210,33 @@ class FloatingOverlayService : Service() {
             if (sticky != null) {
                 batteryReceiver.onReceive(this, sticky)
             }
+        }
+        ScreenCaptureService.onProjectionStopped = { revokedBySystem ->
+            layoutHandler.post {
+                if (!isServiceDestroyed) {
+                    handleMediaProjectionStopped(revokedBySystem)
+                }
+            }
+        }
+    }
+
+    private fun handleMediaProjectionStopped(revokedBySystem: Boolean) {
+        visionJob?.cancel()
+        visionJob = null
+        if (runningResinMode && domainFarmConfig.visionModeEnabled) {
+            val msg = if (revokedBySystem) {
+                "Hệ thống thu hồi quyền quay màn hình — Soi Q Tắt / Mắt Tắt, dừng an toàn"
+            } else {
+                "Đã tắt quyền quay màn hình — Soi Q Tắt / Mắt Tắt"
+            }
+            stopBot(msg)
+        } else {
+            val msg = if (revokedBySystem) {
+                "Hệ thống thu hồi quyền quay màn hình — Soi Q Tắt / Mắt Tắt"
+            } else {
+                "Soi Q Tắt / Mắt Tắt"
+            }
+            logAndRefresh(msg)
         }
     }
 
@@ -2519,7 +2548,13 @@ class FloatingOverlayService : Service() {
 
     private fun computeTwoLayerSpec(density: Float): TwoLayerPanelLayout {
         val (screenW, screenH) = getRealScreenSize()
-        return OverlayRuntimePolicy.computeTwoLayerPanelLayout(screenW, screenH, density, menuScale)
+        return OverlayRuntimePolicy.computeTwoLayerPanelLayout(
+            screenW,
+            screenH,
+            density,
+            menuScale,
+            getSafeOverlayInsets()
+        )
     }
 
     private fun computePanelDimensions(density: Float): Pair<Int, Int> {
@@ -2587,12 +2622,13 @@ class FloatingOverlayService : Service() {
 
         val (panelW, panelH) = computePanelDimensions(density)
         val (screenW, screenH) = getRealScreenSize()
-        val defaultX = UiTheme.dp(24, density)
-        val defaultY = UiTheme.dp(24, density)
+        val safeInsets = getSafeOverlayInsets()
+        val defaultX = UiTheme.dp(24, density) + safeInsets.left
+        val defaultY = UiTheme.dp(24, density) + safeInsets.top
         val rawX = if (savedMenuX != OverlayPrefsState.UNSET_MENU_COORD) savedMenuX else defaultX
         val rawY = if (savedMenuY != OverlayPrefsState.UNSET_MENU_COORD) savedMenuY else defaultY
-        val (clampedX, clampedY) = OverlayRuntimePolicy.clampFreeDragPosition(
-            rawX, rawY, panelW, panelH, screenW, screenH
+        val (clampedX, clampedY) = OverlayRuntimePolicy.clampInSafeBounds(
+            rawX, rawY, panelW, panelH, screenW, screenH, safeInsets
         )
         panelParams = WindowManager.LayoutParams(
             panelW,
@@ -2611,20 +2647,32 @@ class FloatingOverlayService : Service() {
         }
 
         panelView = buildPanelView(density)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            panelView.setOnApplyWindowInsetsListener { v, insets ->
+                scheduleRelayoutForScreenChange()
+                v.onApplyWindowInsets(insets)
+            }
+            bubbleContainer.setOnApplyWindowInsetsListener { v, insets ->
+                scheduleRelayoutForScreenChange()
+                v.onApplyWindowInsets(insets)
+            }
+        }
         applyPanelSizing(density)
         clampAndAddBubble()
     }
 
     private fun clampAndAddBubble() {
         val (screenW, screenH) = getRealScreenSize()
+        val safeInsets = getSafeOverlayInsets()
         bubbleParams.gravity = Gravity.TOP or Gravity.START
-        val (cx, cy) = OverlayRuntimePolicy.clampFreeDragPosition(
+        val (cx, cy) = OverlayRuntimePolicy.clampInSafeBounds(
             bubbleParams.x,
             bubbleParams.y,
             bubbleParams.width,
             bubbleParams.height,
             screenW,
-            screenH
+            screenH,
+            safeInsets
         )
         bubbleParams.x = cx
         bubbleParams.y = cy
@@ -2712,15 +2760,27 @@ class FloatingOverlayService : Service() {
         private var pinchStartSpanPx = 0f
         private var pinchStartScale = DomainFarmConfig.DEFAULT_MENU_SCALE
 
-        private fun isRawPointInsideScaledView(view: View?, rawX: Float, rawY: Float): Boolean {
+        private fun isRawPointInsideScaledView(
+            view: View?,
+            rawX: Float,
+            rawY: Float,
+            extraPadXPx: Float = 0f,
+            extraPadYPx: Float = 0f
+        ): Boolean {
             if (view == null || !view.isShown || view.width <= 0 || view.height <= 0) return false
             val loc = IntArray(2)
             view.getLocationOnScreen(loc)
-            val s = OverlayRuntimePolicy.clampMenuScale(menuScale)
-            val scaledW = view.width * s
-            val scaledH = view.height * s
-            return rawX >= loc[0] && rawX <= loc[0] + scaledW &&
-                rawY >= loc[1] && rawY <= loc[1] + scaledH
+            return OverlayRuntimePolicy.isPointInScaledHitBox(
+                rawX = rawX,
+                rawY = rawY,
+                viewLeftPx = loc[0],
+                viewTopPx = loc[1],
+                viewWidthPx = view.width,
+                viewHeightPx = view.height,
+                menuScale = menuScale,
+                extraPadXPx = extraPadXPx,
+                extraPadYPx = extraPadYPx
+            )
         }
 
         private fun cancelChildTouches(sourceEvent: MotionEvent) {
@@ -2754,13 +2814,14 @@ class FloatingOverlayService : Service() {
             val (screenW, screenH) = getRealScreenSize()
             val centeredX = panelParams.x + (oldW - spec.outerWidthPx) / 2
             val centeredY = panelParams.y + (oldH - spec.outerHeightPx) / 2
-            val (cx, cy) = OverlayRuntimePolicy.clampFreeDragPosition(
+            val (cx, cy) = OverlayRuntimePolicy.clampInSafeBounds(
                 centeredX,
                 centeredY,
                 spec.outerWidthPx,
                 spec.outerHeightPx,
                 screenW,
-                screenH
+                screenH,
+                getSafeOverlayInsets()
             )
             panelParams.gravity = Gravity.TOP or Gravity.START
             panelParams.width = spec.outerWidthPx
@@ -2813,7 +2874,15 @@ class FloatingOverlayService : Service() {
                     isDragging = false
                     isPinching = false
                     multiTouchLocked = false
-                    downOnSeekBar = isRawPointInsideScaledView(panelOpacitySeekBar, ev.rawX, ev.rawY)
+                    val seekPadY = 12f * resources.displayMetrics.density
+                    val seekPadX = 6f * resources.displayMetrics.density
+                    downOnSeekBar = isRawPointInsideScaledView(
+                        panelOpacitySeekBar,
+                        ev.rawX,
+                        ev.rawY,
+                        extraPadXPx = seekPadX,
+                        extraPadYPx = seekPadY
+                    )
                     downOnContentScroll = isRawPointInsideScaledView(panelContentScrollView, ev.rawX, ev.rawY)
                     return super.dispatchTouchEvent(ev)
                 }
@@ -2849,13 +2918,14 @@ class FloatingOverlayService : Service() {
                     }
                     if (isDragging) {
                         val (screenW, screenH) = getRealScreenSize()
-                        val (cx, cy) = OverlayRuntimePolicy.clampFreeDragPosition(
+                        val (cx, cy) = OverlayRuntimePolicy.clampInSafeBounds(
                             startParamX + dx.roundToInt(),
                             startParamY + dy.roundToInt(),
                             panelParams.width,
                             panelParams.height,
                             screenW,
-                            screenH
+                            screenH,
+                            getSafeOverlayInsets()
                         )
                         panelParams.gravity = Gravity.TOP or Gravity.START
                         panelParams.x = cx
@@ -5004,13 +5074,14 @@ class FloatingOverlayService : Service() {
         panelParams.width = panelW
         panelParams.height = panelH
         val (screenW, screenH) = getRealScreenSize()
-        val (cx, cy) = OverlayRuntimePolicy.clampFreeDragPosition(
+        val (cx, cy) = OverlayRuntimePolicy.clampInSafeBounds(
             panelParams.x,
             panelParams.y,
             panelW,
             panelH,
             screenW,
-            screenH
+            screenH,
+            getSafeOverlayInsets()
         )
         panelParams.x = cx
         panelParams.y = cy
@@ -5342,9 +5413,9 @@ class FloatingOverlayService : Service() {
         val density = resources.displayMetrics.density
         if (::panelServiceBadge.isInitialized) {
             val accOk = BotAccessibilityService.instance != null
-            val capOk = ScreenCaptureService.instance != null
+            val capOk = ScreenCaptureService.instance?.hasActiveProjection() == true
             val accLabel = if (accOk) "Trợ năng Bật" else "Trợ năng Tắt"
-            val capLabel = if (capOk) "Soi Q Bật" else "Soi Q Tắt"
+            val capLabel = if (capOk) "Soi Q / Mắt Bật" else "Soi Q Tắt / Mắt Tắt"
             panelServiceBadge.text = "$accLabel • $capLabel"
             panelServiceBadge.setTextColor(if (accOk) UiTheme.SUCCESS_TEXT else UiTheme.DANGER_TEXT)
         }
@@ -5450,10 +5521,11 @@ class FloatingOverlayService : Service() {
         }
         val density = resources.displayMetrics.density
         val (screenW, screenH) = getRealScreenSize()
+        val safeInsets = getSafeOverlayInsets()
 
         bubbleParams.gravity = Gravity.TOP or Gravity.START
-        val (bx, by) = OverlayRuntimePolicy.clampFreeDragPosition(
-            bubbleParams.x, bubbleParams.y, bubbleParams.width, bubbleParams.height, screenW, screenH
+        val (bx, by) = OverlayRuntimePolicy.clampInSafeBounds(
+            bubbleParams.x, bubbleParams.y, bubbleParams.width, bubbleParams.height, screenW, screenH, safeInsets
         )
         bubbleParams.x = bx
         bubbleParams.y = by
@@ -5466,8 +5538,8 @@ class FloatingOverlayService : Service() {
         panelParams.width = pw
         panelParams.height = ph
         applyPanelSizing(density)
-        val (px, py) = OverlayRuntimePolicy.clampFreeDragPosition(
-            panelParams.x, panelParams.y, pw, ph, screenW, screenH
+        val (px, py) = OverlayRuntimePolicy.clampInSafeBounds(
+            panelParams.x, panelParams.y, pw, ph, screenW, screenH, safeInsets
         )
         panelParams.x = px
         panelParams.y = py
@@ -5514,6 +5586,7 @@ class FloatingOverlayService : Service() {
         BotAccessibilityService.onServiceDisconnected = null
         BotAccessibilityService.onServiceReconnected = null
         BotAccessibilityService.onForegroundPackageChanged = null
+        ScreenCaptureService.onProjectionStopped = null
         layoutHandler.removeCallbacksAndMessages(null)
         visionJob?.cancel()
         visionJob = null

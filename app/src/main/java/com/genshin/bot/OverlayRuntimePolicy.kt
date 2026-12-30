@@ -147,18 +147,21 @@ object OverlayRuntimePolicy {
         screenW: Int,
         screenH: Int,
         density: Float,
-        menuScale: Float
+        menuScale: Float,
+        insets: OverlaySafeInsets = OverlaySafeInsets()
     ): TwoLayerPanelLayout {
         val safeW = screenW.coerceAtLeast(1)
         val safeH = screenH.coerceAtLeast(1)
+        val usableW = (safeW - insets.left.coerceAtLeast(0) - insets.right.coerceAtLeast(0)).coerceAtLeast(1)
+        val usableH = (safeH - insets.top.coerceAtLeast(0) - insets.bottom.coerceAtLeast(0)).coerceAtLeast(1)
         val scale = clampMenuScale(menuScale)
         val (baseW, baseH) = computePanelSize(safeW, safeH, density)
         val rawOuterW = (baseW * scale).roundToInt().coerceAtLeast(1)
         val rawOuterH = (baseH * scale).roundToInt().coerceAtLeast(1)
-        val outerW = rawOuterW.coerceIn(1, safeW)
-        val outerH = rawOuterH.coerceIn(1, safeH)
-        val innerW = if (rawOuterW <= safeW) baseW else (outerW / scale).roundToInt().coerceAtLeast(1)
-        val innerH = if (rawOuterH <= safeH) baseH else (outerH / scale).roundToInt().coerceAtLeast(1)
+        val outerW = rawOuterW.coerceIn(1, usableW)
+        val outerH = rawOuterH.coerceIn(1, usableH)
+        val innerW = if (rawOuterW <= usableW) baseW else (outerW / scale).roundToInt().coerceAtLeast(1)
+        val innerH = if (rawOuterH <= usableH) baseH else (outerH / scale).roundToInt().coerceAtLeast(1)
         return TwoLayerPanelLayout(
             scale = scale,
             baseWidthPx = baseW,
@@ -168,6 +171,28 @@ object OverlayRuntimePolicy {
             innerWidthPx = innerW,
             innerHeightPx = innerH
         )
+    }
+
+    /** Kiểm tra điểm chạm màn hình có nằm trong vùng mục tiêu đã scale kèm vùng đệm (dùng cho SeekBar/nút khi 0.6x..1.25x). */
+    fun isPointInScaledHitBox(
+        rawX: Float,
+        rawY: Float,
+        viewLeftPx: Int,
+        viewTopPx: Int,
+        viewWidthPx: Int,
+        viewHeightPx: Int,
+        menuScale: Float,
+        extraPadXPx: Float = 0f,
+        extraPadYPx: Float = 0f
+    ): Boolean {
+        if (viewWidthPx <= 0 || viewHeightPx <= 0) return false
+        val s = clampMenuScale(menuScale)
+        val padX = extraPadXPx.coerceAtLeast(0f)
+        val padY = extraPadYPx.coerceAtLeast(0f)
+        val scaledW = viewWidthPx * s
+        val scaledH = viewHeightPx * s
+        return rawX >= viewLeftPx - padX && rawX <= viewLeftPx + scaledW + padX &&
+            rawY >= viewTopPx - padY && rawY <= viewTopPx + scaledH + padY
     }
 
     /**

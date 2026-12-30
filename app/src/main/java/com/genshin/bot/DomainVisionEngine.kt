@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 data class VisionRoiScanResult(
@@ -65,7 +66,7 @@ object DomainVisionEngine {
             }
             val bmpW = ocrBitmap.width
             val bmpH = ocrBitmap.height
-            val boxes = recognizeBitmap(ocrBitmap)
+            val boxes = withTimeoutOrNull(OCR_TIMEOUT_MS) { recognizeBitmap(ocrBitmap) } ?: emptyList()
             VisionRoiScanResult(
                 roi = clamped,
                 bitmapWidth = bmpW,
@@ -109,6 +110,7 @@ object DomainVisionEngine {
     }
 
     private suspend fun recognizeBitmap(bitmap: Bitmap): List<VisionTextBox> {
+        if (bitmap.isRecycled) return emptyList()
         val recognizer = runCatching { obtainRecognizer() }.getOrNull() ?: return emptyList()
         val image = runCatching { InputImage.fromBitmap(bitmap, 0) }.getOrNull() ?: return emptyList()
         return suspendCancellableCoroutine { cont ->
@@ -143,4 +145,5 @@ object DomainVisionEngine {
     }
 
     private const val MIN_OCR_SHORT_EDGE_PX = 160
+    private const val OCR_TIMEOUT_MS = 4_000L
 }

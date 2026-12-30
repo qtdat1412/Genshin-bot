@@ -472,6 +472,7 @@ object ResinDomainConfig {
     const val FLINS_SWITCH_DELAY_MS = 360L
     const val MAVUIKA_SWITCH_DELAY_MS = 400L
     const val SWITCH_DELAY_MS = FLINS_SWITCH_DELAY_MS
+    const val MIN_POST_SKILL_E_BEFORE_Q_MS = 350L
     const val MIN_POST_SWITCH_DELAY_MS = SWITCH_DELAY_MS
     const val DOUBLE_SKILL_E_GAP_MS = 420L
     const val FLINS_AINO_E_EXIT_DELAY_MS = 780L
@@ -530,11 +531,18 @@ object ResinDomainConfig {
     fun enforceAnimationLocks(steps: List<ResinAction>): List<ResinAction> {
         if (steps.isEmpty()) return steps
         return steps.mapIndexed { idx, step ->
-            val nextIsSwitch = steps.getOrNull(idx + 1)?.let { MobilePartySlotMapper.isSwitchButton(it.button) } == true
+            val nextStep = steps.getOrNull(idx + 1)
+            val nextIsSwitch = nextStep?.let { MobilePartySlotMapper.isSwitchButton(it.button) } == true
+            val nextIsBurstCheck = nextStep?.type == ResinActionType.CHECK_BURST_Q
             when {
                 MobilePartySlotMapper.isSwitchButton(step.button) -> {
                     if (step.delayMs >= MIN_POST_SWITCH_DELAY_MS) step
                     else step.copy(delayMs = MIN_POST_SWITCH_DELAY_MS)
+                }
+                step.button == BotButton.SKILL_E && nextIsBurstCheck -> {
+                    // Đảm bảo Soi Q luôn chạy sau delay thoát hoạt ảnh E để tránh tia lửa E làm nhiễu màu.
+                    if (step.delayMs >= MIN_POST_SKILL_E_BEFORE_Q_MS) step
+                    else step.copy(delayMs = MIN_POST_SKILL_E_BEFORE_Q_MS)
                 }
                 step.button == BotButton.BURST_Q || step.type == ResinActionType.CHECK_BURST_Q -> {
                     val minQWait = minBurstLockMs(step, nextIsSwitch)

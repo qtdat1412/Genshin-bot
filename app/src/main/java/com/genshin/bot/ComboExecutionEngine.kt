@@ -626,6 +626,7 @@ enum class VisionStopOutcome {
     STOPPED_TREE_NOT_FOUND,
     STOPPED_RETRY_NOT_FOUND,
     STOPPED_COMBAT_TIMEOUT,
+    STOPPED_WATCHDOG_STUCK,
     STOPPED_SESSION_LIMIT,
     CANCELLED
 }
@@ -651,7 +652,8 @@ class VisionDomainCoordinator(
     private val vision: VisionPerceptionGateway,
     private val actions: VisionActionGateway,
     private val pollIntervalMs: Long = POLL_INTERVAL_MS,
-    private val watcherDispatcher: CoroutineDispatcher = Dispatchers.Default
+    private val watcherDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val watchdog: DomainWatchdog = DomainWatchdog()
 ) {
     /**
      * Trước khi mở ván mới (sau khi bấm Tiếp Tục Khiêu Chiến và hết màn hình loading),
@@ -693,16 +695,22 @@ class VisionDomainCoordinator(
         val targetRuns = cfg.maxVisionRuns.coerceIn(DomainFarmConfig.MIN_VISION_RUNS, DomainFarmConfig.MAX_VISION_RUNS)
         val startSlot = plan.startActiveSlot.coerceIn(1, 4)
         var completedRuns = 0
+        watchdog.reset()
 
         for (runNumber in 1..targetRuns) {
             if (!coroutineContext.isActive) {
                 return VisionSessionReport(VisionStopOutcome.CANCELLED, completedRuns)
+            }
+            if (!vision.isMediaProjectionReady()) {
+                actions.onLog("Quyền quay màn hình bị thu hồi — Soi Q Tắt / Mắt Tắt, dừng an toàn")
+                return VisionSessionReport(VisionStopOutcome.STOPPED_NO_MEDIA_PROJECTION, completedRuns)
             }
             comboEngine.resetDomainCleared()
             prepareNextRunActiveSlot(startSlot)
 
             // 1) Mở ải
             if (!cfg.comboOnlyInPlace) {
+                watchdog.beginPhase(DomainWatchdogPhase.WALK_TO_KEY, nowMsProvider())
                 if (runNumber == 1 && cfg.autoDismissLeyLineDisorder) {
                     val taps = DomainMacroSteps.buildLeyLineDismissSteps()
                     taps.forEachIndexed { idx, tap ->
@@ -716,10 +724,17 @@ class VisionDomainCoordinator(
                 } else {
                     KEY_SHORT_RETRY_WALK_TIMEOUT_MS
                 }
-                val keyMatched = walkForwardUntilInteract(
+                var keyMatched = walkForwardUntilInteract(
                     maxWalkMs = walkMaxMs,
                     matcher = { boxes -> VisionTextMatcher.matchesInteractKey(boxes) }
                 )
+                if (keyMatched == null && watchdog.checkCurrentPhase(nowMsProvider()) is WatchdogDecision.AttemptRecovery) {
+                    actions.onLog("Watchdog: chưa thấy chìa — nhích nhẹ tới trước 1 nhịp")
+                    keyMatched = walkForwardUntilInteract(
+                        maxWalkMs = WATCHDOG_RESCUE_WALK_MS,
+                        matcher = { boxes -> VisionTextMatcher.matchesInteractKey(boxes) }
+                    )
+                }
                 if (keyMatched != null) {
                     actions.onLog("Thấy chìa \"$keyMatched\" — mở ải")
                 } else {
@@ -730,33 +745,87 @@ class VisionDomainCoordinator(
             }
 
             // 2) Đánh combo song song VisionWatcher tự ngắt tức thì (2x debounce trên Dispatchers.Default)
-            val clearedText = runCombatWithParallelWatcher(plan, cfg)
+            watchdog.beginPhase(DomainWatchdogPhase.COMBAT, nowMsProvider())
+            val clearedText = runCombatWithParallelWatcher(plan, cfg, nowMsProvider)
+            if (!vision.isMediaProjectionReady()) {
+                actions.onLog("Quyền quay màn hình bị thu hồi giữa trận — Soi Q Tắt / Mắt Tắt, dừng an toàn")
+                return VisionSessionReport(VisionStopOutcome.STOPPED_NO_MEDIA_PROJECTION, completedRuns)
+            }
             if (clearedText == null) {
+                val decision = watchdog.checkCurrentPhase(nowMsProvider())
+                if (decision is WatchdogDecision.StopStuck) {
+                    actions.onLog(decision.reason)
+                    return VisionSessionReport(VisionStopOutcome.STOPPED_WATCHDOG_STUCK, completedRuns, decision.phase.label)
+                }
                 actions.onLog("Quá thời gian đánh bí cảnh — dừng an toàn")
                 return VisionSessionReport(VisionStopOutcome.STOPPED_COMBAT_TIMEOUT, completedRuns)
             }
 
-            // 3) Xoay hướng Bắc & chạy về Cổ Thụ
+            // 3) Xoay hướng Bắc & chạy về Cổ Thụ (kèm cứu hộ nhẹ tối đa 1 lần nếu kẹt)
+            watchdog.beginPhase(DomainWatchdogPhase.ALIGN_AND_WALK_TO_TREE, nowMsProvider())
             delay(PRE_COMPASS_WAIT_MS)
             alignCameraToNorth()
 
-            val treeMatched = walkForwardUntilInteract(
+            var treeMatched = walkForwardUntilInteract(
                 maxWalkMs = TREE_WALK_TIMEOUT_MS,
                 matcher = { boxes -> VisionTextMatcher.matchesInteractTree(boxes) }
             )
             if (treeMatched == null) {
-                actions.onLog("Không thấy Cổ Thụ sau ${TREE_WALK_TIMEOUT_MS}ms — dừng an toàn")
+                when (val rescue = watchdog.requestRecoveryOrStop(
+                    DomainWatchdogPhase.ALIGN_AND_WALK_TO_TREE,
+                    nowMsProvider(),
+                    "không thấy Cổ Thụ"
+                )) {
+                    is WatchdogDecision.AttemptRecovery -> {
+                        actions.onLog(rescue.reason)
+                        alignCameraToNorth()
+                        treeMatched = walkForwardUntilInteract(
+                            maxWalkMs = WATCHDOG_RESCUE_WALK_MS,
+                            matcher = { boxes -> VisionTextMatcher.matchesInteractTree(boxes) }
+                        )
+                    }
+                    is WatchdogDecision.StopStuck -> {
+                        actions.onLog(rescue.reason)
+                        return VisionSessionReport(VisionStopOutcome.STOPPED_WATCHDOG_STUCK, completedRuns, rescue.phase.label)
+                    }
+                    WatchdogDecision.Continue -> Unit
+                }
+            }
+            if (treeMatched == null) {
+                val stuck = watchdog.requestRecoveryOrStop(
+                    DomainWatchdogPhase.ALIGN_AND_WALK_TO_TREE,
+                    nowMsProvider(),
+                    "không thấy Cổ Thụ sau cứu hộ"
+                )
+                actions.onLog(
+                    if (stuck is WatchdogDecision.StopStuck) stuck.reason
+                    else "Không thấy Cổ Thụ sau ${TREE_WALK_TIMEOUT_MS}ms — dừng an toàn"
+                )
                 return VisionSessionReport(VisionStopOutcome.STOPPED_TREE_NOT_FOUND, completedRuns, clearedText)
             }
             actions.onLog("Mở Cổ Thụ (\"$treeMatched\")")
             actions.tapButton(BotButton.INTERACT)
 
             // 4) Xả đúng loại nhựa & đánh tiếp
+            watchdog.beginPhase(DomainWatchdogPhase.WAIT_TREE_POPUP, nowMsProvider())
             delay(POPUP_OPEN_WAIT_MS)
-            val popupScan = withContext(watcherDispatcher) { vision.scanResinPopup() }
+            var popupScan = withContext(watcherDispatcher) { vision.scanResinPopup() }
             if (cfg.claimMode == DomainClaimMode.MANUAL) {
                 actions.onLog("Đã mở bảng Cổ Thụ (Thủ công) — dừng chờ người chơi")
                 return VisionSessionReport(VisionStopOutcome.STOPPED_AT_TREE_MANUAL, completedRuns, treeMatched)
+            }
+            if (popupScan == null || popupScan.boxes.isEmpty()) {
+                val rescue = watchdog.requestRecoveryOrStop(
+                    DomainWatchdogPhase.WAIT_TREE_POPUP,
+                    nowMsProvider(),
+                    "chưa hiện bảng Cổ Thụ"
+                )
+                if (rescue is WatchdogDecision.AttemptRecovery) {
+                    actions.onLog(rescue.reason)
+                    actions.tapButton(BotButton.INTERACT)
+                    delay(POPUP_OPEN_WAIT_MS)
+                    popupScan = withContext(watcherDispatcher) { vision.scanResinPopup() }
+                }
             }
 
             val selection = if (popupScan != null) {
@@ -808,9 +877,21 @@ class VisionDomainCoordinator(
                 return VisionSessionReport(VisionStopOutcome.COMPLETED_MAX_RUNS, completedRuns, selection.matchedLabel)
             }
 
-            val retryText = waitForRetryButton(RETRY_SCAN_TIMEOUT_MS)
+            watchdog.beginPhase(DomainWatchdogPhase.WAIT_NEXT_RUN_LOADING, nowMsProvider())
+            var retryText = waitForRetryButton(RETRY_SCAN_TIMEOUT_MS)
             if (retryText == null) {
-                actions.onLog("Không thấy nút Tiếp tục sau ${RETRY_SCAN_TIMEOUT_MS}ms — dừng an toàn")
+                val rescue = watchdog.requestRecoveryOrStop(
+                    DomainWatchdogPhase.WAIT_NEXT_RUN_LOADING,
+                    nowMsProvider(),
+                    "chưa thấy nút Tiếp tục"
+                )
+                if (rescue is WatchdogDecision.AttemptRecovery) {
+                    actions.onLog(rescue.reason)
+                    retryText = waitForRetryButton(WATCHDOG_RESCUE_RETRY_WAIT_MS)
+                }
+            }
+            if (retryText == null) {
+                actions.onLog("Watchdog: kẹt ở pha '${DomainWatchdogPhase.WAIT_NEXT_RUN_LOADING.label}' (không thấy nút Tiếp tục) — dừng an toàn")
                 return VisionSessionReport(VisionStopOutcome.STOPPED_RETRY_NOT_FOUND, completedRuns)
             }
             actions.onLog("Đánh tiếp lượt #${completedRuns + 1} (\"$retryText\")")
@@ -828,7 +909,8 @@ class VisionDomainCoordinator(
      */
     suspend fun runCombatWithParallelWatcher(
         plan: ResinPlan,
-        cfg: DomainFarmConfig
+        cfg: DomainFarmConfig,
+        nowMsProvider: () -> Long = { System.currentTimeMillis() }
     ): String? = coroutineScope {
         comboEngine.resetDomainCleared()
         val startSlot = plan.startActiveSlot.coerceIn(1, 4)
@@ -891,6 +973,17 @@ class VisionDomainCoordinator(
         val watcherJob: Job = launch(watcherDispatcher) {
             val debouncer = DomainClearDebouncer(DomainClearDebouncer.DEFAULT_REQUIRED_FRAMES)
             while (isActive && comboJob.isActive && !comboEngine.domainCleared) {
+                if (!vision.isMediaProjectionReady()) {
+                    comboJob.cancel()
+                    break
+                }
+                if (watchdog.currentPhase == DomainWatchdogPhase.COMBAT &&
+                    watchdog.elapsedInCurrentPhase(nowMsProvider()) >= watchdog.timeoutFor(DomainWatchdogPhase.COMBAT)
+                ) {
+                    watchdog.requestRecoveryOrStop(DomainWatchdogPhase.COMBAT, nowMsProvider(), "quá ngưỡng combat")
+                    comboJob.cancel()
+                    break
+                }
                 val topBoxes = vision.scanTopBanner()
                 val topHit = VisionTextMatcher.findDomainClearedText(topBoxes, emptyList())
                 val leftHit = if (topHit == null) {
@@ -1048,6 +1141,8 @@ class VisionDomainCoordinator(
         const val POST_CLAIM_REWARD_WAIT_MS = 2_200L
         const val RETRY_SCAN_TIMEOUT_MS = 6_000L
         const val RESPAWN_RELOAD_WAIT_MS = 5_500L
+        const val WATCHDOG_RESCUE_WALK_MS = 1_400L
+        const val WATCHDOG_RESCUE_RETRY_WAIT_MS = 2_500L
         const val MAX_VISION_COMBAT_ROTATIONS = 12
     }
 }

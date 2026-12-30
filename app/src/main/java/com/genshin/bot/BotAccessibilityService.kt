@@ -10,13 +10,74 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
+import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
+
+/**
+ * Hàng đợi tuần tự hóa mọi cử chỉ `dispatchGesture` (bao gồm chuỗi `continueStroke`),
+ * chống Android/HyperOS hủy ngang cử chỉ trước khi phát 2 lệnh chồng lên nhau.
+ */
+class GestureDispatchQueue {
+    private val lock = Any()
+    private var busy = false
+    private val pending = ArrayDeque<(() -> Unit) -> Unit>()
+
+    fun isBusy(): Boolean = synchronized(lock) { busy }
+    fun pendingCount(): Int = synchronized(lock) { pending.size }
+
+    fun enqueue(task: (onSlotReleased: () -> Unit) -> Unit) {
+        var shouldRunNow = false
+        synchronized(lock) {
+            if (!busy) {
+                busy = true
+                shouldRunNow = true
+            } else {
+                pending.addLast(task)
+            }
+        }
+        if (shouldRunNow) {
+            runTask(task)
+        }
+    }
+
+    private fun runTask(task: (onSlotReleased: () -> Unit) -> Unit) {
+        val released = AtomicBoolean(false)
+        val release: () -> Unit = {
+            if (released.compareAndSet(false, true)) {
+                val next = synchronized(lock) {
+                    if (pending.isEmpty()) {
+                        busy = false
+                        null
+                    } else {
+                        pending.removeFirst()
+                    }
+                }
+                if (next != null) {
+                    runTask(next)
+                }
+            }
+        }
+        try {
+            task(release)
+        } catch (_: Throwable) {
+            release()
+        }
+    }
+
+    fun clearAll() {
+        synchronized(lock) {
+            pending.clear()
+            busy = false
+        }
+    }
+}
 
 class BotAccessibilityService : AccessibilityService() {
 
     private val watchdogHandler = Handler(Looper.getMainLooper())
     private val keyStopHandler = HardwareKeyStopHandler()
+    private val gestureQueue = GestureDispatchQueue()
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -62,6 +123,7 @@ class BotAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         watchdogHandler.removeCallbacksAndMessages(null)
+        gestureQueue.clearAll()
         keyStopHandler.reset()
         if (instance === this) instance = null
         onServiceDisconnected?.invoke()
@@ -70,6 +132,7 @@ class BotAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         watchdogHandler.removeCallbacksAndMessages(null)
+        gestureQueue.clearAll()
         keyStopHandler.reset()
         if (instance === this) instance = null
         onServiceDisconnected?.invoke()
@@ -134,9 +197,14 @@ class BotAccessibilityService : AccessibilityService() {
         val safeChunkMs = chunkMs.coerceAtLeast(MIN_HOLD_CHUNK_MS)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && actualDuration > safeChunkMs) {
-            val startElapsedMs = SystemClock.elapsedRealtime()
-            val finish = guardedOutcome(actualDuration + GESTURE_WATCHDOG_MARGIN_MS, startElapsedMs, onDone)
-            dispatchChunkedHold(x, y, actualDuration, safeChunkMs, shouldContinue, finish)
+            gestureQueue.enqueue { releaseSlot ->
+                val startElapsedMs = SystemClock.elapsedRealtime()
+                val finish = guardedOutcome(actualDuration + GESTURE_WATCHDOG_MARGIN_MS, startElapsedMs) { outcome, elapsed ->
+                    releaseSlot()
+                    onDone?.invoke(outcome, elapsed)
+                }
+                dispatchChunkedHold(x, y, actualDuration, safeChunkMs, shouldContinue, finish)
+            }
             return
         }
 
@@ -239,40 +307,44 @@ class BotAccessibilityService : AccessibilityService() {
         }
         val stroke1 = GestureDescription.StrokeDescription(swipePath, 0L, plan.swipeDurationMs, true)
         val phase1Gesture = GestureDescription.Builder().addStroke(stroke1).build()
-        val startElapsedMs = SystemClock.elapsedRealtime()
-        val finish = guardedOutcome(
-            plan.swipeDurationMs + plan.totalHoldDurationMs + GESTURE_WATCHDOG_MARGIN_MS,
-            startElapsedMs,
-            onDone
-        )
         val safeChunk = chunkMs.coerceAtLeast(MIN_HOLD_CHUNK_MS)
-        val dispatched = runCatching {
-            dispatchGesture(
-                phase1Gesture,
-                object : GestureResultCallback() {
-                    override fun onCompleted(gestureDescription: GestureDescription?) {
-                        continueHoldChunks(
-                            prevStroke = stroke1,
-                            x = strokes.phase2StartX,
-                            baseY = strokes.phase2StartY,
-                            atAltY = false,
-                            remainingMs = plan.totalHoldDurationMs,
-                            chunkMs = safeChunk,
-                            shouldContinue = shouldContinue,
-                            finish = finish
-                        )
-                    }
+        gestureQueue.enqueue { releaseSlot ->
+            val startElapsedMs = SystemClock.elapsedRealtime()
+            val finish = guardedOutcome(
+                plan.swipeDurationMs + plan.totalHoldDurationMs + GESTURE_WATCHDOG_MARGIN_MS,
+                startElapsedMs
+            ) { outcome, elapsed ->
+                releaseSlot()
+                onDone?.invoke(outcome, elapsed)
+            }
+            val dispatched = runCatching {
+                dispatchGesture(
+                    phase1Gesture,
+                    object : GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {
+                            continueHoldChunks(
+                                prevStroke = stroke1,
+                                x = strokes.phase2StartX,
+                                baseY = strokes.phase2StartY,
+                                atAltY = false,
+                                remainingMs = plan.totalHoldDurationMs,
+                                chunkMs = safeChunk,
+                                shouldContinue = shouldContinue,
+                                finish = finish
+                            )
+                        }
 
-                    override fun onCancelled(gestureDescription: GestureDescription?) {
-                        finish(GestureOutcome.CANCELLED)
-                    }
-                },
-                null
-            )
-        }.getOrDefault(false)
+                        override fun onCancelled(gestureDescription: GestureDescription?) {
+                            finish(GestureOutcome.CANCELLED)
+                        }
+                    },
+                    null
+                )
+            }.getOrDefault(false)
 
-        if (!dispatched) {
-            finish(GestureOutcome.DISPATCH_FAILED)
+            if (!dispatched) {
+                finish(GestureOutcome.DISPATCH_FAILED)
+            }
         }
         return plan
     }
@@ -371,64 +443,68 @@ class BotAccessibilityService : AccessibilityService() {
             plan.phase1WillContinue
         )
         val phase1Gesture = GestureDescription.Builder().addStroke(stroke1).build()
-        val startElapsedMs = SystemClock.elapsedRealtime()
-        val finish = guardedOutcome(
-            plan.swipeDurationMs + plan.totalHoldDurationMs + GESTURE_WATCHDOG_MARGIN_MS,
-            startElapsedMs,
-            onDone
-        )
+        gestureQueue.enqueue { releaseSlot ->
+            val startElapsedMs = SystemClock.elapsedRealtime()
+            val finish = guardedOutcome(
+                plan.swipeDurationMs + plan.totalHoldDurationMs + GESTURE_WATCHDOG_MARGIN_MS,
+                startElapsedMs
+            ) { outcome, elapsed ->
+                releaseSlot()
+                onDone?.invoke(outcome, elapsed)
+            }
 
-        val dispatched = runCatching {
-            dispatchGesture(
-                phase1Gesture,
-                object : GestureResultCallback() {
-                    override fun onCompleted(gestureDescription: GestureDescription?) {
-                        val holdPath = Path().apply {
-                            moveTo(strokes.phase2StartX, strokes.phase2StartY)
-                            lineTo(strokes.phase2EndX, strokes.phase2EndY)
-                        }
-                        val keepHolding = shouldContinue()
-                        val phase2Duration = if (keepHolding) plan.totalHoldDurationMs else 20L
-                        val stroke2 = stroke1.continueStroke(
-                            holdPath,
-                            0L,
-                            phase2Duration,
-                            plan.phase2WillContinue
-                        )
-                        val phase2Gesture = GestureDescription.Builder().addStroke(stroke2).build()
-                        val okPhase2 = runCatching {
-                            dispatchGesture(
-                                phase2Gesture,
-                                object : GestureResultCallback() {
-                                    override fun onCompleted(gd: GestureDescription?) {
-                                        finish(if (keepHolding) GestureOutcome.COMPLETED else GestureOutcome.CANCELLED)
-                                    }
-
-                                    override fun onCancelled(gd: GestureDescription?) {
-                                        finish(GestureOutcome.CANCELLED)
-                                    }
-                                },
-                                null
+            val dispatched = runCatching {
+                dispatchGesture(
+                    phase1Gesture,
+                    object : GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {
+                            val holdPath = Path().apply {
+                                moveTo(strokes.phase2StartX, strokes.phase2StartY)
+                                lineTo(strokes.phase2EndX, strokes.phase2EndY)
+                            }
+                            val keepHolding = shouldContinue()
+                            val phase2Duration = if (keepHolding) plan.totalHoldDurationMs else 20L
+                            val stroke2 = stroke1.continueStroke(
+                                holdPath,
+                                0L,
+                                phase2Duration,
+                                plan.phase2WillContinue
                             )
-                        }.getOrDefault(false)
+                            val phase2Gesture = GestureDescription.Builder().addStroke(stroke2).build()
+                            val okPhase2 = runCatching {
+                                dispatchGesture(
+                                    phase2Gesture,
+                                    object : GestureResultCallback() {
+                                        override fun onCompleted(gd: GestureDescription?) {
+                                            finish(if (keepHolding) GestureOutcome.COMPLETED else GestureOutcome.CANCELLED)
+                                        }
 
-                        if (!okPhase2) {
-                            dispatchReleaseWithRetry(phase2Gesture, phase2Duration, retriesLeft = 1) { outcome ->
-                                finish(outcome)
+                                        override fun onCancelled(gd: GestureDescription?) {
+                                            finish(GestureOutcome.CANCELLED)
+                                        }
+                                    },
+                                    null
+                                )
+                            }.getOrDefault(false)
+
+                            if (!okPhase2) {
+                                dispatchReleaseWithRetry(phase2Gesture, phase2Duration, retriesLeft = 1) { outcome ->
+                                    finish(outcome)
+                                }
                             }
                         }
-                    }
 
-                    override fun onCancelled(gestureDescription: GestureDescription?) {
-                        finish(GestureOutcome.CANCELLED)
-                    }
-                },
-                null
-            )
-        }.getOrDefault(false)
+                        override fun onCancelled(gestureDescription: GestureDescription?) {
+                            finish(GestureOutcome.CANCELLED)
+                        }
+                    },
+                    null
+                )
+            }.getOrDefault(false)
 
-        if (!dispatched) {
-            finish(GestureOutcome.DISPATCH_FAILED)
+            if (!dispatched) {
+                finish(GestureOutcome.DISPATCH_FAILED)
+            }
         }
         return plan
     }
@@ -626,7 +702,8 @@ class BotAccessibilityService : AccessibilityService() {
         retriesLeft: Int,
         onFinished: (GestureOutcome) -> Unit
     ) {
-        dispatchSafe(gesture, expectedDurationMs) { outcome, _ ->
+        // Đã nằm trong slot đang giữ của gestureQueue (nhả ngón tay của chuỗi continueStroke) -> phát trực tiếp.
+        dispatchRawDirect(gesture, expectedDurationMs) { outcome, _ ->
             if (outcome == GestureOutcome.DISPATCH_FAILED && retriesLeft > 0) {
                 watchdogHandler.postDelayed({
                     dispatchReleaseWithRetry(gesture, expectedDurationMs, retriesLeft - 1, onFinished)
@@ -658,6 +735,19 @@ class BotAccessibilityService : AccessibilityService() {
     }
 
     private fun dispatchSafe(
+        gesture: GestureDescription,
+        expectedDurationMs: Long,
+        onDone: ((GestureOutcome, Long) -> Unit)?
+    ) {
+        gestureQueue.enqueue { releaseSlot ->
+            dispatchRawDirect(gesture, expectedDurationMs) { outcome, elapsed ->
+                releaseSlot()
+                onDone?.invoke(outcome, elapsed)
+            }
+        }
+    }
+
+    private fun dispatchRawDirect(
         gesture: GestureDescription,
         expectedDurationMs: Long,
         onDone: ((GestureOutcome, Long) -> Unit)?
