@@ -87,6 +87,8 @@ class FloatingOverlayService : Service() {
     private var panelContentScrollView: ScrollView? = null
     private var panelOpacitySeekBar: SeekBar? = null
     private var markerOverlayView: View? = null
+    private var visionDebugOverlayView: VisionDebugOverlayView? = null
+    private val visionDebugHideRunnable = Runnable { hideVisionDebugOverlay() }
 
     private val visionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var visionJob: Job? = null
@@ -723,7 +725,38 @@ class FloatingOverlayService : Service() {
         }
     }
 
+    private fun hideVisionDebugOverlay(): Boolean {
+        layoutHandler.removeCallbacks(visionDebugHideRunnable)
+        val view = visionDebugOverlayView ?: return false
+        visionDebugOverlayView = null
+        if (::windowManager.isInitialized && view.isAttachedToWindow) {
+            runCatching { windowManager.removeView(view) }
+        }
+        return true
+    }
+
+    private fun showVisionDebugOverlay(items: List<VisionDebugRoiBox>) {
+        if (isServiceDestroyed || !::windowManager.isInitialized) return
+        hideVisionDebugOverlay()
+        val (sw, sh) = getRealScreenSize()
+        val overlay = VisionDebugOverlayView(this, items, sw, sh)
+        val params = VisionDebugOverlayView.buildWindowLayoutParams(sw, sh, overlayWindowType())
+        val added = runCatching {
+            windowManager.addView(overlay, params)
+            true
+        }.getOrDefault(false)
+        if (added) {
+            visionDebugOverlayView = overlay
+            layoutHandler.postDelayed(visionDebugHideRunnable, VisionDebugOverlayView.DISPLAY_DURATION_MS)
+        }
+    }
+
     private fun testVisionEyesOnce() {
+        // Nếu khung debug ROI đang hiển thị thì bấm lại nút Test mắt sẽ ẩn sớm ngay lập tức.
+        if (hideVisionDebugOverlay()) {
+            logAndRefresh("Đã ẩn khung Test mắt")
+            return
+        }
         if (!DomainVisionEngine.isMediaProjectionReady()) {
             logAndRefresh("Chưa có quyền Đôi mắt — mở hộp thoại cấp quyền")
             startColorCapturePermission()
@@ -737,20 +770,76 @@ class FloatingOverlayService : Service() {
             visionScope.launch {
                 try {
                     val (ix, iy) = ButtonCoordsStore.get(this@FloatingOverlayService, BotButton.INTERACT)
-                    val summary = withContext(Dispatchers.Default) {
+                    val (rx, ry) = ButtonCoordsStore.getExtra(this@FloatingOverlayService, DomainExtraButton.CONTINUE_CHALLENGE)
+                    val interactRoi = DomainVisionRois.interactRoi(ix, iy)
+                    val retryRoi = DomainVisionRois.retryRoi(rx, ry)
+
+                    val (summary, debugBoxes) = withContext(Dispatchers.Default) {
                         val heading = DomainVisionEngine.detectMinimapHeadingOffsetDeg()
                         val top = DomainVisionEngine.scanTopBanner()?.boxes.orEmpty()
                         val left = DomainVisionEngine.scanLeftObjective()?.boxes.orEmpty()
                         val interact = DomainVisionEngine.scanInteract(ix, iy)?.boxes.orEmpty()
                         val popup = DomainVisionEngine.scanResinPopup()?.boxes.orEmpty()
+                        val retry = DomainVisionEngine.scanRetry(rx, ry)?.boxes.orEmpty()
+
+                        fun joined(boxes: List<VisionTextBox>): String =
+                            boxes.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString(" | ")
+
+                        val topTxt = joined(top)
+                        val leftTxt = joined(left)
+                        val interactTxt = joined(interact)
+                        val popupTxt = joined(popup)
+                        val retryTxt = joined(retry)
+
+                        val boxes = listOf(
+                            VisionDebugRoiBox(
+                                name = "TOP_BANNER",
+                                roi = DomainVisionRois.TOP_BANNER,
+                                detailText = VisionRoiGeometry.formatCompactLabel("TOP_BANNER", topTxt),
+                                highlighted = topTxt.isNotEmpty()
+                            ),
+                            VisionDebugRoiBox(
+                                name = "LEFT_OBJECTIVE",
+                                roi = DomainVisionRois.LEFT_OBJECTIVE,
+                                detailText = VisionRoiGeometry.formatCompactLabel("LEFT_OBJ", leftTxt),
+                                highlighted = leftTxt.isNotEmpty()
+                            ),
+                            VisionDebugRoiBox(
+                                name = "MINIMAP",
+                                roi = DomainVisionRois.MINIMAP,
+                                detailText = VisionRoiGeometry.formatHeadingLabel(heading),
+                                highlighted = heading != null
+                            ),
+                            VisionDebugRoiBox(
+                                name = "INTERACT",
+                                roi = interactRoi,
+                                detailText = VisionRoiGeometry.formatCompactLabel("INTERACT", interactTxt),
+                                highlighted = interactTxt.isNotEmpty()
+                            ),
+                            VisionDebugRoiBox(
+                                name = "RESIN_POPUP",
+                                roi = DomainVisionRois.RESIN_POPUP,
+                                detailText = VisionRoiGeometry.formatCompactLabel("RESIN_POPUP", popupTxt),
+                                highlighted = popupTxt.isNotEmpty()
+                            ),
+                            VisionDebugRoiBox(
+                                name = "RETRY",
+                                roi = retryRoi,
+                                detailText = VisionRoiGeometry.formatCompactLabel("RETRY", retryTxt),
+                                highlighted = retryTxt.isNotEmpty()
+                            )
+                        )
+
                         val headingStr = if (heading != null) "Bắc ${"%+.1f".format(heading)}°" else "Bắc: --"
-                        val sampleTexts = (top + left + interact + popup)
-                            .map { it.text.trim() }
+                        val sampleTexts = listOf(topTxt, leftTxt, interactTxt, popupTxt, retryTxt)
                             .filter { it.isNotEmpty() }
                             .take(3)
                         val textStr = if (sampleTexts.isEmpty()) "Chưa thấy chữ ROI" else sampleTexts.joinToString(" | ")
-                        "Test mắt: $headingStr • $textStr"
+                        ("Test mắt: $headingStr • $textStr") to boxes
                     }
+
+                    // Vẽ khung ROI sau khi đã chụp xong hoàn toàn để không dính khung debug vào ảnh MediaProjection.
+                    showVisionDebugOverlay(debugBoxes)
                     logAndRefresh(summary)
                 } finally {
                     if (::panelView.isInitialized) panelView.visibility = View.VISIBLE
@@ -5684,6 +5773,7 @@ class FloatingOverlayService : Service() {
         comboEngine.stop(nowMs())
         stopPanelAnimation()
         if (::windowManager.isInitialized) {
+            hideVisionDebugOverlay()
             markerOverlayView?.let { runCatching { windowManager.removeView(it) } }
             if (::panelView.isInitialized && panelView.isAttachedToWindow) {
                 runCatching { windowManager.removeView(panelView) }
