@@ -195,6 +195,9 @@ class FloatingOverlayService : Service() {
     // Resin & Custom Rotation + Live Q + Closed-loop Domain Farm + 2D Drag/Scale
     private var resinEnabled = true
     private var selectedResinTeam: ResinTeam? = ResinTeam.MAVUIKA
+    private var useCustomTeamPreset = false
+    private var customTeamPresetExpanded = false
+    private var customTeamRotationConfig = CustomTeamRotationConfig.DEFAULT
     private var selectedCustomRotationId: String? = null
     private var customRotations: List<CustomRotation> = emptyList()
     private var editingRotationDraft: CustomRotation? = null
@@ -415,6 +418,9 @@ class FloatingOverlayService : Service() {
 
     // ==================== RESIN & CUSTOM ROTATION EXECUTION ====================
     private fun currentSelectedResinPlan(): ResinPlan? {
+        if (useCustomTeamPreset) {
+            return customTeamRotationConfig.compileToPlan()
+        }
         val cid = selectedCustomRotationId
         if (cid != null) {
             val custom = customRotations.firstOrNull { it.id == cid }
@@ -1483,6 +1489,8 @@ class FloatingOverlayService : Service() {
         humanizedInputEnabled = loaded.humanizedInputEnabled
         thermalWatchdog.config = loaded.thermalBatteryConfig
         thermalBatteryGuard.config = ThermalBatteryGuardStore.load(this)
+        customTeamRotationConfig = CustomTeamRotationStore.load(this)
+        useCustomTeamPreset = CustomTeamRotationStore.isSelected(this)
         emergencyKeyConfig = loaded.emergencyKeyConfig
         savedMenuX = loaded.menuX
         savedMenuY = loaded.menuY
@@ -1561,9 +1569,11 @@ class FloatingOverlayService : Service() {
             .apply()
     }
 
-    private fun saveResinSelectionPrefs(team: ResinTeam?, customId: String?) {
+    private fun saveResinSelectionPrefs(team: ResinTeam?, customId: String?, customTeamPreset: Boolean = false) {
         selectedResinTeam = team
         selectedCustomRotationId = customId
+        useCustomTeamPreset = customTeamPreset
+        CustomTeamRotationStore.saveSelected(this, customTeamPreset)
         getSharedPreferences(PREFS_OVERLAY, MODE_PRIVATE)
             .edit()
             .putString(OverlayPrefsStore.KEY_RESIN_TEAM, team?.name ?: "")
@@ -4205,7 +4215,7 @@ class FloatingOverlayService : Service() {
             selectedResinTeam = ResinTeam.MAVUIKA
         }
 
-        // 1. Chọn đội hình / combo (phẳng, không lồng card)
+        // 1. Chọn đội hình / combo (3 preset phẳng: Mavuika | Flins | Tự chỉnh)
         val teamRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -4213,17 +4223,17 @@ class FloatingOverlayService : Service() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = UiTheme.dp(6, density) }
         }
-        ResinTeam.entries.forEachIndexed { idx, team ->
-            val isSelected = (selectedCustomRotationId == null && selectedResinTeam == team)
+        ResinTeam.entries.forEach { team ->
+            val isSelected = (!useCustomTeamPreset && selectedCustomRotationId == null && selectedResinTeam == team)
             teamRow.addView(
                 makeChip(
-                    label = "Đội ${team.displayName}",
+                    label = team.displayName,
                     selected = isSelected,
                     density = density,
-                    endMarginDp = if (idx < ResinTeam.entries.lastIndex) 5 else 0
+                    endMarginDp = 4
                 ) {
-                    val wasOtherActive = runningResinMode && (selectedCustomRotationId != null || selectedResinTeam != team)
-                    saveResinSelectionPrefs(team = team, customId = null)
+                    val wasOtherActive = runningResinMode && (useCustomTeamPreset || selectedCustomRotationId != null || selectedResinTeam != team)
+                    saveResinSelectionPrefs(team = team, customId = null, customTeamPreset = false)
                     if (wasOtherActive) {
                         stopBot("Đổi đội ${team.displayName}")
                     } else {
@@ -4232,7 +4242,28 @@ class FloatingOverlayService : Service() {
                 }
             )
         }
+        teamRow.addView(
+            makeChip(
+                label = CustomTeamRotationConfig.PRESET_DISPLAY_NAME,
+                selected = useCustomTeamPreset,
+                density = density,
+                endMarginDp = 0
+            ) {
+                val wasOtherActive = runningResinMode && !useCustomTeamPreset
+                saveResinSelectionPrefs(team = null, customId = null, customTeamPreset = true)
+                if (wasOtherActive) {
+                    stopBot("Đổi đội Tự chỉnh")
+                } else {
+                    rightContentContainer.post { rebuildRightContent(density) }
+                }
+            }
+        )
         rightContentContainer.addView(teamRow)
+
+        // Khung gập gọn Dark Matte chỉnh 4-5 chặng chỉ hiện khi đang chọn preset Tự chỉnh
+        if (useCustomTeamPreset) {
+            rightContentContainer.addView(buildCustomTeamPresetCollapsibleCard(density))
+        }
 
         if (customRotations.isNotEmpty()) {
             customRotations.forEach { rot ->
@@ -4715,6 +4746,173 @@ class FloatingOverlayService : Service() {
         rightContentContainer.addView(buildSafetyControlsCard(density))
     }
 
+    /** Khung gập gọn Dark Matte chỉnh preset đội hình thứ 3 (Tự chỉnh 4 Slot, tối đa 5 chặng). */
+    private fun buildCustomTeamPresetCollapsibleCard(density: Float): LinearLayout {
+        val cfg = customTeamRotationConfig.sanitized()
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(UiTheme.dp(8, density), UiTheme.dp(6, density), UiTheme.dp(8, density), UiTheme.dp(6, density))
+            background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 6f, density)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = UiTheme.dp(6, density) }
+        }
+
+        val header = TextView(this).apply {
+            val mark = if (customTeamPresetExpanded) "[-]" else "[+]"
+            text = "Tự chỉnh (${cfg.stages.size} chặng) $mark"
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(UiTheme.ACCENT)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setOnClickListener {
+                customTeamPresetExpanded = !customTeamPresetExpanded
+                rightContentContainer.post { rebuildRightContent(density) }
+            }
+        }
+        card.addView(header)
+
+        card.addView(TextView(this).apply {
+            text = cfg.summaryLine()
+            textSize = 9.5f
+            setTextColor(UiTheme.TEXT_SECONDARY)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, UiTheme.dp(2, density), 0, 0)
+        })
+
+        if (!customTeamPresetExpanded) return card
+
+        card.addView(UiTheme.hairlineDivider(this, density, verticalMarginDp = 5))
+
+        fun commitStages(nextStages: List<CustomTeamStage>) {
+            if (runningResinMode && useCustomTeamPreset) stopBot("Đổi chặng Tự chỉnh")
+            customTeamRotationConfig = CustomTeamRotationConfig(nextStages).sanitized()
+            CustomTeamRotationStore.save(this, customTeamRotationConfig)
+            rightContentContainer.post { rebuildRightContent(density) }
+        }
+
+        cfg.stages.forEachIndexed { idx, stage ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = UiTheme.dp(4, density) }
+            }
+
+            // Nút chọn Slot 1..4
+            row.addView(TextView(this).apply {
+                text = "Ô${stage.slot}"
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(UiTheme.ACCENT)
+                gravity = Gravity.CENTER
+                minHeight = UiTheme.dp(26, density)
+                setPadding(UiTheme.dp(6, density), UiTheme.dp(2, density), UiTheme.dp(6, density), UiTheme.dp(2, density))
+                background = UiTheme.interactiveButtonBg(UiTheme.ACCENT_SUBTLE, UiTheme.BG_ELEVATED, UiTheme.ACCENT, 5f, density)
+                layoutParams = LinearLayout.LayoutParams(UiTheme.dp(34, density), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = UiTheme.dp(4, density)
+                }
+                setOnClickListener {
+                    val nextSlot = (stage.slot % 4) + 1
+                    val updated = cfg.stages.toMutableList()
+                    updated[idx] = stage.copy(slot = nextSlot)
+                    commitStages(updated)
+                }
+            })
+
+            // Nút xoay vòng hành động (E, Q, E->Q, Q->E, E+2NA, Q+Giữ CA, Chỉ Đánh thường)
+            row.addView(TextView(this).apply {
+                text = stage.action.label
+                textSize = 9.5f
+                setTextColor(UiTheme.TEXT_PRIMARY)
+                gravity = Gravity.CENTER_VERTICAL
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                minHeight = UiTheme.dp(26, density)
+                setPadding(UiTheme.dp(6, density), UiTheme.dp(2, density), UiTheme.dp(6, density), UiTheme.dp(2, density))
+                background = UiTheme.interactiveButtonBg(UiTheme.BG_ELEVATED, UiTheme.BG_ROOT, UiTheme.BORDER, 5f, density)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = UiTheme.dp(4, density)
+                }
+                setOnClickListener {
+                    val nextAction = stage.action.next()
+                    val updated = cfg.stages.toMutableList()
+                    updated[idx] = stage.copy(action = nextAction, durationMs = nextAction.defaultDurationMs)
+                    commitStages(updated)
+                }
+            })
+
+            // Nút chỉnh nhanh thời gian chờ / giữ
+            val stepMs = if (stage.action == CustomStageAction.Q_PLUS_HOLD_CA) 400L else 150L
+            row.addView(makeStepSmallBtn("-", density) {
+                val updated = cfg.stages.toMutableList()
+                updated[idx] = stage.copy(durationMs = stage.durationMs - stepMs).sanitized()
+                commitStages(updated)
+            })
+            row.addView(TextView(this).apply {
+                text = "${stage.durationMs}"
+                textSize = 9.5f
+                setTextColor(UiTheme.TEXT_SECONDARY)
+                gravity = Gravity.CENTER
+                maxLines = 1
+                layoutParams = LinearLayout.LayoutParams(UiTheme.dp(38, density), LinearLayout.LayoutParams.WRAP_CONTENT)
+            })
+            row.addView(makeStepSmallBtn("+", density) {
+                val updated = cfg.stages.toMutableList()
+                updated[idx] = stage.copy(durationMs = stage.durationMs + stepMs).sanitized()
+                commitStages(updated)
+            })
+
+            // Nút xóa chặng (giữ tối thiểu 1 chặng)
+            if (cfg.stages.size > 1) {
+                row.addView(TextView(this).apply {
+                    text = "x"
+                    textSize = 10f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(UiTheme.DANGER_TEXT)
+                    gravity = Gravity.CENTER
+                    setPadding(UiTheme.dp(5, density), UiTheme.dp(2, density), UiTheme.dp(5, density), UiTheme.dp(2, density))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { marginStart = UiTheme.dp(3, density) }
+                    setOnClickListener {
+                        val updated = cfg.stages.toMutableList()
+                        updated.removeAt(idx)
+                        commitStages(updated)
+                    }
+                })
+            }
+
+            card.addView(row)
+        }
+
+        val footerActionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = UiTheme.dp(2, density) }
+        }
+        if (cfg.stages.size < CustomTeamRotationConfig.MAX_STAGES) {
+            footerActionRow.addView(makeMiniBtn("+ Chặng", density, endMarginDp = 4, accent = true) {
+                val nextSlot = ((cfg.stages.lastOrNull()?.slot ?: 0) % 4) + 1
+                commitStages(cfg.stages + CustomTeamStage(nextSlot, CustomStageAction.E_THEN_Q, 600L))
+            })
+        }
+        footerActionRow.addView(makeMiniBtn("Mẫu chuẩn", density, endMarginDp = 0) {
+            commitStages(CustomTeamRotationConfig.DEFAULT_STAGES)
+        })
+        card.addView(footerActionRow)
+
+        return card
+    }
+
     /** Thẻ ánh xạ vị trí ô 1..4 trong game + thời lượng Trọng kích Mavuika + công tắc Bỏ qua soi màu Q. */
     private fun buildTeamSlotAndQModeCard(density: Float): LinearLayout {
         val card = LinearLayout(this).apply {
@@ -4727,7 +4925,7 @@ class FloatingOverlayService : Service() {
             ).apply { topMargin = UiTheme.dp(6, density) }
         }
 
-        val activePreset = if (selectedCustomRotationId == null) selectedResinTeam else null
+        val activePreset = if (!useCustomTeamPreset && selectedCustomRotationId == null) selectedResinTeam else null
         if (activePreset != null) {
             val mapping = domainFarmConfig.mappingFor(activePreset)
             val headerRow = LinearLayout(this).apply {

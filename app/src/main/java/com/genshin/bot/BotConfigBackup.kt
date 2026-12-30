@@ -26,7 +26,9 @@ data class BotConfigSnapshot(
     val domainFarm: DomainFarmConfig = DomainFarmConfig.DEFAULT,
     val menuX: Int = OverlayPrefsState.UNSET_MENU_COORD,
     val menuY: Int = OverlayPrefsState.UNSET_MENU_COORD,
-    val thermalBatteryGuard: ThermalBatteryGuardConfig = ThermalBatteryGuardConfig.DEFAULT
+    val thermalBatteryGuard: ThermalBatteryGuardConfig = ThermalBatteryGuardConfig.DEFAULT,
+    val useCustomTeamPreset: Boolean = false,
+    val customTeamPreset: CustomTeamRotationConfig = CustomTeamRotationConfig.DEFAULT
 )
 
 sealed class ConfigImportResult {
@@ -162,7 +164,9 @@ object BotConfigBackup {
             domainFarm = DomainFarmStore.load(context),
             menuX = overlayState.menuX,
             menuY = overlayState.menuY,
-            thermalBatteryGuard = ThermalBatteryGuardStore.load(context)
+            thermalBatteryGuard = ThermalBatteryGuardStore.load(context),
+            useCustomTeamPreset = CustomTeamRotationStore.isSelected(context),
+            customTeamPreset = CustomTeamRotationStore.load(context)
         )
     }
 
@@ -186,6 +190,8 @@ object BotConfigBackup {
         SmartSkipLootStore.save(context, snapshot.smartSkipLoot)
         MultiTapStore.save(context, snapshot.multiTap.normalized())
         ThermalBatteryGuardStore.save(context, snapshot.thermalBatteryGuard.sanitized())
+        CustomTeamRotationStore.save(context, snapshot.customTeamPreset.sanitized())
+        CustomTeamRotationStore.saveSelected(context, snapshot.useCustomTeamPreset)
 
         val validCustomId = snapshot.selectedCustomRotationId
             ?.trim()
@@ -403,6 +409,10 @@ object BotConfigBackup {
             appendLine("    \"enabled\": ${cleanGuard.enabled},")
             appendLine("    \"maxTempCelsius\": ${fmt(cleanGuard.maxTempCelsius)},")
             appendLine("    \"minBatteryPercent\": ${cleanGuard.minBatteryPercent}")
+            appendLine("  },")
+            appendLine("  \"customTeamPreset\": {")
+            appendLine("    \"selected\": ${snapshot.useCustomTeamPreset},")
+            appendLine("    \"stages\": \"${escapeJsonString(snapshot.customTeamPreset.sanitized().encode())}\"")
             appendLine("  }")
             append("}")
         }
@@ -863,6 +873,19 @@ object BotConfigBackup {
             }
         }
 
+        val (useCustomTeamPreset, customTeamPreset) = when (val ctRaw = root["customTeamPreset"]) {
+            null -> false to CustomTeamRotationConfig.DEFAULT
+            is Map<*, *> -> {
+                val sel = (ctRaw["selected"] as? Boolean) ?: false
+                val encoded = ctRaw["stages"] as? String
+                sel to CustomTeamRotationConfig.decode(encoded)
+            }
+            else -> {
+                warnings.add("Trường customTeamPreset sai kiểu — dùng mẫu Tự chỉnh mặc định")
+                false to CustomTeamRotationConfig.DEFAULT
+            }
+        }
+
         return ConfigImportResult.Success(
             snapshot = BotConfigSnapshot(
                 schemaVersion = schemaVersion,
@@ -885,7 +908,9 @@ object BotConfigBackup {
                 domainFarm = domainFarm,
                 menuX = menuX,
                 menuY = menuY,
-                thermalBatteryGuard = thermalBatteryGuard
+                thermalBatteryGuard = thermalBatteryGuard,
+                useCustomTeamPreset = useCustomTeamPreset,
+                customTeamPreset = customTeamPreset
             ),
             warnings = warnings
         )
