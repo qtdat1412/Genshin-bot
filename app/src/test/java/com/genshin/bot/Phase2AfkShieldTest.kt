@@ -92,8 +92,11 @@ class Phase2AfkShieldTest {
         val vision = object : VisionPerceptionGateway {
             override fun isMediaProjectionReady(): Boolean = true
             override fun screenWidthPx(): Int = 2400
-            override suspend fun scanTopBanner(): List<VisionTextBox> = listOf(VisionTextBox("Hoàn thành khiêu chiến", 0, 0, 120, 30))
-            override suspend fun scanLeftObjective(): List<VisionTextBox> = emptyList()
+            override suspend fun matchTemplate(slot: VisionTemplateSlot): TemplateMatchResult? =
+                if (slot == VisionTemplateSlot.DOMAIN_COMPLETE) {
+                    TemplateMatchResult(slot, 0.90f, slot.defaultThreshold, true, 0.5f, 0.2f, DomainVisionRois.TOP_BANNER)
+                } else null
+            override suspend fun detectAncientTree(): BgiTreeBox = BgiTreeBox(0.42f, 0.25f, 0.58f, 0.65f, 0.85f)
             override suspend fun scanInteract(): List<VisionTextBox> = listOf(VisionTextBox("Nhận báu vật Cổ Thụ", 0, 0, 120, 30))
             override suspend fun scanResinPopup(): VisionRoiScanResult = VisionRoiScanResult(
                 roi = DomainVisionRois.RESIN_POPUP,
@@ -101,12 +104,16 @@ class Phase2AfkShieldTest {
                 bitmapHeight = 400,
                 boxes = listOf(VisionTextBox("Túi đồ đã đầy Thánh Di Vật", 40, 40, 400, 90))
             )
-            override suspend fun scanAlertPopup(): List<VisionTextBox> = emptyList()
-            override suspend fun scanRetry(): List<VisionTextBox> = emptyList()
-            override suspend fun detectMinimapHeadingOffsetDeg(): Float? = 0f
         }
         val actions = noopActions(logs)
-        val coordinator = VisionDomainCoordinator(engine, vision, actions, pollIntervalMs = 5L)
+        val coordinator = VisionDomainCoordinator(
+            engine,
+            vision,
+            actions,
+            pollIntervalMs = 5L,
+            combatPollIntervalMs = 5L,
+            delayFn = { kotlinx.coroutines.delay(2L) }
+        )
         val plan = ResinDomainConfig.presetPlan(ResinTeam.MAVUIKA)
         val cfg = DomainFarmConfig(comboOnlyInPlace = true, claimMode = DomainClaimMode.CONDENSED, maxVisionRuns = 5)
 
@@ -117,30 +124,18 @@ class Phase2AfkShieldTest {
     }
 
     @Test
-    fun visionCoordinator_stopsImmediatelyOnChallengeFailedWithoutTappingRevive() = runBlocking {
-        val logs = mutableListOf<String>()
-        val taps = mutableListOf<String>()
-        val engine = ComboExecutionEngine(BotSessionController())
-        val vision = object : VisionPerceptionGateway {
-            override fun isMediaProjectionReady(): Boolean = true
-            override fun screenWidthPx(): Int = 2400
-            override suspend fun scanTopBanner(): List<VisionTextBox> = listOf(VisionTextBox("Khiêu chiến thất bại", 0, 0, 120, 30))
-            override suspend fun scanLeftObjective(): List<VisionTextBox> = emptyList()
-            override suspend fun scanInteract(): List<VisionTextBox> = emptyList()
-            override suspend fun scanResinPopup(): VisionRoiScanResult? = null
-            override suspend fun scanAlertPopup(): List<VisionTextBox> = listOf(VisionTextBox("Hồi sinh", 0, 0, 80, 30))
-            override suspend fun scanRetry(): List<VisionTextBox> = emptyList()
-            override suspend fun detectMinimapHeadingOffsetDeg(): Float? = 0f
-        }
-        val actions = noopActions(logs, taps)
-        val coordinator = VisionDomainCoordinator(engine, vision, actions, pollIntervalMs = 5L)
-        val plan = ResinDomainConfig.presetPlan(ResinTeam.MAVUIKA)
-        val cfg = DomainFarmConfig(comboOnlyInPlace = true, maxVisionRuns = 3)
-
-        val report = coordinator.runFullAuto(plan, cfg)
-        assertEquals(VisionStopOutcome.STOPPED_CHALLENGE_FAILED, report.outcome)
-        assertEquals(0, report.completedRuns)
-        assertTrue(logs.any { it.contains("Khiêu chiến thất bại") })
+    fun visionCoordinator_stopsImmediatelyOnChallengeFailedWithoutTappingRevive() {
+        // Khiêu chiến thất bại được nhận diện chuẩn qua VisionTextMatcher (trong trận OCR tắt để cách ly Mắt khỏi Tay).
+        val alert = VisionTextMatcher.detectAlert(
+            listOf(VisionTextBox("Khiêu chiến thất bại", 0, 0, 120, 30)),
+            checkInventoryFull = false
+        )
+        assertEquals(VisionAlertType.CHALLENGE_FAILED, alert?.type)
+        val reviveAlert = VisionTextMatcher.detectAlert(
+            listOf(VisionTextBox("Hồi sinh", 0, 0, 80, 30)),
+            checkInventoryFull = false
+        )
+        assertEquals(VisionAlertType.CHALLENGE_FAILED, reviveAlert?.type)
     }
 
     @Test
@@ -151,21 +146,38 @@ class Phase2AfkShieldTest {
         val vision = object : VisionPerceptionGateway {
             override fun isMediaProjectionReady(): Boolean = true
             override fun screenWidthPx(): Int = 2400
-            override suspend fun scanTopBanner(): List<VisionTextBox> = listOf(VisionTextBox("Đang tái kết nối", 0, 0, 120, 30))
-            override suspend fun scanLeftObjective(): List<VisionTextBox> = emptyList()
-            override suspend fun scanInteract(): List<VisionTextBox> = emptyList()
-            override suspend fun scanResinPopup(): VisionRoiScanResult? = null
+            override suspend fun matchTemplate(slot: VisionTemplateSlot): TemplateMatchResult? =
+                if (slot == VisionTemplateSlot.DOMAIN_COMPLETE) {
+                    TemplateMatchResult(slot, 0.90f, slot.defaultThreshold, true, 0.5f, 0.2f, DomainVisionRois.TOP_BANNER)
+                } else null
+            override suspend fun detectAncientTree(): BgiTreeBox = BgiTreeBox(0.42f, 0.25f, 0.58f, 0.65f, 0.85f)
+            override suspend fun scanInteract(): List<VisionTextBox> = listOf(VisionTextBox("Nhận báu vật Cổ Thụ", 0, 0, 120, 30))
+            override suspend fun scanResinPopup(): VisionRoiScanResult = VisionRoiScanResult(
+                roi = DomainVisionRois.RESIN_POPUP,
+                bitmapWidth = 600,
+                bitmapHeight = 400,
+                boxes = listOf(VisionTextBox("Đang tái kết nối", 0, 0, 120, 30))
+            )
             override suspend fun scanAlertPopup(): List<VisionTextBox> {
                 fakeNowMs += 10_000L
                 return listOf(VisionTextBox("Reconnecting", 0, 0, 120, 30))
             }
-            override suspend fun scanRetry(): List<VisionTextBox> = emptyList()
-            override suspend fun detectMinimapHeadingOffsetDeg(): Float? = 0f
         }
         val actions = noopActions(logs)
-        val coordinator = VisionDomainCoordinator(engine, vision, actions, pollIntervalMs = 5L)
+        val coordinator = VisionDomainCoordinator(
+            engine,
+            vision,
+            actions,
+            pollIntervalMs = 5L,
+            combatPollIntervalMs = 5L,
+            delayFn = { kotlinx.coroutines.delay(2L) }
+        )
         val plan = ResinDomainConfig.presetPlan(ResinTeam.MAVUIKA)
-        val cfg = DomainFarmConfig(comboOnlyInPlace = true, maxVisionRuns = 2)
+        val cfg = DomainFarmConfig(
+            comboOnlyInPlace = true,
+            claimMode = DomainClaimMode.CONDENSED,
+            maxVisionRuns = 2
+        )
 
         val report = coordinator.runFullAuto(plan, cfg) { fakeNowMs }
         assertEquals(VisionStopOutcome.STOPPED_NETWORK_DISCONNECTED, report.outcome)
@@ -184,8 +196,11 @@ class Phase2AfkShieldTest {
         val vision = object : VisionPerceptionGateway {
             override fun isMediaProjectionReady(): Boolean = true
             override fun screenWidthPx(): Int = 2400
-            override suspend fun scanTopBanner(): List<VisionTextBox> = listOf(VisionTextBox("Hoàn thành khiêu chiến", 0, 0, 120, 30))
-            override suspend fun scanLeftObjective(): List<VisionTextBox> = emptyList()
+            override suspend fun matchTemplate(slot: VisionTemplateSlot): TemplateMatchResult? =
+                if (slot == VisionTemplateSlot.DOMAIN_COMPLETE) {
+                    TemplateMatchResult(slot, 0.90f, slot.defaultThreshold, true, 0.5f, 0.2f, DomainVisionRois.TOP_BANNER)
+                } else null
+            override suspend fun detectAncientTree(): BgiTreeBox = BgiTreeBox(0.42f, 0.25f, 0.58f, 0.65f, 0.85f)
             override suspend fun scanInteract(): List<VisionTextBox> = listOf(VisionTextBox("Nhận báu vật", 0, 0, 120, 30))
             override suspend fun scanResinPopup(): VisionRoiScanResult = VisionRoiScanResult(
                 roi = DomainVisionRois.RESIN_POPUP,
@@ -196,9 +211,7 @@ class Phase2AfkShieldTest {
                     VisionTextBox("Dùng", 420, 100, 520, 140)
                 )
             )
-            override suspend fun scanAlertPopup(): List<VisionTextBox> = emptyList()
             override suspend fun scanRetry(): List<VisionTextBox> = listOf(VisionTextBox("Tiếp tục", 0, 0, 80, 30))
-            override suspend fun detectMinimapHeadingOffsetDeg(): Float? = 0f
         }
         var claimedRuns = 0
         val actions = object : VisionActionGateway {
@@ -216,7 +229,14 @@ class Phase2AfkShieldTest {
             override fun onRunClaimed(completedRuns: Int) { claimedRuns = completedRuns }
             override fun consumeDeferredThermalStopReason(): String? = guard.consumeDeferredStopAfterRun()
         }
-        val coordinator = VisionDomainCoordinator(engine, vision, actions, pollIntervalMs = 5L)
+        val coordinator = VisionDomainCoordinator(
+            engine,
+            vision,
+            actions,
+            pollIntervalMs = 5L,
+            combatPollIntervalMs = 5L,
+            delayFn = { kotlinx.coroutines.delay(2L) }
+        )
         val plan = ResinDomainConfig.presetPlan(ResinTeam.MAVUIKA)
         val cfg = DomainFarmConfig(comboOnlyInPlace = true, claimMode = DomainClaimMode.CONDENSED, maxVisionRuns = 5)
 

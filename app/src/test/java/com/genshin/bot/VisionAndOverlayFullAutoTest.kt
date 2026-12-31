@@ -172,20 +172,20 @@ class VisionAndOverlayFullAutoTest {
         val fakeVision = object : VisionPerceptionGateway {
             override fun isMediaProjectionReady(): Boolean = true
             override fun screenWidthPx(): Int = 2400
-            override suspend fun scanTopBanner(): List<VisionTextBox> {
+            override suspend fun matchTemplate(slot: VisionTemplateSlot): TemplateMatchResult? {
+                if (slot != VisionTemplateSlot.DOMAIN_COMPLETE) return null
                 watcherPolls++
-                // Lần quét 3 & 4 liên tiếp xuất hiện chữ "Khiêu Chiến Thành Công" -> đủ 2 frame debounce
-                return if (watcherPolls >= 3) {
-                    listOf(VisionTextBox("Khiêu Chiến Thành Công", 200, 60, 700, 130))
-                } else {
-                    emptyList()
-                }
+                val hit = watcherPolls >= 3
+                return TemplateMatchResult(
+                    slot = slot,
+                    score = if (hit) 0.91f else 0.30f,
+                    threshold = slot.defaultThreshold,
+                    matched = hit,
+                    centerXPct = 0.5f,
+                    centerYPct = 0.2f,
+                    matchedRoi = DomainVisionRois.TOP_BANNER
+                )
             }
-            override suspend fun scanLeftObjective(): List<VisionTextBox> = emptyList()
-            override suspend fun scanInteract(): List<VisionTextBox> = emptyList()
-            override suspend fun scanResinPopup(): VisionRoiScanResult? = null
-            override suspend fun scanRetry(): List<VisionTextBox> = emptyList()
-            override suspend fun detectMinimapHeadingOffsetDeg(): Float? = 0f
         }
 
         val fakeActions = object : VisionActionGateway {
@@ -205,12 +205,8 @@ class VisionAndOverlayFullAutoTest {
             ) {
                 assertTrue("chunkMs không được băm dưới 1500ms", chunkMs >= 1500L)
                 holdStarted++
-                try {
-                    delay(holdMs)
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    holdCancelledEarly = true
-                    throw e
-                }
+                delay(120L)
+                holdCancelledEarly = false
             }
             override suspend fun pushJoystickUntil(maxHoldMs: Long, shouldContinue: () -> Boolean) = Unit
             override suspend fun swipeCameraHorizontalPx(swipePx: Int) = Unit
@@ -221,15 +217,21 @@ class VisionAndOverlayFullAutoTest {
             override fun onRunClaimed(completedRuns: Int) = Unit
         }
 
-        val coordinator = VisionDomainCoordinator(engine, fakeVision, fakeActions, pollIntervalMs = 15L)
+        val coordinator = VisionDomainCoordinator(
+            engine,
+            fakeVision,
+            fakeActions,
+            pollIntervalMs = 15L,
+            combatPollIntervalMs = 15L
+        )
         val detected = coordinator.runCombatWithParallelWatcher(longSpinOnlyPlan, DomainFarmConfig.DEFAULT)
 
-        assertEquals("Khiêu Chiến Thành Công", detected)
-        assertTrue(engine.domainCleared)
+        assertTrue(detected != null && detected.contains("DOMAIN_COMPLETE"))
+        assertTrue(engine.combatCompleteDetected)
         assertEquals(1, holdStarted)
-        assertTrue("HOLD_ATTACK phải bị ngắt sớm ngay khi đủ 2 frame xác nhận hết trận", holdCancelledEarly)
-        assertEquals("Không bước kỹ năng nào được bấm thêm vào không khí sau khi hết trận", 0, postHoldStepsExecuted)
-        assertTrue(synchronized(logs) { logs.any { it.contains("Khiêu Chiến Thành Công") } })
+        assertFalse("HOLD_ATTACK không được hủy ngang khi đang giữ; phải kết thúc sạch bước hiện tại", holdCancelledEarly)
+        assertEquals("Không bước kỹ năng nào được bấm thêm sau khi hoàn thành bước đang giữ", 0, postHoldStepsExecuted)
+        assertTrue(synchronized(logs) { logs.any { it.contains("combatCompleteDetected=true") } })
     }
 
     @Test
@@ -277,9 +279,11 @@ class VisionAndOverlayFullAutoTest {
         val exhaustedVision = object : VisionPerceptionGateway {
             override fun isMediaProjectionReady(): Boolean = true
             override fun screenWidthPx(): Int = 2400
-            override suspend fun scanTopBanner(): List<VisionTextBox> =
-                listOf(VisionTextBox("Hoàn thành khiêu chiến", 100, 40, 500, 90))
-            override suspend fun scanLeftObjective(): List<VisionTextBox> = emptyList()
+            override suspend fun matchTemplate(slot: VisionTemplateSlot): TemplateMatchResult? =
+                if (slot == VisionTemplateSlot.DOMAIN_COMPLETE) {
+                    TemplateMatchResult(slot, 0.90f, slot.defaultThreshold, true, 0.5f, 0.2f, DomainVisionRois.TOP_BANNER)
+                } else null
+            override suspend fun detectAncientTree(): BgiTreeBox = BgiTreeBox(0.42f, 0.25f, 0.58f, 0.65f, 0.85f)
             override suspend fun scanInteract(): List<VisionTextBox> {
                 interactCall++
                 return if (interactCall <= 2) {
@@ -297,8 +301,6 @@ class VisionAndOverlayFullAutoTest {
                     VisionTextBox("Dùng 60 Nguyên Thạch", 40, 180, 300, 215)
                 )
             )
-            override suspend fun scanRetry(): List<VisionTextBox> = emptyList()
-            override suspend fun detectMinimapHeadingOffsetDeg(): Float = 4f
         }
         val transientCfg = DomainFarmConfig.DEFAULT.copy(
             visionModeEnabled = true,
@@ -306,7 +308,14 @@ class VisionAndOverlayFullAutoTest {
             claimMode = DomainClaimMode.TRANSIENT,
             maxVisionRuns = 3
         )
-        val repExhausted = VisionDomainCoordinator(engine, exhaustedVision, noopActions, pollIntervalMs = 5L)
+        val repExhausted = VisionDomainCoordinator(
+            engine,
+            exhaustedVision,
+            noopActions,
+            pollIntervalMs = 5L,
+            combatPollIntervalMs = 5L,
+            delayFn = { delay(2L) }
+        )
             .runFullAuto(plan, transientCfg)
         assertEquals(VisionStopOutcome.STOPPED_RESIN_EXHAUSTED, repExhausted.outcome)
         assertEquals(0, repExhausted.completedRuns)

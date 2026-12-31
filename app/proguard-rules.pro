@@ -50,3 +50,11 @@
 -keep class com.genshin.bot.TeamSlotMapping { *; }
 -keep class com.genshin.bot.ThermalBatteryConfig { *; }
 -keep class com.genshin.bot.WoodcuttingConfig { *; }
+-keep class com.genshin.bot.BgiTreeBox { *; }
+-keep class com.genshin.bot.BgiLetterboxTransform { *; }
+-keep class com.genshin.bot.TemplateMatchResult { *; }
+-keep class com.genshin.bot.VisionTemplateMeta { *; }
+
+# Keep ONNX Runtime Android JNI classes & native bindings
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**

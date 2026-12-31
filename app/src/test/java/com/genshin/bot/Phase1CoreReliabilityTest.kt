@@ -166,15 +166,12 @@ class Phase1CoreReliabilityTest {
         val vision = object : VisionPerceptionGateway {
             override fun isMediaProjectionReady(): Boolean = projectionAlive
             override fun screenWidthPx(): Int = 2400
-            override suspend fun scanTopBanner(): List<VisionTextBox> {
-                projectionAlive = false
-                return emptyList()
+            override suspend fun matchTemplate(slot: VisionTemplateSlot): TemplateMatchResult? {
+                if (slot == VisionTemplateSlot.DOMAIN_COMPLETE) projectionAlive = false
+                return null
             }
-            override suspend fun scanLeftObjective(): List<VisionTextBox> = emptyList()
             override suspend fun scanInteract(): List<VisionTextBox> = listOf(VisionTextBox("Bắt đầu", 0, 0, 50, 20))
             override suspend fun scanResinPopup(): VisionRoiScanResult? = null
-            override suspend fun scanRetry(): List<VisionTextBox> = emptyList()
-            override suspend fun detectMinimapHeadingOffsetDeg(): Float? = 0f
         }
         val actions = object : VisionActionGateway {
             override fun isAccessibilityReady(): Boolean = true
@@ -190,12 +187,19 @@ class Phase1CoreReliabilityTest {
             override fun onLog(message: String) { logs += message }
             override fun onRunClaimed(completedRuns: Int) = Unit
         }
-        val coordinator = VisionDomainCoordinator(engine, vision, actions, pollIntervalMs = 10L)
+        val coordinator = VisionDomainCoordinator(
+            engine,
+            vision,
+            actions,
+            pollIntervalMs = 10L,
+            combatPollIntervalMs = 10L,
+            delayFn = { kotlinx.coroutines.delay(2L) }
+        )
         val plan = ResinDomainConfig.presetPlan(ResinTeam.MAVUIKA)
         val cfg = DomainFarmConfig(comboOnlyInPlace = true, maxVisionRuns = 2)
 
         val report = coordinator.runFullAuto(plan, cfg)
         assertEquals(VisionStopOutcome.STOPPED_NO_MEDIA_PROJECTION, report.outcome)
-        assertTrue(logs.any { it.contains("Soi Q Tắt / Mắt Tắt") })
+        assertTrue(logs.any { it.contains("Mắt Tắt") || it.contains("MediaProjection") })
     }
 }

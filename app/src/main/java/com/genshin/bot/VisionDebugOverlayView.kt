@@ -29,7 +29,8 @@ data class VisionDebugRoiBox(
     val name: String,
     val roi: VisionRoi,
     val detailText: String,
-    val highlighted: Boolean = false
+    val highlighted: Boolean = false,
+    val accentColor: Int? = null
 )
 
 /** Chuyển đổi tọa độ tỉ lệ ROI (0..1) sang khung pixel thực tế trên màn hình ngang/dọc. */
@@ -115,6 +116,20 @@ class VisionDebugOverlayView(
         typeface = Typeface.DEFAULT_BOLD
     }
 
+    private val customStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = (2.0f * density).coerceAtLeast(2.0f)
+    }
+
+    private val customFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+
+    private val customTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 10.5f * density
+        typeface = Typeface.DEFAULT_BOLD
+    }
+
     private val tmpRect = RectF()
     private val badgeRect = RectF()
 
@@ -133,11 +148,26 @@ class VisionDebugOverlayView(
         for (item in items) {
             val px = VisionRoiGeometry.roiToPixelRect(item.roi, drawW, drawH)
             tmpRect.set(px.left.toFloat(), px.top.toFloat(), px.right.toFloat(), px.bottom.toFloat())
-            canvas.drawRect(tmpRect, fillPaint)
-            canvas.drawRect(tmpRect, if (item.highlighted) strokeNormalPaint else strokeMutedPaint)
+            val customColor = item.accentColor
+            if (customColor != null) {
+                customFillPaint.color = Color.argb(38, Color.red(customColor), Color.green(customColor), Color.blue(customColor))
+                customStrokePaint.color = customColor
+                canvas.drawRect(tmpRect, customFillPaint)
+                canvas.drawRect(tmpRect, customStrokePaint)
+            } else {
+                canvas.drawRect(tmpRect, fillPaint)
+                canvas.drawRect(tmpRect, if (item.highlighted) strokeNormalPaint else strokeMutedPaint)
+            }
 
             val label = item.detailText
-            val paint = if (item.highlighted) labelAccentPaint else labelTextPaint
+            val paint = if (customColor != null) {
+                customTextPaint.color = customColor
+                customTextPaint
+            } else if (item.highlighted) {
+                labelAccentPaint
+            } else {
+                labelTextPaint
+            }
             val textW = paint.measureText(label)
             val badgeW = (textW + padX * 2f).coerceAtMost(drawW.toFloat() - 4f)
             val badgeH = textHeight + padY * 2f

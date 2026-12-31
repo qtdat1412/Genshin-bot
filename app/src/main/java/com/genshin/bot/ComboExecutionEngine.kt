@@ -200,6 +200,10 @@ class ComboExecutionEngine(
     var domainCleared: Boolean = false
         private set
 
+    /** Cờ báo hoàn thành trận do Mắt 2D `DOMAIN_COMPLETE` (2 khung liên tiếp >= 0.80f) bật lên. */
+    val combatCompleteDetected: Boolean
+        get() = domainCleared
+
     @Volatile
     var lastClearedBannerText: String? = null
         private set
@@ -589,17 +593,20 @@ class ComboExecutionEngine(
     }
 }
 
-/** Giao diện trừu tượng hóa OCR + Minimap và cử chỉ để luồng Full Auto chạy thật trên Android & kiểm thử JUnit thuần. */
+/** Giao diện trừu tượng hóa Mắt lai (ONNX 3D Cổ Thụ + Template ZNCC 2D + OCR tại bảng Cổ Thụ) cho Android & JUnit. */
 interface VisionPerceptionGateway {
     fun isMediaProjectionReady(): Boolean
     fun screenWidthPx(): Int
-    suspend fun scanTopBanner(): List<VisionTextBox>
-    suspend fun scanLeftObjective(): List<VisionTextBox>
-    suspend fun scanInteract(): List<VisionTextBox>
-    suspend fun scanResinPopup(): VisionRoiScanResult?
+    suspend fun scanTopBanner(): List<VisionTextBox> = emptyList()
+    suspend fun scanLeftObjective(): List<VisionTextBox> = emptyList()
+    suspend fun scanInteract(): List<VisionTextBox> = emptyList()
+    suspend fun scanResinPopup(): VisionRoiScanResult? = null
     suspend fun scanAlertPopup(): List<VisionTextBox> = scanResinPopup()?.boxes.orEmpty()
-    suspend fun scanRetry(): List<VisionTextBox>
-    suspend fun detectMinimapHeadingOffsetDeg(): Float?
+    suspend fun scanRetry(): List<VisionTextBox> = emptyList()
+    suspend fun detectMinimapHeadingOffsetDeg(): Float? = null
+    suspend fun detectAncientTree(): BgiTreeBox? = null
+    fun hasTemplate(slot: VisionTemplateSlot): Boolean = false
+    suspend fun matchTemplate(slot: VisionTemplateSlot): TemplateMatchResult? = null
 }
 
 interface VisionActionGateway {
@@ -648,28 +655,35 @@ data class VisionSessionReport(
 )
 
 /**
- * Điều phối viên Full Auto bằng "Đôi Mắt" (ML Kit OCR + HSV Minimap):
- * 1) Mở ải (tắt Địa Mạch -> chạy thẳng & quét INTERACT mỗi 250ms -> thấy "bat dau"/"khoi dong" thả tay bấm T.Tác -> chờ 700ms).
- * 2) Đánh combo song song `VisionWatcher` độc lập trên `Dispatchers.Default` quét `TOP_BANNER` + `LEFT_OBJECTIVE`
- *    (xác nhận 2 khung hình liên tiếp cách nhau 250-300ms); thấy hoàn thành -> đặt `domainCleared = true`, ghi Mini-log
- *    và gọi `comboJob.cancel()` ngay lập tức mà vẫn giữ nguyên `activeSlot` thực tế.
- * 3) Chờ 400ms -> xoay hướng Bắc tối đa 4 lần về ±12° -> chạy thẳng & quét INTERACT mỗi 250ms (timeout 4800ms) mở Cổ Thụ.
- * 4) Chờ 700ms -> quét `RESIN_POPUP` xả đúng loại nhựa (chặn cứng Nguyên Thạch, hỗ trợ nút Xác nhận phụ) -> chờ 2200ms ->
- *    quét `RETRY` tối đa 6000ms bấm Tiếp tục -> chờ 5500ms hồi sinh -> lặp quãng chạy ngắn tới `maxVisionRuns`.
+ * Điều phối viên Full Auto bằng "Mắt Lai" (ONNX 3D Cổ Thụ + Template Matching ZNCC 2D + OCR an toàn tại Cổ Thụ):
+ * 1) Mở chìa kiểu BetterGI: đi thẳng từng nhịp ngắn + soi mẫu `INTERACT_KEY` mỗi 150ms (>= 0.78f là thả tay bấm đúng tâm nút);
+ *    chưa học mẫu thì fallback về tọa độ `INTERACT` thường (KHÔNG xoay Minimap).
+ * 2) Cách ly tuyệt đối Mắt khỏi Tay lúc đánh: TẮT hoàn toàn ML Kit OCR và `BgiTreeOnnxDetector`.
+ *    Chỉ soi nền duy nhất mẫu `DOMAIN_COMPLETE` mỗi 900ms; khớp 2 khung liên tiếp (>= 0.80f) mới bật `combatCompleteDetected`
+ *    để kết thúc sạch bước kỹ năng hiện tại rồi mới thoát combat.
+ * 3) Tìm Cổ Thụ bằng `BgiTreeOnnxDetector` (thay thế hoàn toàn Minimap HSV): chưa thấy cây thì xoay camera đều để quét;
+ *    thấy cây (>= 0.45f) thì căn tâm về `|offsetX| <= 0.14f` rồi chạy thẳng tới khi khớp nút Cổ Thụ.
+ * 4) An toàn Nguyên Thạch tại Cổ Thụ: ML Kit OCR CHỈ chạy khi đứng yên trước bảng Cổ Thụ để chặn cứng `nguyen thach`/`primogem`.
  */
 class VisionDomainCoordinator(
     private val comboEngine: ComboExecutionEngine,
     private val vision: VisionPerceptionGateway,
     private val actions: VisionActionGateway,
-    private val pollIntervalMs: Long = POLL_INTERVAL_MS,
+    private val pollIntervalMs: Long = KEY_TEMPLATE_POLL_MS,
     private val watcherDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val watchdog: DomainWatchdog = DomainWatchdog(),
-    private val delayFn: suspend (Long) -> Unit = { delay(it) }
+    private val delayFn: suspend (Long) -> Unit = { delay(it) },
+    private val combatPollIntervalMs: Long = COMBAT_TEMPLATE_POLL_MS
 ) {
+    private data class PromptHit(
+        val label: String,
+        val tapPointPct: Pair<Float, Float>? = null
+    )
+
     /**
      * Trước khi mở ván mới (sau khi bấm Tiếp Tục Khiêu Chiến và hết màn hình loading),
-     * chủ động bấm đổi về lại Slot mục tiêu (mặc định Slot 1: Mavuika/Flins) nếu `activeSlot != targetSlot`
-     * và chờ 450ms để mọi ván bắt đầu đồng bộ 100%.
+     * chủ động bấm đổi về lại Slot mục tiêu (mặc định Slot 1) nếu `activeSlot != targetSlot`
+     * và chờ ổn định để mọi ván bắt đầu đồng bộ 100%.
      */
     suspend fun prepareNextRunActiveSlot(targetSlot: Int = 1): BotButton? {
         val desiredSlot = targetSlot.coerceIn(1, 4)
@@ -713,14 +727,14 @@ class VisionDomainCoordinator(
                 return VisionSessionReport(VisionStopOutcome.CANCELLED, completedRuns)
             }
             if (!vision.isMediaProjectionReady()) {
-                actions.onLog("Quyền quay màn hình bị thu hồi — Soi Q Tắt / Mắt Tắt, dừng an toàn")
+                actions.onLog("Quyền quay màn hình bị thu hồi — Mắt Tắt, dừng an toàn")
                 return VisionSessionReport(VisionStopOutcome.STOPPED_NO_MEDIA_PROJECTION, completedRuns)
             }
             comboEngine.resetDomainCleared()
             actions.onRunStarted(runNumber)
             prepareNextRunActiveSlot(startSlot)
 
-            // 1) Mở ải
+            // 1) Mở chìa kiểu BetterGI: đi thẳng từng nhịp ngắn + soi INTERACT_KEY mỗi 150ms (KHÔNG xoay Minimap)
             if (!cfg.comboOnlyInPlace) {
                 watchdog.beginPhase(DomainWatchdogPhase.WALK_TO_KEY, nowMsProvider())
                 if (runNumber == 1 && cfg.autoDismissLeyLineDisorder) {
@@ -736,27 +750,26 @@ class VisionDomainCoordinator(
                 } else {
                     KEY_SHORT_RETRY_WALK_TIMEOUT_MS
                 }
-                var keyMatched = walkForwardUntilInteract(
-                    maxWalkMs = walkMaxMs,
-                    matcher = { boxes -> VisionTextMatcher.matchesInteractKey(boxes) }
-                )
-                if (keyMatched == null && watchdog.checkCurrentPhase(nowMsProvider()) is WatchdogDecision.AttemptRecovery) {
+                var keyHit = walkShortStepsUntilKeyPrompt(walkMaxMs)
+                if (keyHit == null && watchdog.checkCurrentPhase(nowMsProvider()) is WatchdogDecision.AttemptRecovery) {
                     actions.onLog("Watchdog: chưa thấy chìa — nhích nhẹ tới trước 1 nhịp")
-                    keyMatched = walkForwardUntilInteract(
-                        maxWalkMs = WATCHDOG_RESCUE_WALK_MS,
-                        matcher = { boxes -> VisionTextMatcher.matchesInteractKey(boxes) }
-                    )
+                    keyHit = walkShortStepsUntilKeyPrompt(WATCHDOG_RESCUE_WALK_MS)
                 }
-                if (keyMatched != null) {
-                    actions.onLog("Thấy chìa \"$keyMatched\" — mở ải")
+                val keyPoint = keyHit?.tapPointPct
+                if (keyHit != null && keyPoint != null) {
+                    actions.onLog("Thấy chìa (${keyHit.label}) — bấm đúng tâm nút")
+                    actions.tapPercent(keyPoint.first, keyPoint.second)
                 } else {
-                    actions.onLog("Tới vị trí chìa — bấm T.Tác mở ải")
+                    actions.onLog(
+                        if (keyHit != null) "Thấy chìa (${keyHit.label}) — bấm T.Tác mở ải"
+                        else "Chưa học/chưa khớp mẫu chìa — fallback bấm T.Tác"
+                    )
+                    actions.tapButton(BotButton.INTERACT)
                 }
-                actions.tapButton(BotButton.INTERACT)
                 delayFn(KEY_POST_INTERACT_WAIT_MS)
             }
 
-            // 2) Đánh combo song song VisionWatcher tự ngắt tức thì (2x debounce trên Dispatchers.Default)
+            // 2) Cách ly tuyệt đối Mắt khỏi Tay lúc đánh: TẮT OCR & ONNX, chỉ soi mẫu DOMAIN_COMPLETE mỗi 900ms
             watchdog.beginPhase(DomainWatchdogPhase.COMBAT, nowMsProvider())
             val combatResult = runCombatWithParallelWatcherDetailed(plan, cfg, nowMsProvider)
             if (combatResult.abortOutcome != null) {
@@ -764,7 +777,7 @@ class VisionDomainCoordinator(
             }
             val clearedText = combatResult.clearedText
             if (!vision.isMediaProjectionReady()) {
-                actions.onLog("Quyền quay màn hình bị thu hồi giữa trận — Soi Q Tắt / Mắt Tắt, dừng an toàn")
+                actions.onLog("Quyền quay màn hình bị thu hồi giữa trận — Mắt Tắt, dừng an toàn")
                 return VisionSessionReport(VisionStopOutcome.STOPPED_NO_MEDIA_PROJECTION, completedRuns)
             }
             if (clearedText == null) {
@@ -777,16 +790,11 @@ class VisionDomainCoordinator(
                 return VisionSessionReport(VisionStopOutcome.STOPPED_COMBAT_TIMEOUT, completedRuns)
             }
 
-            // 3) Xoay hướng Bắc & chạy về Cổ Thụ (kèm cứu hộ nhẹ tối đa 1 lần nếu kẹt)
+            // 3) Tìm Cổ Thụ 3D bằng BgiTreeOnnxDetector (thay thế hoàn toàn Minimap HSV)
             watchdog.beginPhase(DomainWatchdogPhase.ALIGN_AND_WALK_TO_TREE, nowMsProvider())
-            delayFn(PRE_COMPASS_WAIT_MS)
-            alignCameraToNorth()
-
-            var treeMatched = walkForwardUntilInteract(
-                maxWalkMs = TREE_WALK_TIMEOUT_MS,
-                matcher = { boxes -> VisionTextMatcher.matchesInteractTree(boxes) }
-            )
-            if (treeMatched == null) {
+            delayFn(PRE_TREE_SEARCH_WAIT_MS)
+            var treeHit = locateAndWalkToAncientTree()
+            if (treeHit == null) {
                 when (val rescue = watchdog.requestRecoveryOrStop(
                     DomainWatchdogPhase.ALIGN_AND_WALK_TO_TREE,
                     nowMsProvider(),
@@ -794,11 +802,7 @@ class VisionDomainCoordinator(
                 )) {
                     is WatchdogDecision.AttemptRecovery -> {
                         actions.onLog(rescue.reason)
-                        alignCameraToNorth()
-                        treeMatched = walkForwardUntilInteract(
-                            maxWalkMs = WATCHDOG_RESCUE_WALK_MS,
-                            matcher = { boxes -> VisionTextMatcher.matchesInteractTree(boxes) }
-                        )
+                        treeHit = locateAndWalkToAncientTree(maxSearchSteps = WATCHDOG_RESCUE_TREE_STEPS)
                     }
                     is WatchdogDecision.StopStuck -> {
                         actions.onLog(rescue.reason)
@@ -807,7 +811,7 @@ class VisionDomainCoordinator(
                     WatchdogDecision.Continue -> Unit
                 }
             }
-            if (treeMatched == null) {
+            if (treeHit == null) {
                 val stuck = watchdog.requestRecoveryOrStop(
                     DomainWatchdogPhase.ALIGN_AND_WALK_TO_TREE,
                     nowMsProvider(),
@@ -815,21 +819,26 @@ class VisionDomainCoordinator(
                 )
                 actions.onLog(
                     if (stuck is WatchdogDecision.StopStuck) stuck.reason
-                    else "Không thấy Cổ Thụ sau ${TREE_WALK_TIMEOUT_MS}ms — dừng an toàn"
+                    else "Không thấy Cổ Thụ bằng ONNX — dừng an toàn"
                 )
                 return VisionSessionReport(VisionStopOutcome.STOPPED_TREE_NOT_FOUND, completedRuns, clearedText)
             }
-            actions.onLog("Mở Cổ Thụ (\"$treeMatched\")")
-            actions.tapButton(BotButton.INTERACT)
+            actions.onLog("Mở Cổ Thụ (${treeHit.label})")
+            val treeTap = treeHit.tapPointPct
+            if (treeTap != null) {
+                actions.tapPercent(treeTap.first, treeTap.second)
+            } else {
+                actions.tapButton(BotButton.INTERACT)
+            }
 
-            // 4) Xả đúng loại nhựa & đánh tiếp
+            // 4) Đứng yên trước bảng Cổ Thụ -> CHỈ chạy ML Kit OCR ở đây để chặn cứng Nguyên Thạch / Primogem
             watchdog.beginPhase(DomainWatchdogPhase.WAIT_TREE_POPUP, nowMsProvider())
             delayFn(POPUP_OPEN_WAIT_MS)
-            var popupScan = withContext(watcherDispatcher) { vision.scanResinPopup() }
             if (cfg.claimMode == DomainClaimMode.MANUAL) {
                 actions.onLog("Đã mở bảng Cổ Thụ (Thủ công) — dừng chờ người chơi")
-                return VisionSessionReport(VisionStopOutcome.STOPPED_AT_TREE_MANUAL, completedRuns, treeMatched)
+                return VisionSessionReport(VisionStopOutcome.STOPPED_AT_TREE_MANUAL, completedRuns, treeHit.label)
             }
+            var popupScan = withContext(watcherDispatcher) { vision.scanResinPopup() }
             if (popupScan == null || popupScan.boxes.isEmpty()) {
                 val rescue = watchdog.requestRecoveryOrStop(
                     DomainWatchdogPhase.WAIT_TREE_POPUP,
@@ -861,17 +870,7 @@ class VisionDomainCoordinator(
             }
 
             val cascadeActive = cfg.visionModeEnabled && cfg.autoResinCascadeEnabled && cfg.claimMode != DomainClaimMode.MANUAL
-            val selection = if (finalPopupScan != null) {
-                VisionTextMatcher.selectSafeResinCascadeUsePoint(
-                    primaryMode = cfg.claimMode,
-                    cascadeEnabled = cascadeActive,
-                    cascadePreset = cfg.resinCascadePreset,
-                    boxes = finalPopupScan.boxes,
-                    roiWidthPx = finalPopupScan.bitmapWidth,
-                    roiHeightPx = finalPopupScan.bitmapHeight,
-                    popupRoi = finalPopupScan.roi
-                )
-            } else null
+            val selection = selectSafeResinTargetAtTree(finalPopupScan, cfg, cascadeActive)
 
             if (selection == null) {
                 val exhaustedMsg = if (cascadeActive) {
@@ -893,7 +892,7 @@ class VisionDomainCoordinator(
             }
             actions.tapPercent(selection.xPct, selection.yPct)
 
-            // Xử lý hộp thoại Xác nhận phụ hoặc cảnh báo Túi đầy sau khi bấm Dùng nhựa
+            // Kiểm tra hộp thoại Xác nhận phụ hoặc cảnh báo Túi đầy sau khi bấm Dùng nhựa (chặn cứng Nguyên Thạch)
             delayFn(CONFIRM_CHECK_DELAY_MS)
             val confirmScan = withContext(watcherDispatcher) { vision.scanResinPopup() }
             if (confirmScan != null) {
@@ -918,7 +917,6 @@ class VisionDomainCoordinator(
 
             delayFn(POST_CLAIM_REWARD_WAIT_MS)
 
-            // Kiểm tra bảo vệ nhiệt độ & pin hoãn dừng (đánh nốt + xả nhựa xong ván này mới dừng)
             val deferredThermalStop = actions.consumeDeferredThermalStopReason()
             if (deferredThermalStop != null) {
                 actions.onLog(deferredThermalStop)
@@ -940,8 +938,8 @@ class VisionDomainCoordinator(
             }
 
             watchdog.beginPhase(DomainWatchdogPhase.WAIT_NEXT_RUN_LOADING, nowMsProvider())
-            var retryText = waitForRetryButton(RETRY_SCAN_TIMEOUT_MS)
-            if (retryText == null) {
+            var retryHit = waitForContinueButton(RETRY_SCAN_TIMEOUT_MS)
+            if (retryHit == null) {
                 val rescue = watchdog.requestRecoveryOrStop(
                     DomainWatchdogPhase.WAIT_NEXT_RUN_LOADING,
                     nowMsProvider(),
@@ -949,20 +947,77 @@ class VisionDomainCoordinator(
                 )
                 if (rescue is WatchdogDecision.AttemptRecovery) {
                     actions.onLog(rescue.reason)
-                    retryText = waitForRetryButton(WATCHDOG_RESCUE_RETRY_WAIT_MS)
+                    retryHit = waitForContinueButton(WATCHDOG_RESCUE_RETRY_WAIT_MS)
                 }
             }
-            if (retryText == null) {
+            if (retryHit == null) {
                 actions.onLog("Watchdog: kẹt ở pha '${DomainWatchdogPhase.WAIT_NEXT_RUN_LOADING.label}' (không thấy nút Tiếp tục) — dừng an toàn")
                 return VisionSessionReport(VisionStopOutcome.STOPPED_RETRY_NOT_FOUND, completedRuns)
             }
-            actions.onLog("Đánh tiếp lượt #${completedRuns + 1} (\"$retryText\")")
-            actions.tapExtraButton(DomainExtraButton.CONTINUE_CHALLENGE)
+            actions.onLog("Đánh tiếp lượt #${completedRuns + 1} (${retryHit.label})")
+            val retryPt = retryHit.tapPointPct
+            if (retryPt != null) {
+                actions.tapPercent(retryPt.first, retryPt.second)
+            } else {
+                actions.tapExtraButton(DomainExtraButton.CONTINUE_CHALLENGE)
+            }
             delayFn(RESPAWN_RELOAD_WAIT_MS)
             prepareNextRunActiveSlot(startSlot)
         }
 
         return VisionSessionReport(VisionStopOutcome.COMPLETED_MAX_RUNS, completedRuns)
+    }
+
+    /**
+     * Chọn nút xả nhựa an toàn tại Cổ Thụ:
+     * - Bắt buộc kiểm tra OCR bảng Cổ Thụ để chặn cứng mọi dòng chứa `nguyen thach` / `primogem`.
+     * - Nếu đã học mẫu 2D `RESIN_TARGET` và khớp `>= 0.78f` tại hàng KHÔNG chứa Nguyên Thạch -> bấm đúng tâm mẫu.
+     * - Ngược lại dùng `VisionTextMatcher.selectSafeResinCascadeUsePoint(...)`.
+     */
+    private suspend fun selectSafeResinTargetAtTree(
+        popupScan: VisionRoiScanResult?,
+        cfg: DomainFarmConfig,
+        cascadeActive: Boolean
+    ): ResinRowSelection? {
+        if (vision.hasTemplate(VisionTemplateSlot.RESIN_TARGET)) {
+            val tplHit = withContext(watcherDispatcher) { vision.matchTemplate(VisionTemplateSlot.RESIN_TARGET) }
+            if (tplHit != null && tplHit.matched) {
+                val primogemNearTemplate = popupScan != null && isPrimogemNearY(popupScan, tplHit.centerYPct)
+                if (!primogemNearTemplate) {
+                    return ResinRowSelection(
+                        xPct = tplHit.centerXPct,
+                        yPct = tplHit.centerYPct,
+                        matchedLabel = "Template ${tplHit.formatDebugLabel()}",
+                        usedMode = cfg.claimMode
+                    )
+                } else {
+                    actions.onLog("Chặn cứng Nguyên Thạch gần mẫu RESIN_TARGET — chuyển sang lọc OCR an toàn")
+                }
+            }
+        }
+        return if (popupScan != null) {
+            VisionTextMatcher.selectSafeResinCascadeUsePoint(
+                primaryMode = cfg.claimMode,
+                cascadeEnabled = cascadeActive,
+                cascadePreset = cfg.resinCascadePreset,
+                boxes = popupScan.boxes,
+                roiWidthPx = popupScan.bitmapWidth,
+                roiHeightPx = popupScan.bitmapHeight,
+                popupRoi = popupScan.roi
+            )
+        } else {
+            null
+        }
+    }
+
+    private fun isPrimogemNearY(scan: VisionRoiScanResult, targetYPct: Float): Boolean {
+        val roi = scan.roi.clamped()
+        val roiH = (roi.bottomPct - roi.topPct).coerceAtLeast(0.01f)
+        return scan.boxes.any { box ->
+            if (!VisionTextMatcher.isBlockedPrimogem(box.text)) return@any false
+            val boxCenterYPct = roi.topPct + (box.centerY.toFloat() / scan.bitmapHeight.coerceAtLeast(1)) * roiH
+            kotlin.math.abs(boxCenterYPct - targetYPct) <= 0.12f
+        }
     }
 
     private data class CombatWatcherOutcome(
@@ -972,8 +1027,11 @@ class VisionDomainCoordinator(
     )
 
     /**
-     * Chạy song song `VisionWatcher` trên `Dispatchers.Default` (xác nhận 2 khung hình liên tiếp 250-300ms) và `comboJob`.
-     * Luôn giữ đúng `comboEngine.activeSlot` thực tế khi bị ngắt giữa chừng (không tự reset mù về Slot 1).
+     * Cách ly tuyệt đối Mắt khỏi Tay lúc đánh:
+     * - KHÔNG gọi ML Kit OCR, KHÔNG gọi `BgiTreeOnnxDetector`.
+     * - Chỉ chạy nền soi duy nhất 1 mẫu `DOMAIN_COMPLETE` mỗi 900ms (`combatPollIntervalMs`).
+     * - Khớp 2 khung hình liên tiếp (`>= 0.80f`) -> bật `combatCompleteDetected = true` để kết thúc sạch bước
+     *   kỹ năng hiện tại (KHÔNG hủy đòn đang giữ hay cắt giữa chuỗi nguyên tử).
      */
     suspend fun runCombatWithParallelWatcher(
         plan: ResinPlan,
@@ -991,17 +1049,12 @@ class VisionDomainCoordinator(
         val lockedSteps = ResinDomainConfig.enforceAnimationLocks(
             ResinDomainConfig.withSlots(plan.steps, startActive = startSlot)
         )
-        val networkPaused = AtomicBoolean(false)
         val abortOutcomeRef = AtomicReference<VisionStopOutcome?>(null)
         val abortDetailRef = AtomicReference<String?>(null)
 
         val comboJob: Job = launch {
             var rotations = 0
-            while (isActive && !comboEngine.domainCleared && abortOutcomeRef.get() == null && rotations < MAX_VISION_COMBAT_ROTATIONS) {
-                while (isActive && networkPaused.get() && abortOutcomeRef.get() == null) {
-                    delayFn(pollIntervalMs)
-                }
-                if (!isActive || comboEngine.domainCleared || abortOutcomeRef.get() != null) break
+            while (isActive && !comboEngine.combatCompleteDetected && abortOutcomeRef.get() == null && rotations < MAX_VISION_COMBAT_ROTATIONS) {
                 if (comboEngine.activeSlot != startSlot) {
                     val syncBtn = MobilePartySlotMapper.slotButtonFor(comboEngine.activeSlot, startSlot)
                     if (syncBtn != null) {
@@ -1012,16 +1065,13 @@ class VisionDomainCoordinator(
                             actions.tapButton(syncBtn)
                             comboEngine.syncActiveSlotAfterSwitch(syncBtn)
                         }
-                        if (!isActive || comboEngine.domainCleared || abortOutcomeRef.get() != null) break
                         delayFn(ResinDomainConfig.MAVUIKA_SWITCH_DELAY_MS)
+                        if (!isActive || comboEngine.combatCompleteDetected || abortOutcomeRef.get() != null) break
                     }
                 }
                 comboEngine.session.recordLoop()
                 for (raw in lockedSteps) {
-                    while (isActive && networkPaused.get() && abortOutcomeRef.get() == null) {
-                        delayFn(pollIntervalMs)
-                    }
-                    if (!isActive || comboEngine.domainCleared || abortOutcomeRef.get() != null) break
+                    if (!isActive || comboEngine.combatCompleteDetected || abortOutcomeRef.get() != null) break
                     if (MobilePartySlotMapper.isSwitchButton(raw.button) && raw.slot in 1..4) {
                         val fromSlot = comboEngine.activeSlot
                         val toSlot = raw.slot
@@ -1032,7 +1082,6 @@ class VisionDomainCoordinator(
                             actions.tapButton(mappedBtn)
                             comboEngine.syncActiveSlotAfterSwitch(mappedBtn)
                         }
-                        if (!isActive || comboEngine.domainCleared || abortOutcomeRef.get() != null) break
                         delayFn(raw.delayMs.coerceAtLeast(80L))
                         continue
                     }
@@ -1042,13 +1091,13 @@ class VisionDomainCoordinator(
                     } else {
                         raw.copy(slot = comboEngine.activeSlot)
                     }
+                    // Thực thi trọn vẹn bước kỹ năng hiện tại; không ngắt giữa đòn đang giữ khi cờ vừa bật.
                     executeSingleComboAction(actionToRun, cfg) {
-                        isActive && !comboEngine.domainCleared && !networkPaused.get() && abortOutcomeRef.get() == null
+                        isActive && abortOutcomeRef.get() == null
                     }
-                    if (!isActive || comboEngine.domainCleared || abortOutcomeRef.get() != null) break
                 }
                 rotations++
-                if (isActive && !comboEngine.domainCleared && abortOutcomeRef.get() == null) {
+                if (isActive && !comboEngine.combatCompleteDetected && abortOutcomeRef.get() == null) {
                     delayFn(ResinDomainConfig.LOOP_COOLDOWN_MS)
                 }
             }
@@ -1056,78 +1105,40 @@ class VisionDomainCoordinator(
 
         val watcherJob: Job = launch(watcherDispatcher) {
             val debouncer = DomainClearDebouncer(DomainClearDebouncer.DEFAULT_REQUIRED_FRAMES)
-            var pollCount = 0
-            while (isActive && comboJob.isActive && !comboEngine.domainCleared) {
+            while (isActive && comboJob.isActive && !comboEngine.combatCompleteDetected) {
                 if (!vision.isMediaProjectionReady()) {
-                    comboJob.cancel()
+                    actions.onLog("Quyền quay màn hình bị thu hồi giữa trận — Mắt Tắt, dừng an toàn")
+                    abortOutcomeRef.set(VisionStopOutcome.STOPPED_NO_MEDIA_PROJECTION)
                     break
                 }
                 if (watchdog.currentPhase == DomainWatchdogPhase.COMBAT &&
                     watchdog.elapsedInCurrentPhase(nowMsProvider()) >= watchdog.timeoutFor(DomainWatchdogPhase.COMBAT)
                 ) {
                     watchdog.requestRecoveryOrStop(DomainWatchdogPhase.COMBAT, nowMsProvider(), "quá ngưỡng combat")
-                    comboJob.cancel()
+                    abortOutcomeRef.set(VisionStopOutcome.STOPPED_WATCHDOG_STUCK)
+                    abortDetailRef.set(DomainWatchdogPhase.COMBAT.label)
                     break
                 }
-                val topBoxes = vision.scanTopBanner()
 
-                // Quét ngoại lệ AFK: thất bại / mất kết nối / túi đầy
-                val topAlert = VisionTextMatcher.detectAlert(topBoxes, checkInventoryFull = false)
-                val popupAlert = if (topAlert == null && pollCount % 2 == 0) {
-                    VisionTextMatcher.detectAlert(vision.scanAlertPopup(), checkInventoryFull = true)
-                } else null
-                pollCount++
-
-                val alert = topAlert ?: popupAlert
-                if (alert != null) {
-                    when (alert.type) {
-                        VisionAlertType.CHALLENGE_FAILED -> {
-                            abortOutcomeRef.set(VisionStopOutcome.STOPPED_CHALLENGE_FAILED)
-                            abortDetailRef.set(alert.matchedText)
-                            actions.onLog("Khiêu chiến thất bại / tử trận (\"${alert.matchedText}\") — hủy combo, dừng an toàn")
-                            comboJob.cancel()
-                            break
-                        }
-                        VisionAlertType.INVENTORY_FULL -> {
-                            abortOutcomeRef.set(VisionStopOutcome.STOPPED_INVENTORY_FULL)
-                            abortDetailRef.set(alert.matchedText)
-                            actions.onLog("Túi Thánh Di Vật đầy - dừng an toàn")
-                            comboJob.cancel()
-                            break
-                        }
-                        VisionAlertType.RECONNECTING -> {
-                            networkPaused.set(true)
-                            val recovered = waitForNetworkRecovery(alert.matchedText, nowMsProvider)
-                            networkPaused.set(false)
-                            if (!recovered) {
-                                abortOutcomeRef.set(VisionStopOutcome.STOPPED_NETWORK_DISCONNECTED)
-                                abortDetailRef.set(alert.matchedText)
-                                comboJob.cancel()
-                                break
-                            }
-                            debouncer.reset()
-                            continue
-                        }
-                    }
+                // TẮT hoàn toàn OCR & ONNX trong lúc đánh — chỉ soi duy nhất 1 mẫu 2D `DOMAIN_COMPLETE`.
+                val tplHit = vision.matchTemplate(VisionTemplateSlot.DOMAIN_COMPLETE)
+                val hitLabel = if (tplHit != null && tplHit.matched &&
+                    tplHit.score >= VisionTemplateSlot.DOMAIN_COMPLETE.defaultThreshold
+                ) {
+                    tplHit.formatDebugLabel()
+                } else {
+                    null
                 }
-
-                val topHit = VisionTextMatcher.findDomainClearedText(topBoxes, emptyList())
-                val leftHit = if (topHit == null) {
-                    VisionTextMatcher.findDomainClearedText(emptyList(), vision.scanLeftObjective())
-                } else null
-                val rawMatched = topHit ?: leftHit
-                val confirmed = debouncer.onMatchedText(rawMatched)
+                val confirmed = debouncer.onMatchedText(hitLabel)
                 if (confirmed != null) {
-                    val sourceLabel = if (topHit != null) "TOP_BANNER" else "LEFT_OBJECTIVE"
                     comboEngine.markDomainCleared(confirmed)
                     actions.onVisionComboInterrupted()
                     actions.onLog(
-                        "Hết trận (domainCleared=\"$confirmed\" từ $sourceLabel 2/2 frame, giữ Slot ${comboEngine.activeSlot}) — ngắt combo"
+                        "Hết trận (combatCompleteDetected=true \"$confirmed\" 2/2 frame, giữ Slot ${comboEngine.activeSlot}) — kết thúc sạch bước hiện tại"
                     )
-                    comboJob.cancel()
                     break
                 }
-                delayFn(pollIntervalMs)
+                delayFn(combatPollIntervalMs)
             }
         }
 
@@ -1146,7 +1157,7 @@ class VisionDomainCoordinator(
         )
     }
 
-    /** Tạm dừng mọi thao tác chạm khi thấy thông báo mất kết nối / tái kết nối, chờ tối đa 25s. */
+    /** Tạm dừng mọi thao tác chạm khi thấy thông báo mất kết nối / tái kết nối tại bảng Cổ Thụ, chờ tối đa 25s. */
     private suspend fun waitForNetworkRecovery(
         initialMatch: String,
         nowMsProvider: () -> Long
@@ -1156,9 +1167,7 @@ class VisionDomainCoordinator(
         while (coroutineContext.isActive) {
             delayFn(pollIntervalMs)
             val popup = withContext(watcherDispatcher) { vision.scanAlertPopup() }
-            val top = withContext(watcherDispatcher) { vision.scanTopBanner() }
-            val stillReconnecting = VisionTextMatcher.matchesReconnecting(popup) != null ||
-                VisionTextMatcher.matchesReconnecting(top) != null
+            val stillReconnecting = VisionTextMatcher.matchesReconnecting(popup) != null
             if (!stillReconnecting) {
                 actions.onLog("Mạng đã ổn định — tiếp tục chạy")
                 return true
@@ -1219,31 +1228,105 @@ class VisionDomainCoordinator(
         }
     }
 
-    private suspend fun alignCameraToNorth() {
-        for (attempt in 1..MAX_NORTH_ALIGN_ATTEMPTS) {
-            if (!coroutineContext.isActive) return
-            val offsetDeg = withContext(watcherDispatcher) { vision.detectMinimapHeadingOffsetDeg() } ?: return
-            if (MinimapHeadingDetector.isAlignedNorth(offsetDeg)) {
-                actions.onLog("Camera hướng Bắc (${"%.1f".format(offsetDeg)}°)")
-                return
-            }
-            val swipePx = MinimapHeadingDetector.computeCameraSwipePx(offsetDeg, vision.screenWidthPx())
-            if (swipePx == 0) return
-            actions.onLog("Chỉnh hướng Bắc #$attempt (${"%.1f".format(offsetDeg)}° -> ${swipePx}px)")
-            actions.swipeCameraHorizontalPx(swipePx)
-            delayFn(CAMERA_SETTLE_MS)
+    /**
+     * Mở chìa kiểu BetterGI: đi thẳng từng nhịp ngắn + soi mẫu `INTERACT_KEY` mỗi 150ms.
+     * Khớp >= 0.78f là thả joystick ngay và trả về tọa độ đúng tâm nút; chưa học mẫu thì fallback về kiểm tra thường.
+     */
+    private suspend fun walkShortStepsUntilKeyPrompt(maxWalkMs: Long): PromptHit? {
+        detectKeyPrompt()?.let { return it }
+        var remainingMs = maxWalkMs
+        while (coroutineContext.isActive && remainingMs > 0L) {
+            val stepBudget = remainingMs.coerceAtMost(KEY_SHORT_WALK_PULSE_MS)
+            val hit = walkPulseUntilPrompt(stepBudget) { detectKeyPrompt() }
+            if (hit != null) return hit
+            remainingMs -= stepBudget
+            if (remainingMs > 0L) delayFn(KEY_STEP_PAUSE_MS)
         }
+        return detectKeyPrompt()
     }
 
-    private suspend fun walkForwardUntilInteract(
-        maxWalkMs: Long,
-        matcher: (List<VisionTextBox>) -> String?
-    ): String? = coroutineScope {
-        val initialBoxes = withContext(watcherDispatcher) { vision.scanInteract() }
-        matcher(initialBoxes)?.let { return@coroutineScope it }
+    private suspend fun detectKeyPrompt(): PromptHit? {
+        if (vision.hasTemplate(VisionTemplateSlot.INTERACT_KEY)) {
+            val hit = withContext(watcherDispatcher) { vision.matchTemplate(VisionTemplateSlot.INTERACT_KEY) }
+            if (hit != null && hit.matched && hit.score >= VisionTemplateSlot.INTERACT_KEY.defaultThreshold) {
+                return PromptHit(hit.formatDebugLabel(), hit.centerXPct to hit.centerYPct)
+            }
+            return null
+        }
+        val boxes = withContext(watcherDispatcher) { vision.scanInteract() }
+        val text = VisionTextMatcher.matchesInteractKey(boxes) ?: return null
+        return PromptHit(text, null)
+    }
 
+    private suspend fun detectTreeInteractPrompt(): PromptHit? {
+        if (vision.hasTemplate(VisionTemplateSlot.ANCIENT_TREE)) {
+            val hit = withContext(watcherDispatcher) { vision.matchTemplate(VisionTemplateSlot.ANCIENT_TREE) }
+            if (hit != null && hit.matched && hit.score >= VisionTemplateSlot.ANCIENT_TREE.defaultThreshold) {
+                return PromptHit(hit.formatDebugLabel(), hit.centerXPct to hit.centerYPct)
+            }
+            return null
+        }
+        val boxes = withContext(watcherDispatcher) { vision.scanInteract() }
+        val text = VisionTextMatcher.matchesInteractTree(boxes) ?: return null
+        return PromptHit(text, null)
+    }
+
+    /**
+     * Tìm và tiếp cận Cổ Thụ bằng `BgiTreeOnnxDetector` (thay thế hoàn toàn Minimap HSV):
+     * - Chưa thấy Cổ Thụ (`score < 0.45f`): vuốt xoay camera ngang theo nhịp đều để quét quanh sân.
+     * - Thấy Cổ Thụ (`score >= 0.45f`): chỉnh nhẹ đưa tâm cây vào giữa (`|offsetX| <= 0.14f`)
+     *   rồi chạy thẳng tới khi khớp nút tương tác Cổ Thụ.
+     */
+    private suspend fun locateAndWalkToAncientTree(
+        maxSearchSteps: Int = MAX_TREE_ONNX_STEPS
+    ): PromptHit? {
+        val screenW = vision.screenWidthPx()
+        var alignAttempts = 0
+        for (step in 1..maxSearchSteps) {
+            if (!coroutineContext.isActive) return null
+            detectTreeInteractPrompt()?.let { return it }
+
+            val tree = withContext(watcherDispatcher) { vision.detectAncientTree() }
+            if (tree == null || tree.score < BgiTreeOnnxDetector.DEFAULT_CONF_THRESHOLD) {
+                val sweepPx = BgiTreeOnnxDetector.computeSearchSweepPx(screenW)
+                if (sweepPx != 0) {
+                    actions.onLog("ONNX quét tìm Cổ Thụ #$step (xoay ${sweepPx}px)")
+                    actions.swipeCameraHorizontalPx(sweepPx)
+                    delayFn(CAMERA_SETTLE_MS)
+                }
+                continue
+            }
+
+            if (!BgiTreeOnnxDetector.isTreeCentered(tree.offsetX) && alignAttempts < MAX_TREE_ALIGN_ADJUSTS) {
+                alignAttempts++
+                val swipePx = BgiTreeOnnxDetector.computeAlignSwipePx(tree.offsetX, screenW)
+                if (swipePx != 0) {
+                    actions.onLog(
+                        "Thấy Cổ Thụ (${"%.2f".format(tree.score)}, dx ${"%+.2f".format(tree.offsetX)}) -> căn tâm ${swipePx}px"
+                    )
+                    actions.swipeCameraHorizontalPx(swipePx)
+                    delayFn(CAMERA_SETTLE_MS)
+                    continue
+                }
+            }
+
+            actions.onLog(
+                "Cổ Thụ chính tâm (${"%.2f".format(tree.score)}, dx ${"%+.2f".format(tree.offsetX)}) -> chạy thẳng"
+            )
+            alignAttempts = 0
+            val hit = walkPulseUntilPrompt(TREE_APPROACH_PULSE_MS) { detectTreeInteractPrompt() }
+            if (hit != null) return hit
+        }
+        return detectTreeInteractPrompt()
+    }
+
+    private suspend fun walkPulseUntilPrompt(
+        maxWalkMs: Long,
+        detector: suspend () -> PromptHit?
+    ): PromptHit? = coroutineScope {
+        detector()?.let { return@coroutineScope it }
         val stopWalking = AtomicBoolean(false)
-        var detected: String? = null
+        var detected: PromptHit? = null
 
         val walkJob = launch {
             actions.pushJoystickUntil(maxWalkMs) {
@@ -1255,7 +1338,7 @@ class VisionDomainCoordinator(
         while (isActive && walkJob.isActive && !stopWalking.get()) {
             delayFn(pollIntervalMs)
             elapsedMs += pollIntervalMs
-            val hit = withContext(watcherDispatcher) { matcher(vision.scanInteract()) }
+            val hit = detector()
             if (hit != null) {
                 detected = hit
                 stopWalking.set(true)
@@ -1270,13 +1353,21 @@ class VisionDomainCoordinator(
         detected
     }
 
-    private suspend fun waitForRetryButton(timeoutMs: Long): String? {
+    private suspend fun waitForContinueButton(timeoutMs: Long): PromptHit? {
         var waited = 0L
+        val useTpl = vision.hasTemplate(VisionTemplateSlot.CONTINUE_BUTTON)
         while (coroutineContext.isActive && waited <= timeoutMs) {
-            val hit = withContext(watcherDispatcher) {
-                VisionTextMatcher.matchesRetryContinue(vision.scanRetry())
+            if (useTpl) {
+                val hit = withContext(watcherDispatcher) { vision.matchTemplate(VisionTemplateSlot.CONTINUE_BUTTON) }
+                if (hit != null && hit.matched && hit.score >= VisionTemplateSlot.CONTINUE_BUTTON.defaultThreshold) {
+                    return PromptHit(hit.formatDebugLabel(), hit.centerXPct to hit.centerYPct)
+                }
+            } else {
+                val hit = withContext(watcherDispatcher) {
+                    VisionTextMatcher.matchesRetryContinue(vision.scanRetry())
+                }
+                if (hit != null) return PromptHit(hit, null)
             }
-            if (hit != null) return hit
             delayFn(pollIntervalMs)
             waited += pollIntervalMs
         }
@@ -1284,14 +1375,21 @@ class VisionDomainCoordinator(
     }
 
     companion object {
-        const val POLL_INTERVAL_MS = 260L
+        const val KEY_TEMPLATE_POLL_MS = 150L
+        const val POLL_INTERVAL_MS = KEY_TEMPLATE_POLL_MS
+        const val COMBAT_TEMPLATE_POLL_MS = 900L
+        const val KEY_SHORT_WALK_PULSE_MS = 650L
+        const val KEY_STEP_PAUSE_MS = 90L
         const val PRE_RUN_SLOT_RESET_WAIT_MS = 450L
         const val KEY_FIRST_WALK_TIMEOUT_MS = 5_200L
         const val KEY_SHORT_RETRY_WALK_TIMEOUT_MS = 2_600L
         const val KEY_POST_INTERACT_WAIT_MS = 700L
-        const val PRE_COMPASS_WAIT_MS = 400L
-        const val MAX_NORTH_ALIGN_ATTEMPTS = 4
-        const val CAMERA_SETTLE_MS = 180L
+        const val PRE_TREE_SEARCH_WAIT_MS = 400L
+        const val MAX_TREE_ONNX_STEPS = 14
+        const val WATCHDOG_RESCUE_TREE_STEPS = 6
+        const val MAX_TREE_ALIGN_ADJUSTS = 4
+        const val CAMERA_SETTLE_MS = 200L
+        const val TREE_APPROACH_PULSE_MS = 1_600L
         const val TREE_WALK_TIMEOUT_MS = 4_800L
         const val POPUP_OPEN_WAIT_MS = 700L
         const val CONFIRM_CHECK_DELAY_MS = 550L

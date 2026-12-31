@@ -132,21 +132,19 @@ class MavuikaVisionPinchRegressionTest {
         val fakeVision = object : VisionPerceptionGateway {
             override fun isMediaProjectionReady(): Boolean = true
             override fun screenWidthPx(): Int = 2400
-            override suspend fun scanTopBanner(): List<VisionTextBox> {
-                // Trước khi sang Bennett: trên màn luôn có "Thời gian khiêu chiến 04:32" (cấm báo nhầm).
-                // Ngay khi Bennett (Slot 3) đứng sân: trả về "Hoàn thành khiêu chiến" liên tiếp.
-                return if (!reachedBennettSlot3.get()) {
-                    listOf(VisionTextBox("Thời gian khiêu chiến 04:32", 160, 40, 620, 85))
-                } else {
-                    listOf(VisionTextBox("Hoàn thành khiêu chiến", 160, 40, 620, 95))
-                }
+            override suspend fun matchTemplate(slot: VisionTemplateSlot): TemplateMatchResult? {
+                if (slot != VisionTemplateSlot.DOMAIN_COMPLETE) return null
+                val hit = reachedBennettSlot3.get()
+                return TemplateMatchResult(
+                    slot = slot,
+                    score = if (hit) 0.90f else 0.25f,
+                    threshold = slot.defaultThreshold,
+                    matched = hit,
+                    centerXPct = 0.5f,
+                    centerYPct = 0.2f,
+                    matchedRoi = DomainVisionRois.TOP_BANNER
+                )
             }
-            override suspend fun scanLeftObjective(): List<VisionTextBox> =
-                listOf(VisionTextBox("Mục tiêu khiêu chiến", 12, 90, 220, 125))
-            override suspend fun scanInteract(): List<VisionTextBox> = emptyList()
-            override suspend fun scanResinPopup(): VisionRoiScanResult? = null
-            override suspend fun scanRetry(): List<VisionTextBox> = emptyList()
-            override suspend fun detectMinimapHeadingOffsetDeg(): Float = 0f
         }
 
         val fakeActions = object : VisionActionGateway {
@@ -175,11 +173,17 @@ class MavuikaVisionPinchRegressionTest {
             override fun onRunClaimed(completedRuns: Int) = Unit
         }
 
-        val coordinator = VisionDomainCoordinator(engine, fakeVision, fakeActions, pollIntervalMs = 15L)
+        val coordinator = VisionDomainCoordinator(
+            engine,
+            fakeVision,
+            fakeActions,
+            pollIntervalMs = 15L,
+            combatPollIntervalMs = 15L
+        )
         val fastTestPlan = plan.copy(
             steps = plan.steps.map { step ->
                 when {
-                    step.actorName == "Bennett" -> step.copy(delayMs = 1200L, burstWaitMs = 1200L)
+                    step.actorName == "Bennett" -> step.copy(delayMs = 120L, burstWaitMs = 120L)
                     MobilePartySlotMapper.isSwitchButton(step.button) -> step.copy(delayMs = 15L)
                     else -> step.copy(delayMs = 15L, burstWaitMs = 15L)
                 }
@@ -189,12 +193,12 @@ class MavuikaVisionPinchRegressionTest {
         val cleared = coordinator.runCombatWithParallelWatcher(fastTestPlan, DomainFarmConfig.DEFAULT)
         bennettOnFieldSignal.await()
 
-        assertEquals("Hoàn thành khiêu chiến", cleared)
-        assertTrue(engine.domainCleared)
+        assertTrue(cleared != null && cleared.contains("DOMAIN_COMPLETE"))
+        assertTrue(engine.combatCompleteDetected)
         assertEquals("Khi bị ngắt lúc Bennett đứng sân, activeSlot phải giữ đúng 3 (không reset mù về 1)", 3, engine.activeSlot)
         assertTrue(logs.any { it.contains("[Slot 1 -> 2, tap UI_1]") })
         assertTrue(logs.any { it.contains("[Slot 2 -> 3, tap UI_2]") })
-        assertTrue(logs.any { it.contains("domainCleared") })
+        assertTrue(logs.any { it.contains("combatCompleteDetected=true") })
 
         // Bước chuẩn bị mở ván mới: từ Slot 3 (Bennett) về Slot 1 (Mavuika) phải bấm UI_1 (BotButton.SLOT_1)
         tappedButtons.clear()
@@ -286,13 +290,19 @@ class MavuikaVisionPinchRegressionTest {
         val fakeVision = object : VisionPerceptionGateway {
             override fun isMediaProjectionReady(): Boolean = true
             override fun screenWidthPx(): Int = 2400
-            override suspend fun scanTopBanner(): List<VisionTextBox> =
-                if (finishedSucroseQ.get()) listOf(VisionTextBox("Hoan thanh khieu chien", 100, 30, 500, 80)) else emptyList()
-            override suspend fun scanLeftObjective(): List<VisionTextBox> = emptyList()
-            override suspend fun scanInteract(): List<VisionTextBox> = emptyList()
-            override suspend fun scanResinPopup(): VisionRoiScanResult? = null
-            override suspend fun scanRetry(): List<VisionTextBox> = emptyList()
-            override suspend fun detectMinimapHeadingOffsetDeg(): Float = 0f
+            override suspend fun matchTemplate(slot: VisionTemplateSlot): TemplateMatchResult? {
+                if (slot != VisionTemplateSlot.DOMAIN_COMPLETE) return null
+                val hit = finishedSucroseQ.get()
+                return TemplateMatchResult(
+                    slot = slot,
+                    score = if (hit) 0.90f else 0.20f,
+                    threshold = slot.defaultThreshold,
+                    matched = hit,
+                    centerXPct = 0.5f,
+                    centerYPct = 0.2f,
+                    matchedRoi = DomainVisionRois.TOP_BANNER
+                )
+            }
         }
 
         val fakeActions = object : VisionActionGateway {
@@ -334,7 +344,13 @@ class MavuikaVisionPinchRegressionTest {
         }
 
         val cfg = DomainFarmConfig.DEFAULT.copy(bypassBurstColorCheck = false)
-        val coordinator = VisionDomainCoordinator(engine, fakeVision, fakeActions, pollIntervalMs = 15L)
+        val coordinator = VisionDomainCoordinator(
+            engine,
+            fakeVision,
+            fakeActions,
+            pollIntervalMs = 15L,
+            combatPollIntervalMs = 15L
+        )
         coordinator.runCombatWithParallelWatcher(plan, cfg)
 
         val ainoWaitBeforeSoiQMs = (ainoInspectAtNs - ainoETapDoneAtNs) / 1_000_000L

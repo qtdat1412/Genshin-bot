@@ -589,6 +589,16 @@ class FloatingOverlayService : Service() {
             }
             override suspend fun detectMinimapHeadingOffsetDeg(): Float? =
                 withContext(Dispatchers.Default) { DomainVisionEngine.detectMinimapHeadingOffsetDeg() }
+            override suspend fun detectAncientTree(): BgiTreeBox? =
+                withContext(Dispatchers.Default) {
+                    BgiTreeOnnxDetector.detectFromCurrentScreen(this@FloatingOverlayService)
+                }
+            override fun hasTemplate(slot: VisionTemplateSlot): Boolean =
+                VisionTemplateStore.hasTemplate(this@FloatingOverlayService, slot)
+            override suspend fun matchTemplate(slot: VisionTemplateSlot): TemplateMatchResult? =
+                withContext(Dispatchers.Default) {
+                    VisionTemplateStore.matchFromScreen(this@FloatingOverlayService, slot)
+                }
         }
 
         val actionGateway = object : VisionActionGateway {
@@ -777,7 +787,61 @@ class FloatingOverlayService : Service() {
     }
 
     internal fun testVisionEyesOnce() {
-        // Nếu khung debug ROI đang hiển thị thì bấm lại nút Test mắt sẽ ẩn sớm ngay lập tức.
+        runHybridVisionDiagnostics(includeOcrRois = true)
+    }
+
+    internal fun testVisionMatchV2Once() {
+        runHybridVisionDiagnostics(includeOcrRois = false)
+    }
+
+    internal fun captureVisionTemplateOnce(slot: VisionTemplateSlot, onCaptured: (() -> Unit)? = null) {
+        if (!DomainVisionEngine.isMediaProjectionReady()) {
+            logAndRefresh("Chưa có quyền Đôi mắt — mở hộp thoại cấp quyền")
+            startColorCapturePermission()
+            return
+        }
+        if (samplingPeekInProgress) return
+        samplingPeekInProgress = true
+        val hidePanel = expanded && ::panelView.isInitialized && panelView.isAttachedToWindow
+        if (hidePanel) panelView.visibility = View.INVISIBLE
+        layoutHandler.postDelayed({
+            visionScope.launch {
+                try {
+                    val roi = VisionTemplateStore.defaultCaptureRoi(
+                        this@FloatingOverlayService,
+                        slot,
+                        domainFarmConfig.claimMode
+                    )
+                    val saved = withContext(Dispatchers.Default) {
+                        VisionTemplateStore.captureFromScreen(this@FloatingOverlayService, slot, roi)
+                    }
+                    if (saved != null) {
+                        showVisionDebugOverlay(
+                            listOf(
+                                VisionDebugRoiBox(
+                                    name = slot.name,
+                                    roi = saved.roi,
+                                    detailText = "DA HOC: ${slot.label}",
+                                    highlighted = true,
+                                    accentColor = UiTheme.SUCCESS_TEXT
+                                )
+                            )
+                        )
+                        logAndRefresh("Đã học mẫu v2 [${slot.label}] (${VisionTemplateStore.learnedCount(this@FloatingOverlayService)}/5)")
+                        onCaptured?.invoke()
+                    } else {
+                        logAndRefresh("Chụp mẫu [${slot.label}] thất bại — chưa có khung hình")
+                    }
+                } finally {
+                    if (::panelView.isInitialized) panelView.visibility = View.VISIBLE
+                    samplingPeekInProgress = false
+                }
+            }
+        }, if (hidePanel) 180L else 0L)
+    }
+
+    private fun runHybridVisionDiagnostics(includeOcrRois: Boolean) {
+        // Nếu khung debug ROI đang hiển thị thì bấm lại sẽ ẩn sớm ngay lập tức.
         if (hideVisionDebugOverlay()) {
             logAndRefresh("Đã ẩn khung Test mắt")
             return
@@ -794,76 +858,65 @@ class FloatingOverlayService : Service() {
         layoutHandler.postDelayed({
             visionScope.launch {
                 try {
-                    val (ix, iy) = ButtonCoordsStore.get(this@FloatingOverlayService, BotButton.INTERACT)
-                    val (rx, ry) = ButtonCoordsStore.getExtra(this@FloatingOverlayService, DomainExtraButton.CONTINUE_CHALLENGE)
-                    val interactRoi = DomainVisionRois.interactRoi(ix, iy)
-                    val retryRoi = DomainVisionRois.retryRoi(rx, ry)
-
                     val (summary, debugBoxes) = withContext(Dispatchers.Default) {
-                        val heading = DomainVisionEngine.detectMinimapHeadingOffsetDeg()
-                        val top = DomainVisionEngine.scanTopBanner()?.boxes.orEmpty()
-                        val left = DomainVisionEngine.scanLeftObjective()?.boxes.orEmpty()
-                        val interact = DomainVisionEngine.scanInteract(ix, iy)?.boxes.orEmpty()
-                        val popup = DomainVisionEngine.scanResinPopup()?.boxes.orEmpty()
-                        val retry = DomainVisionEngine.scanRetry(rx, ry)?.boxes.orEmpty()
-
-                        fun joined(boxes: List<VisionTextBox>): String =
-                            boxes.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString(" | ")
-
-                        val topTxt = joined(top)
-                        val leftTxt = joined(left)
-                        val interactTxt = joined(interact)
-                        val popupTxt = joined(popup)
-                        val retryTxt = joined(retry)
-
-                        val boxes = listOf(
-                            VisionDebugRoiBox(
-                                name = "TOP_BANNER",
-                                roi = DomainVisionRois.TOP_BANNER,
-                                detailText = VisionRoiGeometry.formatCompactLabel("TOP_BANNER", topTxt),
-                                highlighted = topTxt.isNotEmpty()
-                            ),
-                            VisionDebugRoiBox(
-                                name = "LEFT_OBJECTIVE",
-                                roi = DomainVisionRois.LEFT_OBJECTIVE,
-                                detailText = VisionRoiGeometry.formatCompactLabel("LEFT_OBJ", leftTxt),
-                                highlighted = leftTxt.isNotEmpty()
-                            ),
-                            VisionDebugRoiBox(
-                                name = "MINIMAP",
-                                roi = DomainVisionRois.MINIMAP,
-                                detailText = VisionRoiGeometry.formatHeadingLabel(heading),
-                                highlighted = heading != null
-                            ),
-                            VisionDebugRoiBox(
-                                name = "INTERACT",
-                                roi = interactRoi,
-                                detailText = VisionRoiGeometry.formatCompactLabel("INTERACT", interactTxt),
-                                highlighted = interactTxt.isNotEmpty()
-                            ),
-                            VisionDebugRoiBox(
-                                name = "RESIN_POPUP",
-                                roi = DomainVisionRois.RESIN_POPUP,
-                                detailText = VisionRoiGeometry.formatCompactLabel("RESIN_POPUP", popupTxt),
-                                highlighted = popupTxt.isNotEmpty()
-                            ),
-                            VisionDebugRoiBox(
-                                name = "RETRY",
-                                roi = retryRoi,
-                                detailText = VisionRoiGeometry.formatCompactLabel("RETRY", retryTxt),
-                                highlighted = retryTxt.isNotEmpty()
+                        val boxes = ArrayList<VisionDebugRoiBox>(8)
+                        val tree = BgiTreeOnnxDetector.detectFromCurrentScreen(this@FloatingOverlayService)
+                        if (tree != null) {
+                            boxes.add(
+                                VisionDebugRoiBox(
+                                    name = "BGI_TREE",
+                                    roi = tree.toVisionRoi(),
+                                    detailText = tree.formatDebugLabel(),
+                                    highlighted = true,
+                                    accentColor = Color.parseColor("#48BB78")
+                                )
                             )
-                        )
+                        }
 
-                        val headingStr = if (heading != null) "Bắc ${"%+.1f".format(heading)}°" else "Bắc: --"
-                        val sampleTexts = listOf(topTxt, leftTxt, interactTxt, popupTxt, retryTxt)
-                            .filter { it.isNotEmpty() }
-                            .take(3)
-                        val textStr = if (sampleTexts.isEmpty()) "Chưa thấy chữ ROI" else sampleTexts.joinToString(" | ")
-                        ("Test mắt: $headingStr • $textStr") to boxes
+                        val tplResults = VisionTemplateStore.matchAllFromScreen(this@FloatingOverlayService)
+                        val tplSummaryParts = ArrayList<String>(5)
+                        for ((slot, res) in tplResults) {
+                            if (res != null) {
+                                boxes.add(
+                                    VisionDebugRoiBox(
+                                        name = slot.name,
+                                        roi = res.matchedRoi,
+                                        detailText = "${res.formatDebugLabel()} (${res.elapsedMs}ms)",
+                                        highlighted = res.matched,
+                                        accentColor = if (res.matched) UiTheme.ACCENT else null
+                                    )
+                                )
+                                tplSummaryParts.add("${slot.name}=${"%.2f".format(res.score)}")
+                            } else {
+                                tplSummaryParts.add("${slot.name}=--")
+                            }
+                        }
+
+                        val popupTxt = if (includeOcrRois) {
+                            val popup = DomainVisionEngine.scanResinPopup()?.boxes.orEmpty()
+                            val joined = popup.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString(" | ")
+                            boxes.add(
+                                VisionDebugRoiBox(
+                                    name = "RESIN_POPUP",
+                                    roi = DomainVisionRois.RESIN_POPUP,
+                                    detailText = VisionRoiGeometry.formatCompactLabel("RESIN_POPUP", joined),
+                                    highlighted = joined.isNotEmpty()
+                                )
+                            )
+                            joined
+                        } else ""
+
+                        val treeStr = if (tree != null) {
+                            "Cổ Thụ=${"%.2f".format(tree.score)}(dx ${"%+.2f".format(tree.offsetX)})"
+                        } else {
+                            "Cổ Thụ=--"
+                        }
+                        val prefix = if (includeOcrRois) "Test mắt" else "Test khớp v2"
+                        val ocrSuffix = if (popupTxt.isNotEmpty()) " | OCR: ${popupTxt.take(32)}" else ""
+                        ("$prefix: $treeStr | ${tplSummaryParts.joinToString(" ")}$ocrSuffix") to boxes
                     }
 
-                    // Vẽ khung ROI sau khi đã chụp xong hoàn toàn để không dính khung debug vào ảnh MediaProjection.
+                    // Vẽ khung sau khi đã chụp xong hoàn toàn để không dính khung debug vào ảnh MediaProjection.
                     showVisionDebugOverlay(debugBoxes)
                     logAndRefresh(summary)
                 } finally {
@@ -4666,6 +4719,7 @@ class FloatingOverlayService : Service() {
         visionJob = null
         visionScope.cancel()
         DomainVisionEngine.release()
+        BgiTreeOnnxDetector.release()
         ScreenCaptureService.instance?.shutdown()
         runningResinMode = false
         nextRunAtMs = 0L

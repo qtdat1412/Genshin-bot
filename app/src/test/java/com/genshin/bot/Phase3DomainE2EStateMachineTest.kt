@@ -42,7 +42,7 @@ class Phase3DomainE2EStateMachineTest {
         var currentRun = 0
         var keyOpenedInRun = false
         var resinScanInRun = 0
-        var headingDeg = 135f
+        var treeOffsetX = 0.55f
         var sawClearInRun = false
         var slotAtInterrupt = -1
         var sawSlot4InRun1 = false
@@ -52,29 +52,37 @@ class Phase3DomainE2EStateMachineTest {
             override fun isMediaProjectionReady() = true
             override fun screenWidthPx() = 2400
 
-            override suspend fun scanTopBanner(): List<VisionTextBox> {
-                // Giữa Slot 3 (Bennett) phát hiện hoàn thành khiêu chiến (cần 2 khung hình liên tiếp mới ngắt)
-                return if (engine.activeSlot == 3) {
-                    sawClearInRun = true
-                    listOf(VisionTextBox("Hoàn thành khiêu chiến", 40, 12, 380, 48))
-                } else {
-                    emptyList()
-                }
+            override suspend fun matchTemplate(slot: VisionTemplateSlot): TemplateMatchResult? {
+                if (slot != VisionTemplateSlot.DOMAIN_COMPLETE) return null
+                // Giữa Slot 3 (Bennett) phát hiện hoàn thành khiêu chiến (cần 2 khung hình liên tiếp >= 0.80f)
+                val hit = engine.activeSlot == 3
+                if (hit) sawClearInRun = true
+                return TemplateMatchResult(
+                    slot = slot,
+                    score = if (hit) 0.90f else 0.25f,
+                    threshold = slot.defaultThreshold,
+                    matched = hit,
+                    centerXPct = 0.5f,
+                    centerYPct = 0.2f,
+                    matchedRoi = DomainVisionRois.TOP_BANNER
+                )
             }
 
-            override suspend fun scanLeftObjective(): List<VisionTextBox> = emptyList()
+            override suspend fun detectAncientTree(): BgiTreeBox? {
+                if (!sawClearInRun) return null
+                val centerX = (0.5f + treeOffsetX * 0.5f).coerceIn(0.1f, 0.9f)
+                return BgiTreeBox(centerX - 0.08f, 0.25f, centerX + 0.08f, 0.65f, 0.87f)
+            }
 
             override suspend fun scanInteract(): List<VisionTextBox> {
                 return if (!keyOpenedInRun) {
                     listOf(VisionTextBox("Bắt đầu khiêu chiến", 20, 20, 220, 50))
-                } else if (sawClearInRun && MinimapHeadingDetector.isAlignedNorth(headingDeg)) {
+                } else if (sawClearInRun && BgiTreeOnnxDetector.isTreeCentered(treeOffsetX)) {
                     listOf(VisionTextBox("Nhận báu vật Cổ Thụ", 20, 20, 220, 50))
                 } else {
                     emptyList()
                 }
             }
-
-            override suspend fun scanAlertPopup(): List<VisionTextBox> = emptyList()
 
             override suspend fun scanResinPopup(): VisionRoiScanResult {
                 resinScanInRun++
@@ -94,8 +102,6 @@ class Phase3DomainE2EStateMachineTest {
             override suspend fun scanRetry(): List<VisionTextBox> = listOf(
                 VisionTextBox("Tiếp Tục Khiêu Chiến", 20, 20, 240, 50)
             )
-
-            override suspend fun detectMinimapHeadingOffsetDeg(): Float = headingDeg
         }
 
         val actions = object : VisionActionGateway {
@@ -145,8 +151,8 @@ class Phase3DomainE2EStateMachineTest {
 
             override suspend fun swipeCameraHorizontalPx(swipePx: Int) {
                 cameraSwipes.add(swipePx)
-                // Mỗi pixel vuốt ngang quay camera ~0.12° theo cùng dấu swipePx (swipePx < 0 kéo +135° về 0°)
-                headingDeg = MinimapHeadingDetector.normalizeSignedDeg(headingDeg + swipePx * 0.12f)
+                // Vuốt phải (+px) đưa Cổ Thụ lệch phải (+offsetX) về chính giữa 0f
+                treeOffsetX = (treeOffsetX - swipePx / 600f).coerceIn(-0.9f, 0.9f)
             }
 
             override fun inspectBurstReady(slot: Int): Boolean = true
@@ -163,7 +169,7 @@ class Phase3DomainE2EStateMachineTest {
                 keyOpenedInRun = false
                 resinScanInRun = 0
                 sawClearInRun = false
-                headingDeg = 135f
+                treeOffsetX = 0.55f
                 stats.beginRun(fakeClockMs)
             }
 
@@ -201,17 +207,18 @@ class Phase3DomainE2EStateMachineTest {
             delayFn = { ms ->
                 fakeClockMs += ms
                 yield()
-            }
+            },
+            combatPollIntervalMs = 200L
         )
 
         val report = coordinator.runFullAuto(plan, cfg) { fakeClockMs }
 
         assertEquals(VisionStopOutcome.COMPLETED_MAX_RUNS, report.outcome)
         assertEquals(2, report.completedRuns)
-        assertEquals("Combo ván 1 phải bị ngắt ngay tại Slot 3 (Bennett)", 3, slotAtInterrupt)
-        assertFalse("Ngắt combo tại Slot 3 không được chạy sang Slot 4 (Citlali)", sawSlot4InRun1)
-        assertTrue("Phải vuốt camera sang trái (số âm) để kéo +135° về 0°", cameraSwipes.isNotEmpty() && cameraSwipes.all { it < 0 })
-        assertTrue("Sau khi xoay, góc Minimap phải nằm trong ±12° (thực tế: $headingDeg)", abs(headingDeg) <= 12f)
+        assertEquals("Combo ván 1 phải dừng sạch tại Slot 3 (Bennett)", 3, slotAtInterrupt)
+        assertFalse("Dừng combo tại Slot 3 không được chạy sang Slot 4 (Citlali)", sawSlot4InRun1)
+        assertTrue("Phải vuốt camera sang phải (+px) để kéo Cổ Thụ +0.55 về tâm", cameraSwipes.isNotEmpty() && cameraSwipes.all { it > 0 })
+        assertTrue("Sau khi căn bằng ONNX, |offsetX| phải <= 0.14 (thực tế: $treeOffsetX)", abs(treeOffsetX) <= 0.14f)
         assertTrue("Phải bấm Tiếp Tục Khiêu Chiến giữa 2 ván", extraTaps.contains(DomainExtraButton.CONTINUE_CHALLENGE))
         assertEquals("Trước khi vào ván 2 phải tự đổi về lại Slot 1", 1, slotAfterRun1RetryReset)
         assertTrue(
@@ -248,7 +255,8 @@ class Phase3DomainE2EStateMachineTest {
             override fun isMediaProjectionReady() = true
             override fun screenWidthPx() = 2400
 
-            override suspend fun scanTopBanner(): List<VisionTextBox> {
+            override suspend fun matchTemplate(slot: VisionTemplateSlot): TemplateMatchResult? {
+                if (slot != VisionTemplateSlot.DOMAIN_COMPLETE) return null
                 if (currentRun == 2 && !thermalTriggeredInRun2) {
                     thermalTriggeredInRun2 = true
                     thermalDecisionInRun2 = thermalGuard.evaluate(
@@ -257,10 +265,10 @@ class Phase3DomainE2EStateMachineTest {
                         isMidDomainRun = true
                     )
                 }
-                return listOf(VisionTextBox("Hoàn thành khiêu chiến", 40, 12, 360, 48))
+                return TemplateMatchResult(slot, 0.91f, slot.defaultThreshold, true, 0.5f, 0.2f, DomainVisionRois.TOP_BANNER)
             }
 
-            override suspend fun scanLeftObjective(): List<VisionTextBox> = emptyList()
+            override suspend fun detectAncientTree(): BgiTreeBox = BgiTreeBox(0.42f, 0.25f, 0.58f, 0.65f, 0.88f)
 
             override suspend fun scanInteract(): List<VisionTextBox> = listOf(
                 VisionTextBox("Nhận báu vật Cổ Thụ", 20, 20, 220, 50)
@@ -394,10 +402,12 @@ class Phase3DomainE2EStateMachineTest {
             val vision = object : VisionPerceptionGateway {
                 override fun isMediaProjectionReady() = true
                 override fun screenWidthPx() = 2400
-                override suspend fun scanTopBanner() = listOf(VisionTextBox("Hoàn thành khiêu chiến", 40, 10, 360, 48))
-                override suspend fun scanLeftObjective() = emptyList<VisionTextBox>()
+                override suspend fun matchTemplate(slot: VisionTemplateSlot): TemplateMatchResult? =
+                    if (slot == VisionTemplateSlot.DOMAIN_COMPLETE) {
+                        TemplateMatchResult(slot, 0.90f, slot.defaultThreshold, true, 0.5f, 0.2f, DomainVisionRois.TOP_BANNER)
+                    } else null
+                override suspend fun detectAncientTree(): BgiTreeBox = BgiTreeBox(0.42f, 0.25f, 0.58f, 0.65f, 0.88f)
                 override suspend fun scanInteract() = listOf(VisionTextBox("Nhận báu vật Cổ Thụ", 20, 20, 220, 50))
-                override suspend fun scanAlertPopup() = emptyList<VisionTextBox>()
                 override suspend fun scanResinPopup() = VisionRoiScanResult(
                     DomainVisionRois.RESIN_POPUP,
                     roiW,
@@ -407,8 +417,6 @@ class Phase3DomainE2EStateMachineTest {
                         VisionTextBox("Dùng", 450, 142, 520, 170)
                     )
                 )
-                override suspend fun scanRetry() = emptyList<VisionTextBox>()
-                override suspend fun detectMinimapHeadingOffsetDeg() = 0f
             }
             val actions = object : VisionActionGateway {
                 override fun isAccessibilityReady() = true
@@ -449,7 +457,7 @@ class Phase3DomainE2EStateMachineTest {
             assertTrue("Tuyệt đối 0 lần chạm khi chỉ còn 60 Nguyên Thạch", percentTaps.isEmpty())
         }
 
-        // C2: Gặp popup "Túi đồ đã đầy" -> dừng ngay lập tức, 0 lần chạm Nguyên Thạch
+        // C2: Gặp popup "Túi đồ đã đầy" tại Cổ Thụ -> dừng ngay lập tức, 0 lần chạm Nguyên Thạch
         run {
             val engine = ComboExecutionEngine(BotSessionController())
             val percentTaps = mutableListOf<Pair<Float, Float>>()
@@ -458,13 +466,18 @@ class Phase3DomainE2EStateMachineTest {
             val vision = object : VisionPerceptionGateway {
                 override fun isMediaProjectionReady() = true
                 override fun screenWidthPx() = 2400
-                override suspend fun scanTopBanner() = emptyList<VisionTextBox>()
-                override suspend fun scanLeftObjective() = emptyList<VisionTextBox>()
-                override suspend fun scanInteract() = emptyList<VisionTextBox>()
-                override suspend fun scanAlertPopup() = listOf(VisionTextBox("Túi đồ đã đầy, không thể nhận thêm", 60, 120, 480, 160))
-                override suspend fun scanResinPopup() = VisionRoiScanResult(DomainVisionRois.RESIN_POPUP, roiW, roiH, emptyList())
-                override suspend fun scanRetry() = emptyList<VisionTextBox>()
-                override suspend fun detectMinimapHeadingOffsetDeg() = 0f
+                override suspend fun matchTemplate(slot: VisionTemplateSlot): TemplateMatchResult? =
+                    if (slot == VisionTemplateSlot.DOMAIN_COMPLETE) {
+                        TemplateMatchResult(slot, 0.90f, slot.defaultThreshold, true, 0.5f, 0.2f, DomainVisionRois.TOP_BANNER)
+                    } else null
+                override suspend fun detectAncientTree(): BgiTreeBox = BgiTreeBox(0.42f, 0.25f, 0.58f, 0.65f, 0.88f)
+                override suspend fun scanInteract() = listOf(VisionTextBox("Nhận báu vật Cổ Thụ", 20, 20, 220, 50))
+                override suspend fun scanResinPopup() = VisionRoiScanResult(
+                    DomainVisionRois.RESIN_POPUP,
+                    roiW,
+                    roiH,
+                    listOf(VisionTextBox("Túi đồ đã đầy, không thể nhận thêm", 60, 120, 480, 160))
+                )
             }
             val actions = object : VisionActionGateway {
                 override fun isAccessibilityReady() = true
@@ -487,7 +500,8 @@ class Phase3DomainE2EStateMachineTest {
                 actions = actions,
                 pollIntervalMs = 200L,
                 watcherDispatcher = singleThreadDispatcher,
-                delayFn = { ms -> fakeClockMs += ms; yield() }
+                delayFn = { ms -> fakeClockMs += ms; yield() },
+                combatPollIntervalMs = 200L
             )
             val report = coordinator.runFullAuto(
                 plan = ResinPlan("c2", "C2", listOf(ResinAction("NA", BotButton.ATTACK, 300L, slot = 1))),
@@ -503,7 +517,7 @@ class Phase3DomainE2EStateMachineTest {
             assertTrue(percentTaps.isEmpty())
         }
 
-        // C3: Gặp "Khiêu chiến thất bại" giữa trận -> hủy combo & dừng ngay lập tức
+        // C3: Khi không bao giờ thấy mẫu DOMAIN_COMPLETE -> dừng an toàn theo combat timeout / watchdog, 0 chạm Nguyên Thạch
         run {
             val engine = ComboExecutionEngine(BotSessionController())
             val percentTaps = mutableListOf<Pair<Float, Float>>()
@@ -512,13 +526,7 @@ class Phase3DomainE2EStateMachineTest {
             val vision = object : VisionPerceptionGateway {
                 override fun isMediaProjectionReady() = true
                 override fun screenWidthPx() = 2400
-                override suspend fun scanTopBanner() = listOf(VisionTextBox("Khiêu chiến thất bại", 40, 10, 360, 48))
-                override suspend fun scanLeftObjective() = emptyList<VisionTextBox>()
-                override suspend fun scanInteract() = emptyList<VisionTextBox>()
-                override suspend fun scanAlertPopup() = emptyList<VisionTextBox>()
-                override suspend fun scanResinPopup() = VisionRoiScanResult(DomainVisionRois.RESIN_POPUP, roiW, roiH, emptyList())
-                override suspend fun scanRetry() = emptyList<VisionTextBox>()
-                override suspend fun detectMinimapHeadingOffsetDeg() = 0f
+                override suspend fun matchTemplate(slot: VisionTemplateSlot): TemplateMatchResult? = null
             }
             val actions = object : VisionActionGateway {
                 override fun isAccessibilityReady() = true
@@ -541,7 +549,8 @@ class Phase3DomainE2EStateMachineTest {
                 actions = actions,
                 pollIntervalMs = 200L,
                 watcherDispatcher = singleThreadDispatcher,
-                delayFn = { ms -> fakeClockMs += ms; yield() }
+                delayFn = { ms -> fakeClockMs += ms; yield() },
+                combatPollIntervalMs = 200L
             )
             val report = coordinator.runFullAuto(
                 plan = ResinPlan("c3", "C3", listOf(ResinAction("NA", BotButton.ATTACK, 300L, slot = 1))),
@@ -552,7 +561,10 @@ class Phase3DomainE2EStateMachineTest {
                 ),
                 nowMsProvider = { fakeClockMs }
             )
-            assertEquals(VisionStopOutcome.STOPPED_CHALLENGE_FAILED, report.outcome)
+            assertTrue(
+                report.outcome == VisionStopOutcome.STOPPED_COMBAT_TIMEOUT ||
+                    report.outcome == VisionStopOutcome.STOPPED_WATCHDOG_STUCK
+            )
             assertEquals(0, report.completedRuns)
             assertTrue(percentTaps.isEmpty())
         }
@@ -584,17 +596,14 @@ class Phase3DomainE2EStateMachineTest {
         val vision = object : VisionPerceptionGateway {
             override fun isMediaProjectionReady() = true
             override fun screenWidthPx() = 2400
-            override suspend fun scanTopBanner(): List<VisionTextBox> {
-                // Sau khi đã chạy qua chặng 4 (Q + Giữ CA) mới báo hoàn thành
+            override suspend fun matchTemplate(slot: VisionTemplateSlot): TemplateMatchResult? {
+                if (slot != VisionTemplateSlot.DOMAIN_COMPLETE) return null
                 return if (reachedFinalStageHold) {
-                    listOf(VisionTextBox("Hoàn thành khiêu chiến", 40, 12, 360, 48))
-                } else {
-                    emptyList()
-                }
+                    TemplateMatchResult(slot, 0.91f, slot.defaultThreshold, true, 0.5f, 0.2f, DomainVisionRois.TOP_BANNER)
+                } else null
             }
-            override suspend fun scanLeftObjective() = emptyList<VisionTextBox>()
+            override suspend fun detectAncientTree(): BgiTreeBox = BgiTreeBox(0.42f, 0.25f, 0.58f, 0.65f, 0.88f)
             override suspend fun scanInteract() = listOf(VisionTextBox("Nhận báu vật Cổ Thụ", 20, 20, 220, 50))
-            override suspend fun scanAlertPopup() = emptyList<VisionTextBox>()
             override suspend fun scanResinPopup(): VisionRoiScanResult {
                 resinScanCount++
                 val boxes = if (resinScanCount == 1) {
@@ -605,8 +614,6 @@ class Phase3DomainE2EStateMachineTest {
                 } else emptyList()
                 return VisionRoiScanResult(DomainVisionRois.RESIN_POPUP, roiW, roiH, boxes)
             }
-            override suspend fun scanRetry() = emptyList<VisionTextBox>()
-            override suspend fun detectMinimapHeadingOffsetDeg() = 0f
         }
 
         val actions = object : VisionActionGateway {

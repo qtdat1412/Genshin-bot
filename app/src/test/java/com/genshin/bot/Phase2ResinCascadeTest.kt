@@ -160,10 +160,11 @@ class Phase2ResinCascadeTest {
         val vision = object : VisionPerceptionGateway {
             override fun isMediaProjectionReady() = true
             override fun screenWidthPx() = 2400
-            override suspend fun scanTopBanner(): List<VisionTextBox> = listOf(
-                VisionTextBox("Hoàn thành khiêu chiến", 40, 10, 360, 46)
-            )
-            override suspend fun scanLeftObjective(): List<VisionTextBox> = emptyList()
+            override suspend fun matchTemplate(slot: VisionTemplateSlot): TemplateMatchResult? =
+                if (slot == VisionTemplateSlot.DOMAIN_COMPLETE) {
+                    TemplateMatchResult(slot, 0.90f, slot.defaultThreshold, true, 0.5f, 0.2f, DomainVisionRois.TOP_BANNER)
+                } else null
+            override suspend fun detectAncientTree(): BgiTreeBox = BgiTreeBox(0.42f, 0.25f, 0.58f, 0.65f, 0.85f)
             override suspend fun scanInteract(): List<VisionTextBox> = listOf(
                 VisionTextBox("Nhận báu vật Cổ Thụ", 20, 20, 220, 50)
             )
@@ -239,7 +240,9 @@ class Phase2ResinCascadeTest {
             vision = vision,
             actions = actions,
             pollIntervalMs = 20L,
-            watcherDispatcher = Dispatchers.Unconfined
+            watcherDispatcher = Dispatchers.Unconfined,
+            delayFn = { kotlinx.coroutines.delay(2L) },
+            combatPollIntervalMs = 5L
         )
         val report = coordinator.runFullAuto(plan, cfg) { fakeClockMs }
 

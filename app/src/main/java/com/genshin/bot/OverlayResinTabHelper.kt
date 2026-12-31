@@ -18,6 +18,8 @@ internal class OverlayResinTabHelper(
     private val customTeamHelper: OverlayCustomTeamUiHelper,
     private val backupAndStatsHelper: OverlayBackupAndStatsUiHelper
 ) {
+    private var visionTemplateV2Expanded = false
+    private var selectedTemplateSlot = VisionTemplateSlot.INTERACT_KEY
 
     fun buildResinSection(container: LinearLayout, density: Float) {
         host.resinEnabled = true
@@ -218,6 +220,9 @@ internal class OverlayResinTabHelper(
         visionRow.addView(swVision)
         visionRow.addView(btnTestEyes)
         container.addView(visionRow)
+
+        // 3b. Khung gập gọn Dark Matte: Học mẫu mắt v2 (5 mẫu 2D ZNCC + ONNX Cổ Thụ 3D)
+        container.addView(buildVisionTemplateV2Card(density))
 
         // 4. Bộ chỉnh Số lượt
         val runsRow = LinearLayout(host).apply {
@@ -1067,5 +1072,114 @@ internal class OverlayResinTabHelper(
         box.addView(footer)
 
         return box
+    }
+
+    private fun buildVisionTemplateV2Card(density: Float): LinearLayout {
+        val learnedCount = VisionTemplateStore.learnedCount(host)
+        val card = LinearLayout(host).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(UiTheme.dp(8, density), UiTheme.dp(5, density), UiTheme.dp(8, density), UiTheme.dp(5, density))
+            background = UiTheme.rounded(UiTheme.BG_PANEL_MATTE, UiTheme.BORDER, 6f, density)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = UiTheme.dp(6, density) }
+        }
+
+        val headerRow = LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = UiTheme.dp(28, density)
+            setOnClickListener {
+                visionTemplateV2Expanded = !visionTemplateV2Expanded
+                host.scheduleRebuildRightContent(density)
+            }
+        }
+        headerRow.addView(TextView(host).apply {
+            text = "Học mẫu mắt v2 ($learnedCount/5)"
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(UiTheme.TEXT_PRIMARY)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        headerRow.addView(TextView(host).apply {
+            text = if (visionTemplateV2Expanded) "Thu gọn" else "Mở"
+            textSize = 9.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(UiTheme.ACCENT)
+        })
+        card.addView(headerRow)
+
+        if (!visionTemplateV2Expanded) return card
+
+        card.addView(UiTheme.hairlineDivider(host, density, verticalMarginDp = 4))
+
+        VisionTemplateSlot.entries.forEach { slot ->
+            val selected = slot == selectedTemplateSlot
+            val learned = VisionTemplateStore.hasTemplate(host, slot)
+            val row = LinearLayout(host).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = UiTheme.dp(28, density)
+                setPadding(UiTheme.dp(7, density), UiTheme.dp(3, density), UiTheme.dp(7, density), UiTheme.dp(3, density))
+                background = UiTheme.rounded(
+                    if (selected) UiTheme.ACCENT_SUBTLE else UiTheme.BG_SURFACE,
+                    if (selected) UiTheme.ACCENT else UiTheme.BORDER,
+                    5f,
+                    density
+                )
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = UiTheme.dp(3, density) }
+                setOnClickListener {
+                    selectedTemplateSlot = slot
+                    host.scheduleRebuildRightContent(density)
+                }
+            }
+            row.addView(TextView(host).apply {
+                text = slot.label
+                textSize = 9.5f
+                setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(if (selected) UiTheme.ACCENT else UiTheme.TEXT_PRIMARY)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(TextView(host).apply {
+                text = if (learned) "Đã học" else "Chưa học"
+                textSize = 9.5f
+                setTypeface(null, if (learned) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(if (learned) UiTheme.SUCCESS_TEXT else UiTheme.TEXT_MUTED)
+            })
+            card.addView(row)
+        }
+
+        val actionRow = LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = UiTheme.dp(3, density) }
+        }
+        actionRow.addView(host.makeMiniBtn("Chụp mẫu", density, endMarginDp = 4, accent = true) {
+            host.captureVisionTemplateOnce(selectedTemplateSlot) {
+                host.scheduleRebuildRightContent(density)
+            }
+        })
+        if (VisionTemplateStore.hasTemplate(host, selectedTemplateSlot)) {
+            actionRow.addView(host.makeMiniBtn("Xóa mẫu", density, endMarginDp = 4) {
+                VisionTemplateStore.deleteTemplate(host, selectedTemplateSlot)
+                host.logAndRefresh("Đã xóa mẫu v2 [${selectedTemplateSlot.label}]")
+                host.scheduleRebuildRightContent(density)
+            })
+        }
+        actionRow.addView(host.makeMiniBtn("Test khớp v2", density, endMarginDp = 0) {
+            host.testVisionMatchV2Once()
+        })
+        card.addView(actionRow)
+
+        return card
     }
 }
