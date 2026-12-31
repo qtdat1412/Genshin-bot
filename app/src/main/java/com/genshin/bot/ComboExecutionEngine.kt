@@ -663,7 +663,8 @@ class VisionDomainCoordinator(
     private val actions: VisionActionGateway,
     private val pollIntervalMs: Long = POLL_INTERVAL_MS,
     private val watcherDispatcher: CoroutineDispatcher = Dispatchers.Default,
-    private val watchdog: DomainWatchdog = DomainWatchdog()
+    private val watchdog: DomainWatchdog = DomainWatchdog(),
+    private val delayFn: suspend (Long) -> Unit = { delay(it) }
 ) {
     /**
      * Trước khi mở ván mới (sau khi bấm Tiếp Tục Khiêu Chiến và hết màn hình loading),
@@ -679,7 +680,7 @@ class VisionDomainCoordinator(
         actions.onLog("[Slot $currentSlot -> $desiredSlot, tap $uiTag] Đồng bộ về Slot $desiredSlot mở ván mới")
         actions.tapButton(uiBtn)
         comboEngine.syncActiveSlotAfterSwitch(uiBtn)
-        delay(PRE_RUN_SLOT_RESET_WAIT_MS)
+        delayFn(PRE_RUN_SLOT_RESET_WAIT_MS)
         return uiBtn
     }
 
@@ -699,7 +700,7 @@ class VisionDomainCoordinator(
         }
 
         if (actions.collapseOverlayIfExpanded()) {
-            delay(ResinDomainConfig.PANEL_COLLAPSE_SETTLE_MS)
+            delayFn(ResinDomainConfig.PANEL_COLLAPSE_SETTLE_MS)
         }
 
         val targetRuns = cfg.maxVisionRuns.coerceIn(DomainFarmConfig.MIN_VISION_RUNS, DomainFarmConfig.MAX_VISION_RUNS)
@@ -727,7 +728,7 @@ class VisionDomainCoordinator(
                     taps.forEachIndexed { idx, tap ->
                         actions.onLog("Tắt Địa Mạch #${idx + 1}")
                         actions.tapPercent(tap.xPct, tap.yPct)
-                        delay(tap.delayMs)
+                        delayFn(tap.delayMs)
                     }
                 }
                 val walkMaxMs = if (runNumber == 1 && cfg.runFromGateOnStart) {
@@ -752,7 +753,7 @@ class VisionDomainCoordinator(
                     actions.onLog("Tới vị trí chìa — bấm T.Tác mở ải")
                 }
                 actions.tapButton(BotButton.INTERACT)
-                delay(KEY_POST_INTERACT_WAIT_MS)
+                delayFn(KEY_POST_INTERACT_WAIT_MS)
             }
 
             // 2) Đánh combo song song VisionWatcher tự ngắt tức thì (2x debounce trên Dispatchers.Default)
@@ -778,7 +779,7 @@ class VisionDomainCoordinator(
 
             // 3) Xoay hướng Bắc & chạy về Cổ Thụ (kèm cứu hộ nhẹ tối đa 1 lần nếu kẹt)
             watchdog.beginPhase(DomainWatchdogPhase.ALIGN_AND_WALK_TO_TREE, nowMsProvider())
-            delay(PRE_COMPASS_WAIT_MS)
+            delayFn(PRE_COMPASS_WAIT_MS)
             alignCameraToNorth()
 
             var treeMatched = walkForwardUntilInteract(
@@ -823,7 +824,7 @@ class VisionDomainCoordinator(
 
             // 4) Xả đúng loại nhựa & đánh tiếp
             watchdog.beginPhase(DomainWatchdogPhase.WAIT_TREE_POPUP, nowMsProvider())
-            delay(POPUP_OPEN_WAIT_MS)
+            delayFn(POPUP_OPEN_WAIT_MS)
             var popupScan = withContext(watcherDispatcher) { vision.scanResinPopup() }
             if (cfg.claimMode == DomainClaimMode.MANUAL) {
                 actions.onLog("Đã mở bảng Cổ Thụ (Thủ công) — dừng chờ người chơi")
@@ -838,7 +839,7 @@ class VisionDomainCoordinator(
                 if (rescue is WatchdogDecision.AttemptRecovery) {
                     actions.onLog(rescue.reason)
                     actions.tapButton(BotButton.INTERACT)
-                    delay(POPUP_OPEN_WAIT_MS)
+                    delayFn(POPUP_OPEN_WAIT_MS)
                     popupScan = withContext(watcherDispatcher) { vision.scanResinPopup() }
                 }
             }
@@ -893,7 +894,7 @@ class VisionDomainCoordinator(
             actions.tapPercent(selection.xPct, selection.yPct)
 
             // Xử lý hộp thoại Xác nhận phụ hoặc cảnh báo Túi đầy sau khi bấm Dùng nhựa
-            delay(CONFIRM_CHECK_DELAY_MS)
+            delayFn(CONFIRM_CHECK_DELAY_MS)
             val confirmScan = withContext(watcherDispatcher) { vision.scanResinPopup() }
             if (confirmScan != null) {
                 VisionTextMatcher.matchesInventoryFull(confirmScan.boxes)?.let { hit ->
@@ -915,7 +916,7 @@ class VisionDomainCoordinator(
             completedRuns++
             actions.onRunClaimed(completedRuns, actualClaimMode)
 
-            delay(POST_CLAIM_REWARD_WAIT_MS)
+            delayFn(POST_CLAIM_REWARD_WAIT_MS)
 
             // Kiểm tra bảo vệ nhiệt độ & pin hoãn dừng (đánh nốt + xả nhựa xong ván này mới dừng)
             val deferredThermalStop = actions.consumeDeferredThermalStopReason()
@@ -957,7 +958,7 @@ class VisionDomainCoordinator(
             }
             actions.onLog("Đánh tiếp lượt #${completedRuns + 1} (\"$retryText\")")
             actions.tapExtraButton(DomainExtraButton.CONTINUE_CHALLENGE)
-            delay(RESPAWN_RELOAD_WAIT_MS)
+            delayFn(RESPAWN_RELOAD_WAIT_MS)
             prepareNextRunActiveSlot(startSlot)
         }
 
@@ -998,7 +999,7 @@ class VisionDomainCoordinator(
             var rotations = 0
             while (isActive && !comboEngine.domainCleared && abortOutcomeRef.get() == null && rotations < MAX_VISION_COMBAT_ROTATIONS) {
                 while (isActive && networkPaused.get() && abortOutcomeRef.get() == null) {
-                    delay(pollIntervalMs)
+                    delayFn(pollIntervalMs)
                 }
                 if (!isActive || comboEngine.domainCleared || abortOutcomeRef.get() != null) break
                 if (comboEngine.activeSlot != startSlot) {
@@ -1012,13 +1013,13 @@ class VisionDomainCoordinator(
                             comboEngine.syncActiveSlotAfterSwitch(syncBtn)
                         }
                         if (!isActive || comboEngine.domainCleared || abortOutcomeRef.get() != null) break
-                        delay(ResinDomainConfig.MAVUIKA_SWITCH_DELAY_MS)
+                        delayFn(ResinDomainConfig.MAVUIKA_SWITCH_DELAY_MS)
                     }
                 }
                 comboEngine.session.recordLoop()
                 for (raw in lockedSteps) {
                     while (isActive && networkPaused.get() && abortOutcomeRef.get() == null) {
-                        delay(pollIntervalMs)
+                        delayFn(pollIntervalMs)
                     }
                     if (!isActive || comboEngine.domainCleared || abortOutcomeRef.get() != null) break
                     if (MobilePartySlotMapper.isSwitchButton(raw.button) && raw.slot in 1..4) {
@@ -1032,7 +1033,7 @@ class VisionDomainCoordinator(
                             comboEngine.syncActiveSlotAfterSwitch(mappedBtn)
                         }
                         if (!isActive || comboEngine.domainCleared || abortOutcomeRef.get() != null) break
-                        delay(raw.delayMs.coerceAtLeast(80L))
+                        delayFn(raw.delayMs.coerceAtLeast(80L))
                         continue
                     }
 
@@ -1048,7 +1049,7 @@ class VisionDomainCoordinator(
                 }
                 rotations++
                 if (isActive && !comboEngine.domainCleared && abortOutcomeRef.get() == null) {
-                    delay(ResinDomainConfig.LOOP_COOLDOWN_MS)
+                    delayFn(ResinDomainConfig.LOOP_COOLDOWN_MS)
                 }
             }
         }
@@ -1126,7 +1127,7 @@ class VisionDomainCoordinator(
                     comboJob.cancel()
                     break
                 }
-                delay(pollIntervalMs)
+                delayFn(pollIntervalMs)
             }
         }
 
@@ -1153,7 +1154,7 @@ class VisionDomainCoordinator(
         actions.onLog("Mất kết nối (\"$initialMatch\") — tạm dừng chạm chờ mạng ổn định (tối đa ${RECONNECT_MAX_WAIT_MS / 1000}s)")
         val startMs = nowMsProvider()
         while (coroutineContext.isActive) {
-            delay(pollIntervalMs)
+            delayFn(pollIntervalMs)
             val popup = withContext(watcherDispatcher) { vision.scanAlertPopup() }
             val top = withContext(watcherDispatcher) { vision.scanTopBanner() }
             val stillReconnecting = VisionTextMatcher.matchesReconnecting(popup) != null ||
@@ -1178,11 +1179,11 @@ class VisionDomainCoordinator(
         if (!shouldContinue()) return
         when (step.type) {
             ResinActionType.WAIT -> {
-                delay(step.delayMs.coerceAtLeast(50L))
+                delayFn(step.delayMs.coerceAtLeast(50L))
             }
             ResinActionType.DASH -> {
                 actions.tapDash()
-                if (shouldContinue()) delay(step.delayMs.coerceAtLeast(80L))
+                if (shouldContinue()) delayFn(step.delayMs.coerceAtLeast(80L))
             }
             ResinActionType.HOLD -> {
                 val holdMs = step.holdMs.coerceAtLeast(200L)
@@ -1192,7 +1193,7 @@ class VisionDomainCoordinator(
                     BotAccessibilityService.HOLD_CHUNK_MS
                 }
                 actions.holdButton(step.button, holdMs, chunkMs, shouldContinue)
-                if (shouldContinue()) delay(step.delayMs.coerceAtLeast(80L))
+                if (shouldContinue()) delayFn(step.delayMs.coerceAtLeast(80L))
             }
             ResinActionType.CHECK_BURST_Q -> {
                 when (val decision = comboEngine.evaluateBurstStep(
@@ -1202,18 +1203,18 @@ class VisionDomainCoordinator(
                 )) {
                     is BurstCheckDecision.FireBurst -> {
                         actions.tapButton(step.button)
-                        if (shouldContinue()) delay(decision.waitMs)
+                        if (shouldContinue()) delayFn(decision.waitMs)
                     }
                     is BurstCheckDecision.SkipToFallback -> {
                         actions.onLog(decision.skipLog)
                         actions.tapButton(decision.fallbackButton)
-                        if (shouldContinue()) delay(decision.waitMs)
+                        if (shouldContinue()) delayFn(decision.waitMs)
                     }
                 }
             }
             ResinActionType.TAP -> {
                 actions.tapButton(step.button)
-                if (shouldContinue()) delay(step.delayMs.coerceAtLeast(80L))
+                if (shouldContinue()) delayFn(step.delayMs.coerceAtLeast(80L))
             }
         }
     }
@@ -1230,7 +1231,7 @@ class VisionDomainCoordinator(
             if (swipePx == 0) return
             actions.onLog("Chỉnh hướng Bắc #$attempt (${"%.1f".format(offsetDeg)}° -> ${swipePx}px)")
             actions.swipeCameraHorizontalPx(swipePx)
-            delay(CAMERA_SETTLE_MS)
+            delayFn(CAMERA_SETTLE_MS)
         }
     }
 
@@ -1252,7 +1253,7 @@ class VisionDomainCoordinator(
 
         var elapsedMs = 0L
         while (isActive && walkJob.isActive && !stopWalking.get()) {
-            delay(pollIntervalMs)
+            delayFn(pollIntervalMs)
             elapsedMs += pollIntervalMs
             val hit = withContext(watcherDispatcher) { matcher(vision.scanInteract()) }
             if (hit != null) {
@@ -1276,7 +1277,7 @@ class VisionDomainCoordinator(
                 VisionTextMatcher.matchesRetryContinue(vision.scanRetry())
             }
             if (hit != null) return hit
-            delay(pollIntervalMs)
+            delayFn(pollIntervalMs)
             waited += pollIntervalMs
         }
         return null
