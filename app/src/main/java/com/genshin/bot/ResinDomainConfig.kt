@@ -42,6 +42,39 @@ enum class DomainClaimMode(val code: String, val label: String, val shortLabel: 
 }
 
 /**
+ * Chuỗi ưu tiên tự chuyển loại nhựa an toàn khi loại chính đã hết trên bảng Cổ Thụ.
+ * Tuyệt đối không bao giờ tự động thêm Nhựa Dễ Vỡ (FRAGILE) vào chuỗi fallback.
+ */
+enum class ResinCascadePreset(
+    val code: String,
+    val label: String,
+    val fallbackOrder: List<DomainClaimMode>
+) {
+    CONDENSED_TO_ORIGINAL(
+        code = "CONDENSED_TO_ORIGINAL",
+        label = "Cô Đặc -> Nguyên Chất",
+        fallbackOrder = listOf(DomainClaimMode.CONDENSED, DomainClaimMode.ORIGINAL)
+    ),
+    TRANSIENT_CONDENSED_ORIGINAL(
+        code = "TRANSIENT_CONDENSED_ORIGINAL",
+        label = "Khoảnh Khắc -> Cô Đặc -> Nguyên Chất",
+        fallbackOrder = listOf(
+            DomainClaimMode.TRANSIENT,
+            DomainClaimMode.CONDENSED,
+            DomainClaimMode.ORIGINAL
+        )
+    );
+
+    companion object {
+        fun fromCode(raw: String?): ResinCascadePreset {
+            val clean = raw?.trim() ?: return CONDENSED_TO_ORIGINAL
+            return entries.firstOrNull { it.code.equals(clean, ignoreCase = true) }
+                ?: CONDENSED_TO_ORIGINAL
+        }
+    }
+}
+
+/**
  * Cơ chế đổi nhân vật 3 ô trên Genshin Impact Mobile:
  * Nhân vật đang đứng sân [activeSlot] (1..4) bị ẩn khỏi cột phải, chỉ hiện 3 ô dự bị:
  * - UI_1 ([BotButton.SLOT_1] - trên)
@@ -166,7 +199,9 @@ data class DomainFarmConfig(
     val comboOnlyInPlace: Boolean = false,
     val visionModeEnabled: Boolean = false,
     val maxVisionRuns: Int = DEFAULT_MAX_VISION_RUNS,
-    val menuScale: Float = DEFAULT_MENU_SCALE
+    val menuScale: Float = DEFAULT_MENU_SCALE,
+    val autoResinCascadeEnabled: Boolean = false,
+    val resinCascadePreset: ResinCascadePreset = ResinCascadePreset.CONDENSED_TO_ORIGINAL
 ) {
     val gateRunDurationMs: Long get() = doorWalkToKeyMs
     val retryRunDurationMs: Long get() = retryWalkToKeyMs
@@ -187,8 +222,32 @@ data class DomainFarmConfig(
         comboOnlyInPlace = comboOnlyInPlace,
         visionModeEnabled = visionModeEnabled,
         maxVisionRuns = maxVisionRuns.coerceIn(MIN_VISION_RUNS, MAX_VISION_RUNS),
-        menuScale = clampMenuScale(menuScale)
+        menuScale = clampMenuScale(menuScale),
+        autoResinCascadeEnabled = autoResinCascadeEnabled,
+        resinCascadePreset = resinCascadePreset
     )
+
+    /**
+     * Trả về danh sách loại nhựa được phép thử trên bảng Cổ Thụ theo cấu hình hiện tại.
+     * - MANUAL -> rỗng.
+     * - Chỉ áp dụng tự chuyển tầng khi `visionModeEnabled == true` và `autoResinCascadeEnabled == true`.
+     * - Không bao giờ thêm FRAGILE vào chuỗi fallback (chỉ thử FRAGILE nếu người dùng chọn làm loại chính).
+     */
+    fun resolveClaimCandidates(): List<DomainClaimMode> {
+        if (claimMode == DomainClaimMode.MANUAL) return emptyList()
+        if (!visionModeEnabled || !autoResinCascadeEnabled) return listOf(claimMode)
+        val out = ArrayList<DomainClaimMode>(4)
+        out.add(claimMode)
+        for (fallback in resinCascadePreset.fallbackOrder) {
+            if (fallback != DomainClaimMode.FRAGILE &&
+                fallback != DomainClaimMode.MANUAL &&
+                fallback !in out
+            ) {
+                out.add(fallback)
+            }
+        }
+        return out
+    }
 
     /** Khi người dùng chưa học bất kỳ mẫu màu Q nào, mặc định BẬT bỏ qua soi màu Q để không làm gãy combo. */
     fun withDefaultBypassWhenUnlearned(hasAnyLearnedQSample: Boolean): DomainFarmConfig =
@@ -245,6 +304,8 @@ object DomainFarmStore {
     const val KEY_VISION_MODE_ENABLED = "vision_mode_enabled"
     const val KEY_MAX_VISION_RUNS = "max_vision_runs"
     const val KEY_MENU_SCALE = "menu_scale"
+    const val KEY_AUTO_RESIN_CASCADE = "auto_resin_cascade_enabled"
+    const val KEY_RESIN_CASCADE_PRESET = "resin_cascade_preset"
 
     fun loadFrom(prefs: SharedPreferences): DomainFarmConfig {
         val d = DomainFarmConfig.DEFAULT
@@ -264,6 +325,10 @@ object DomainFarmStore {
         val visionEnabled = SafePrefs.getBooleanSafe(prefs, KEY_VISION_MODE_ENABLED, d.visionModeEnabled)
         val maxVisionRuns = SafePrefs.getIntSafe(prefs, KEY_MAX_VISION_RUNS, d.maxVisionRuns)
         val menuScale = SafePrefs.getFloatSafe(prefs, KEY_MENU_SCALE, d.menuScale)
+        val autoCascade = SafePrefs.getBooleanSafe(prefs, KEY_AUTO_RESIN_CASCADE, d.autoResinCascadeEnabled)
+        val cascadePreset = ResinCascadePreset.fromCode(
+            SafePrefs.getStringSafe(prefs, KEY_RESIN_CASCADE_PRESET, d.resinCascadePreset.code)
+        )
         return DomainFarmConfig(
             autoDismissLeyLineDisorder = autoDismiss,
             doorWalkToKeyMs = doorMs,
@@ -280,7 +345,9 @@ object DomainFarmStore {
             comboOnlyInPlace = comboOnly,
             visionModeEnabled = visionEnabled,
             maxVisionRuns = maxVisionRuns,
-            menuScale = menuScale
+            menuScale = menuScale,
+            autoResinCascadeEnabled = autoCascade,
+            resinCascadePreset = cascadePreset
         ).sanitized()
     }
 
@@ -309,6 +376,8 @@ object DomainFarmStore {
                 .putBoolean(KEY_VISION_MODE_ENABLED, c.visionModeEnabled)
                 .putInt(KEY_MAX_VISION_RUNS, c.maxVisionRuns)
                 .putFloat(KEY_MENU_SCALE, c.menuScale)
+                .putBoolean(KEY_AUTO_RESIN_CASCADE, c.autoResinCascadeEnabled)
+                .putString(KEY_RESIN_CASCADE_PRESET, c.resinCascadePreset.code)
                 .apply()
         }
     }

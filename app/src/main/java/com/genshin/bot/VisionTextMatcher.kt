@@ -61,7 +61,9 @@ data class VisionTextBox(
 data class ResinRowSelection(
     val xPct: Float,
     val yPct: Float,
-    val matchedLabel: String
+    val matchedLabel: String,
+    val usedMode: DomainClaimMode = DomainClaimMode.MANUAL,
+    val cascadedFrom: DomainClaimMode? = null
 )
 
 enum class VisionAlertType {
@@ -327,8 +329,57 @@ object VisionTextMatcher {
             return ResinRowSelection(
                 xPct = xPct,
                 yPct = yPct,
-                matchedLabel = anchor.text.trim()
+                matchedLabel = anchor.text.trim(),
+                usedMode = mode
             )
+        }
+        return null
+    }
+
+    /**
+     * Chọn tọa độ nút `Dùng` hỗ trợ Xả nhựa nối tiếp (Resin Cascade):
+     * - Khi [cascadeEnabled] == false: chỉ thử đúng [primaryMode].
+     * - Khi [cascadeEnabled] == true: thử [primaryMode] trước, nếu hết thì thử tiếp theo [cascadePreset]
+     *   (tuyệt đối không tự thêm [DomainClaimMode.FRAGILE] và luôn chặn cứng mọi hàng Nguyên Thạch / Primogem).
+     */
+    fun selectSafeResinCascadeUsePoint(
+        primaryMode: DomainClaimMode,
+        cascadeEnabled: Boolean,
+        cascadePreset: ResinCascadePreset,
+        boxes: List<VisionTextBox>,
+        roiWidthPx: Int,
+        roiHeightPx: Int,
+        popupRoi: VisionRoi = DomainVisionRois.RESIN_POPUP
+    ): ResinRowSelection? {
+        if (primaryMode == DomainClaimMode.MANUAL || boxes.isEmpty() || roiWidthPx <= 0 || roiHeightPx <= 0) {
+            return null
+        }
+        val candidates = ArrayList<DomainClaimMode>(4)
+        candidates.add(primaryMode)
+        if (cascadeEnabled) {
+            for (fallback in cascadePreset.fallbackOrder) {
+                if (fallback != DomainClaimMode.FRAGILE &&
+                    fallback != DomainClaimMode.MANUAL &&
+                    fallback !in candidates
+                ) {
+                    candidates.add(fallback)
+                }
+            }
+        }
+        for (candidate in candidates) {
+            val hit = selectSafeResinUsePoint(
+                mode = candidate,
+                boxes = boxes,
+                roiWidthPx = roiWidthPx,
+                roiHeightPx = roiHeightPx,
+                popupRoi = popupRoi
+            )
+            if (hit != null) {
+                return hit.copy(
+                    usedMode = candidate,
+                    cascadedFrom = if (candidate != primaryMode) primaryMode else null
+                )
+            }
         }
         return null
     }

@@ -98,7 +98,7 @@ class FloatingOverlayService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val layoutHandler = Handler(Looper.getMainLooper())
-    private val session = BotSessionController(
+    internal val session = BotSessionController(
         maxLogLines = 3,
         maxDiagnosticLines = BotSessionController.DEFAULT_DIAGNOSTIC_LOG_LINES
     )
@@ -107,11 +107,17 @@ class FloatingOverlayService : Service() {
     private val toggleDebouncer = ToggleDebouncer(ToggleDebouncer.DEFAULT_DEBOUNCE_MS)
     private val foregroundGameGuard = ForegroundGameGuard()
     private val thermalWatchdog = ThermalBatteryWatchdog()
-    private val thermalBatteryGuard = ThermalBatteryGuard()
-    private val farmSessionStats = FarmSessionStats()
+    internal val thermalBatteryGuard = ThermalBatteryGuard()
+    internal val farmSessionStats = FarmSessionStats()
 
-    private var humanizedInputEnabled = true
-    private var emergencyKeyConfig = EmergencyKeyConfig.DEFAULT
+    private val backupAndStatsUiHelper by lazy { OverlayBackupAndStatsUiHelper(this) }
+    private val customTeamUiHelper by lazy { OverlayCustomTeamUiHelper(this) }
+    private val resinTabHelper by lazy {
+        OverlayResinTabHelper(this, customTeamUiHelper, backupAndStatsUiHelper)
+    }
+
+    internal var humanizedInputEnabled = true
+    internal var emergencyKeyConfig = EmergencyKeyConfig.DEFAULT
     private var screenReceiverRegistered = false
     private var batteryReceiverRegistered = false
     private var displayListenerRegistered = false
@@ -164,7 +170,7 @@ class FloatingOverlayService : Service() {
     }
 
     @Volatile
-    private var runningResinMode = false
+    internal var runningResinMode = false
 
     @Volatile
     private var isServiceDestroyed = false
@@ -181,27 +187,28 @@ class FloatingOverlayService : Service() {
     private var suppressSwitchEvents = false
     private var samplingPeekInProgress = false
     private var currentMode = MacroMode.DIALOG_SKIP
-    private var selectedSection = MacroSection.entries.first()
+    internal var selectedSection = MacroSection.entries.first()
+    private var lastRenderedSection: MacroSection? = null
     private var uiAlphaPercent = OverlayPrefsState.DEFAULT_PANEL_ALPHA
 
     // Resin & Custom Rotation + Live Q + Closed-loop Domain Farm + 2D Drag/Scale
-    private var resinEnabled = true
-    private var selectedResinTeam: ResinTeam? = ResinTeam.MAVUIKA
-    private var useCustomTeamPreset = false
-    private var customTeamPresetExpanded = false
-    private var customTeamRotationConfig = CustomTeamRotationConfig.DEFAULT
-    private var selectedCustomRotationId: String? = null
-    private var customRotations: List<CustomRotation> = emptyList()
-    private var editingRotationDraft: CustomRotation? = null
-    private var learnedQSamples: Array<LearnedBurstSample?> = arrayOfNulls(4)
-    private var domainFarmConfig = DomainFarmConfig.DEFAULT
+    internal var resinEnabled = true
+    internal var selectedResinTeam: ResinTeam? = ResinTeam.MAVUIKA
+    internal var useCustomTeamPreset = false
+    internal var customTeamPresetExpanded = false
+    internal var customTeamRotationConfig = CustomTeamRotationConfig.DEFAULT
+    internal var selectedCustomRotationId: String? = null
+    internal var customRotations: List<CustomRotation> = emptyList()
+    internal var editingRotationDraft: CustomRotation? = null
+    internal var learnedQSamples: Array<LearnedBurstSample?> = arrayOfNulls(4)
+    internal var domainFarmConfig = DomainFarmConfig.DEFAULT
     private var rotationsInCurrentClear = 0
     private var completedDomainClears = 0
     private var resinFirstGuideDismissed = true
     private var savedMenuX: Int = OverlayPrefsState.UNSET_MENU_COORD
     private var savedMenuY: Int = OverlayPrefsState.UNSET_MENU_COORD
     private var menuScale: Float = DomainFarmConfig.DEFAULT_MENU_SCALE
-    private var advancedMsExpanded: Boolean = false
+    internal var advancedMsExpanded: Boolean = false
 
     // Smart Skip/Loot & Multi-Tap Utility
     private var smartSkipLootConfig = SmartSkipLootConfig()
@@ -409,7 +416,7 @@ class FloatingOverlayService : Service() {
     }
 
     // ==================== RESIN & CUSTOM ROTATION EXECUTION ====================
-    private fun currentSelectedResinPlan(): ResinPlan? {
+    internal fun currentSelectedResinPlan(): ResinPlan? {
         if (useCustomTeamPreset) {
             return customTeamRotationConfig.compileToPlan()
         }
@@ -459,7 +466,7 @@ class FloatingOverlayService : Service() {
     }
 
     /** Chạy thử 1 lượt đẩy Joystick thẳng tới chìa để căn nhanh thời gian chạy mà không vào đánh. */
-    private fun testWalkToKeyOnce() {
+    internal fun testWalkToKeyOnce() {
         val svc = BotAccessibilityService.instance
         if (svc == null) {
             logAndRefresh("Chưa bật Trợ năng — vào app bật bước 2")
@@ -486,7 +493,7 @@ class FloatingOverlayService : Service() {
         }, ResinDomainConfig.PANEL_COLLAPSE_SETTLE_MS)
     }
 
-    private fun startResinPlan(plan: ResinPlan) {
+    internal fun startResinPlan(plan: ResinPlan) {
         if (BotAccessibilityService.instance == null) {
             logAndRefresh("Chưa bật Trợ năng — vào app bật bước 2")
             return
@@ -686,7 +693,11 @@ class FloatingOverlayService : Service() {
             }
 
             override fun onRunClaimed(completedRuns: Int) {
-                farmSessionStats.recordRunCompleted(cfg.claimMode, nowMs())
+                onRunClaimed(completedRuns, cfg.claimMode)
+            }
+
+            override fun onRunClaimed(completedRuns: Int, actualClaimMode: DomainClaimMode) {
+                farmSessionStats.recordRunCompleted(actualClaimMode, nowMs())
                 if (Looper.myLooper() != Looper.getMainLooper()) {
                     handler.post {
                         if (!isServiceDestroyed) {
@@ -716,7 +727,9 @@ class FloatingOverlayService : Service() {
                 val stopMsg = when (report.outcome) {
                     VisionStopOutcome.COMPLETED_MAX_RUNS -> "Đôi mắt: xong ${report.completedRuns} lượt"
                     VisionStopOutcome.STOPPED_AT_TREE_MANUAL -> "Đôi mắt: dừng tại Cổ Thụ (Thủ công)"
-                    VisionStopOutcome.STOPPED_RESIN_EXHAUSTED -> "Đôi mắt: hết ${cfg.claimMode.shortLabel}"
+                    VisionStopOutcome.STOPPED_RESIN_EXHAUSTED ->
+                        if (cfg.autoResinCascadeEnabled) "Đôi mắt: hết nhựa (${cfg.resinCascadePreset.label})"
+                        else "Đôi mắt: hết ${cfg.claimMode.shortLabel}"
                     VisionStopOutcome.STOPPED_INVENTORY_FULL -> "Túi Thánh Di Vật đầy - dừng an toàn"
                     VisionStopOutcome.STOPPED_CHALLENGE_FAILED -> "Khiêu chiến thất bại - dừng an toàn"
                     VisionStopOutcome.STOPPED_NETWORK_DISCONNECTED -> "Mất kết nối quá 25s - dừng an toàn"
@@ -763,7 +776,7 @@ class FloatingOverlayService : Service() {
         }
     }
 
-    private fun testVisionEyesOnce() {
+    internal fun testVisionEyesOnce() {
         // Nếu khung debug ROI đang hiển thị thì bấm lại nút Test mắt sẽ ẩn sớm ngay lập tức.
         if (hideVisionDebugOverlay()) {
             logAndRefresh("Đã ẩn khung Test mắt")
@@ -1493,7 +1506,7 @@ class FloatingOverlayService : Service() {
         refreshPanelInfo()
     }
 
-    private fun updateThermalGuardConfig(next: ThermalBatteryGuardConfig) {
+    internal fun updateThermalGuardConfig(next: ThermalBatteryGuardConfig) {
         val clean = next.sanitized()
         thermalBatteryGuard.config = clean
         ThermalBatteryGuardStore.save(this, clean)
@@ -1505,7 +1518,7 @@ class FloatingOverlayService : Service() {
         saveSafetyAndResinPrefs()
     }
 
-    private fun handleConfigBackupExport() {
+    internal fun handleConfigBackupExport() {
         when (val res = ConfigBackupManager.exportToClipboard(this)) {
             is ConfigBackupOpResult.Exported -> {
                 logAndRefresh(res.message)
@@ -1519,7 +1532,7 @@ class FloatingOverlayService : Service() {
         }
     }
 
-    private fun handleConfigBackupRestore(density: Float) {
+    internal fun handleConfigBackupRestore(density: Float) {
         when (val res = ConfigBackupManager.restoreFromClipboard(this)) {
             is ConfigBackupOpResult.Restored -> {
                 if (session.isActive) stopBot("Dừng để khôi phục cấu hình")
@@ -1605,7 +1618,7 @@ class FloatingOverlayService : Service() {
         BotAccessibilityService.emergencyKeyConfig = emergencyKeyConfig
     }
 
-    private fun saveSafetyAndResinPrefs() {
+    internal fun saveSafetyAndResinPrefs() {
         val cleanThermal = thermalWatchdog.config.sanitized()
         val cleanResin = session.resinBudgetConfig.sanitized()
         getSharedPreferences(PREFS_OVERLAY, MODE_PRIVATE)
@@ -1623,7 +1636,7 @@ class FloatingOverlayService : Service() {
         syncAccessibilityRuntimeConfig()
     }
 
-    private fun saveAutoStopPrefs() {
+    internal fun saveAutoStopPrefs() {
         getSharedPreferences(PREFS_OVERLAY, MODE_PRIVATE)
             .edit()
             .putInt(OverlayPrefsStore.KEY_AUTO_STOP_LOOPS, session.autoStopConfig.safeMaxLoops)
@@ -1631,7 +1644,7 @@ class FloatingOverlayService : Service() {
             .apply()
     }
 
-    private fun saveResinSelectionPrefs(team: ResinTeam?, customId: String?, customTeamPreset: Boolean = false) {
+    internal fun saveResinSelectionPrefs(team: ResinTeam?, customId: String?, customTeamPreset: Boolean = false) {
         selectedResinTeam = team
         selectedCustomRotationId = customId
         useCustomTeamPreset = customTeamPreset
@@ -1810,7 +1823,7 @@ class FloatingOverlayService : Service() {
         }
     }
 
-    private fun learnBurstColorForSlot(slot: Int, density: Float) {
+    internal fun learnBurstColorForSlot(slot: Int, density: Float) {
         if (slot !in 1..4) return
         sampleWithHiddenPanel {
             val (qx, qy) = ButtonCoordsStore.get(this, BotButton.BURST_Q)
@@ -1841,7 +1854,7 @@ class FloatingOverlayService : Service() {
         }
     }
 
-    private fun clearLearnedBurstSamples(density: Float) {
+    internal fun clearLearnedBurstSamples(density: Float) {
         learnedQSamples = arrayOfNulls(4)
         BurstSampleStore.clearAll(this)
         domainFarmConfig = domainFarmConfig.withDefaultBypassWhenUnlearned(hasAnyLearnedQSample = false).sanitized()
@@ -1939,7 +1952,7 @@ class FloatingOverlayService : Service() {
     }
 
     // ==================== 9-BUTTON + DASH MARKER PREVIEW & CALIBRATION ====================
-    private fun openMarkerOverlay(editable: Boolean) {
+    internal fun openMarkerOverlay(editable: Boolean) {
         if (overlayMode != OverlayMode.NONE) {
             closeMarkerOverlay(reopenPanel = false, restoreBubble = false)
         }
@@ -3455,6 +3468,11 @@ class FloatingOverlayService : Service() {
 
         val contentScroll = ScrollView(this).apply {
             panelContentScrollView = this
+            isFillViewport = true
+            isVerticalScrollBarEnabled = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            clipToPadding = false
+            setPadding(0, 0, 0, UiTheme.dp(10, density))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
@@ -3573,7 +3591,7 @@ class FloatingOverlayService : Service() {
         return rootFrame
     }
 
-    private fun makeMiniBtn(
+    internal fun makeMiniBtn(
         label: String,
         density: Float,
         endMarginDp: Int,
@@ -3605,13 +3623,24 @@ class FloatingOverlayService : Service() {
     }
 
     // ==================== RIGHT CONTENT ====================
+    internal fun scheduleRebuildRightContent(density: Float) {
+        if (isServiceDestroyed || !::rightContentContainer.isInitialized) return
+        rightContentContainer.post {
+            if (!isServiceDestroyed) rebuildRightContent(density)
+        }
+    }
+
     private fun rebuildRightContent(density: Float) {
         if (isServiceDestroyed) return
+        val sameSection = lastRenderedSection == selectedSection
+        val prevScrollY = if (sameSection) (panelContentScrollView?.scrollY ?: 0) else 0
+        lastRenderedSection = selectedSection
+
         rightContentContainer.removeAllViews()
         modeSwitches.clear()
 
         if (selectedSection == MacroSection.RESIN_FARM) {
-            buildResinSection(density)
+            resinTabHelper.buildResinSection(rightContentContainer, density)
         } else {
             val modesInSection = MacroMode.entries.filter { it.section == selectedSection }
             val grouped = modesInSection.groupBy { it.subGroup }
@@ -3661,8 +3690,14 @@ class FloatingOverlayService : Service() {
                 rightContentContainer.addView(buildMultiTapCard(density))
             }
 
-            rightContentContainer.addView(buildAutoStopCard(density))
-            rightContentContainer.addView(buildSafetyControlsCard(density))
+            rightContentContainer.addView(backupAndStatsUiHelper.buildAutoStopCard(density))
+            rightContentContainer.addView(backupAndStatsUiHelper.buildSafetyControlsCard(density))
+        }
+
+        panelContentScrollView?.post {
+            if (!isServiceDestroyed) {
+                panelContentScrollView?.scrollTo(0, prevScrollY)
+            }
         }
     }
 
@@ -3930,246 +3965,7 @@ class FloatingOverlayService : Service() {
         return card
     }
 
-    private fun buildResinBudgetCard(density: Float): LinearLayout {
-        val budget = session.resinBudgetConfig
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(UiTheme.dp(8, density), UiTheme.dp(7, density), UiTheme.dp(8, density), UiTheme.dp(7, density))
-            background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 8f, density)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = UiTheme.dp(8, density)
-                bottomMargin = UiTheme.dp(2, density)
-            }
-        }
-
-        val swBudget = createStyledSwitch("Tự dừng theo Nhựa (${budget.shortLabel()})").apply {
-            textSize = 11f
-            isChecked = budget.enabled
-            setOnCheckedChangeListener { _, isChecked ->
-                session.resinBudgetConfig = session.resinBudgetConfig.copy(enabled = isChecked)
-                saveSafetyAndResinPrefs()
-                rightContentContainer.post { rebuildRightContent(density) }
-            }
-        }
-        card.addView(swBudget)
-
-        if (!budget.enabled) return card
-
-        val modeRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = UiTheme.dp(4, density)
-                bottomMargin = UiTheme.dp(4, density)
-            }
-        }
-        ResinCostMode.entries.forEachIndexed { idx, mode ->
-            modeRow.addView(
-                makeChip(
-                    mode.shortLabel,
-                    budget.costMode == mode,
-                    density,
-                    endMarginDp = if (idx == 0) 4 else 0
-                ) {
-                    session.resinBudgetConfig = session.resinBudgetConfig.copy(costMode = mode)
-                    saveSafetyAndResinPrefs()
-                    rightContentContainer.post { rebuildRightContent(density) }
-                }
-            )
-        }
-        card.addView(modeRow)
-
-        val amountRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        }
-        val resinPresets = listOf(80, 120, 160, 200)
-        resinPresets.forEach { amount ->
-            amountRow.addView(
-                makeChip("$amount", budget.safeAvailableResin == amount, density, endMarginDp = 4) {
-                    session.resinBudgetConfig = session.resinBudgetConfig.copy(availableResin = amount).sanitized()
-                    saveSafetyAndResinPrefs()
-                    rightContentContainer.post { rebuildRightContent(density) }
-                }
-            )
-        }
-        amountRow.addView(makeChip("-20", false, density, endMarginDp = 4) {
-            val next = (session.resinBudgetConfig.safeAvailableResin - 20).coerceAtLeast(0)
-            session.resinBudgetConfig = session.resinBudgetConfig.copy(availableResin = next).sanitized()
-            saveSafetyAndResinPrefs()
-            rightContentContainer.post { rebuildRightContent(density) }
-        })
-        amountRow.addView(makeChip("+20", false, density, endMarginDp = 0) {
-            val next = (session.resinBudgetConfig.safeAvailableResin + 20)
-                .coerceAtMost(ResinBudgetConfig.MAX_AVAILABLE_RESIN)
-            session.resinBudgetConfig = session.resinBudgetConfig.copy(availableResin = next).sanitized()
-            saveSafetyAndResinPrefs()
-            rightContentContainer.post { rebuildRightContent(density) }
-        })
-        card.addView(amountRow)
-        return card
-    }
-
-    private fun buildSafetyControlsCard(density: Float): LinearLayout {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(UiTheme.dp(8, density), UiTheme.dp(7, density), UiTheme.dp(8, density), UiTheme.dp(7, density))
-            background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 8f, density)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = UiTheme.dp(6, density)
-                bottomMargin = UiTheme.dp(4, density)
-            }
-        }
-
-        card.addView(TextView(this).apply {
-            text = "An toàn & Giả lập tự nhiên (${thermalBatteryGuard.statusLabel()})"
-            textSize = 11f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(UiTheme.TEXT_SECONDARY)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, 0, 0, UiTheme.dp(4, density))
-        })
-
-        card.addView(createStyledSwitch("Thao tác tự nhiên").apply {
-            textSize = 11f
-            isChecked = humanizedInputEnabled
-            setOnCheckedChangeListener { _, isChecked ->
-                humanizedInputEnabled = isChecked
-                saveSafetyAndResinPrefs()
-                logAndRefresh(if (isChecked) "Bật Thao tác tự nhiên" else "Tắt Thao tác tự nhiên")
-            }
-        })
-
-        card.addView(createStyledSwitch("Phím Vol- khẩn cấp (${emergencyKeyConfig.action.label})").apply {
-            textSize = 11f
-            isChecked = emergencyKeyConfig.enabled
-            setOnCheckedChangeListener { _, isChecked ->
-                emergencyKeyConfig = emergencyKeyConfig.copy(enabled = isChecked)
-                saveSafetyAndResinPrefs()
-                rightContentContainer.post { rebuildRightContent(density) }
-            }
-        })
-        if (emergencyKeyConfig.enabled) {
-            val volRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = UiTheme.dp(4, density) }
-            }
-            EmergencyKeyAction.entries.forEachIndexed { idx, act ->
-                volRow.addView(
-                    makeChip(act.label, emergencyKeyConfig.action == act, density, endMarginDp = if (idx == 0) 4 else 0) {
-                        emergencyKeyConfig = emergencyKeyConfig.copy(action = act)
-                        saveSafetyAndResinPrefs()
-                        rightContentContainer.post { rebuildRightContent(density) }
-                    }
-                )
-            }
-            card.addView(volRow)
-        }
-
-        val tgCfg = thermalBatteryGuard.config.sanitized()
-        card.addView(createStyledSwitch("Bảo vệ nhiệt & pin (${tgCfg.shortLabel()})").apply {
-            textSize = 11f
-            isChecked = tgCfg.enabled
-            setOnCheckedChangeListener { _, isChecked ->
-                updateThermalGuardConfig(tgCfg.copy(enabled = isChecked))
-                logAndRefresh(
-                    if (isChecked) "Bật Bảo vệ nhiệt & pin (${thermalBatteryGuard.config.shortLabel()})"
-                    else "Tắt Bảo vệ nhiệt & pin"
-                )
-                rightContentContainer.post { rebuildRightContent(density) }
-            }
-        })
-
-        if (tgCfg.enabled) {
-            val tempRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = UiTheme.dp(4, density) }
-            }
-            tempRow.addView(TextView(this).apply {
-                text = "Nhiệt:"
-                textSize = 10.5f
-                setTextColor(UiTheme.TEXT_MUTED)
-                layoutParams = LinearLayout.LayoutParams(UiTheme.dp(38, density), LinearLayout.LayoutParams.WRAP_CONTENT)
-            })
-            val tempPresets = listOf(41f, 43f, 45f)
-            tempPresets.forEachIndexed { idx, c ->
-                val selected = kotlin.math.abs(tgCfg.maxTempCelsius - c) < 0.5f
-                tempRow.addView(
-                    makeChip("${c.toInt()}°C", selected, density, if (idx < tempPresets.lastIndex) 4 else 0) {
-                        updateThermalGuardConfig(tgCfg.copy(maxTempCelsius = c))
-                        rightContentContainer.post { rebuildRightContent(density) }
-                    }
-                )
-            }
-            card.addView(tempRow)
-
-            val batRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            }
-            batRow.addView(TextView(this).apply {
-                text = "Pin:"
-                textSize = 10.5f
-                setTextColor(UiTheme.TEXT_MUTED)
-                layoutParams = LinearLayout.LayoutParams(UiTheme.dp(38, density), LinearLayout.LayoutParams.WRAP_CONTENT)
-            })
-            val batPresets = listOf(10, 15, 20, 25)
-            batPresets.forEachIndexed { idx, pct ->
-                batRow.addView(
-                    makeChip("$pct%", tgCfg.minBatteryPercent == pct, density, if (idx < batPresets.lastIndex) 4 else 0) {
-                        updateThermalGuardConfig(tgCfg.copy(minBatteryPercent = pct))
-                        rightContentContainer.post { rebuildRightContent(density) }
-                    }
-                )
-            }
-            card.addView(batRow)
-        }
-
-        if (selectedSection != MacroSection.RESIN_FARM) {
-            card.addView(UiTheme.hairlineDivider(this, density, verticalMarginDp = 6))
-            val backupRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            }
-            backupRow.addView(makeMiniBtn("Sao lưu", density, endMarginDp = 4, accent = true) {
-                handleConfigBackupExport()
-            })
-            backupRow.addView(makeMiniBtn("Khôi phục", density, endMarginDp = 0) {
-                handleConfigBackupRestore(density)
-            })
-            card.addView(backupRow)
-        }
-
-        return card
-    }
-
-    private fun makeStepSmallBtn(label: String, density: Float, onClick: () -> Unit): TextView {
+    internal fun makeStepSmallBtn(label: String, density: Float, onClick: () -> Unit): TextView {
         return TextView(this).apply {
             text = label
             textSize = 10.5f
@@ -4185,84 +3981,7 @@ class FloatingOverlayService : Service() {
         }
     }
 
-    private fun buildAutoStopCard(density: Float): LinearLayout {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(UiTheme.dp(8, density), UiTheme.dp(7, density), UiTheme.dp(8, density), UiTheme.dp(7, density))
-            background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 8f, density)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = UiTheme.dp(8, density)
-                bottomMargin = UiTheme.dp(2, density)
-            }
-        }
-
-        card.addView(TextView(this).apply {
-            text = "Tự dừng treo máy (${session.autoStopConfig.shortLabel()})"
-            textSize = 11f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(UiTheme.TEXT_SECONDARY)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, 0, 0, UiTheme.dp(5, density))
-        })
-
-        val loopRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = UiTheme.dp(4, density) }
-        }
-        loopRow.addView(TextView(this).apply {
-            text = "Lượt:"
-            textSize = 10.5f
-            setTextColor(UiTheme.TEXT_MUTED)
-            layoutParams = LinearLayout.LayoutParams(UiTheme.dp(34, density), LinearLayout.LayoutParams.WRAP_CONTENT)
-        })
-        val loopPresets = listOf(0 to "Tắt", 5 to "5", 10 to "10", 20 to "20", 50 to "50")
-        loopPresets.forEachIndexed { idx, (value, label) ->
-            val selected = session.autoStopConfig.safeMaxLoops == value
-            loopRow.addView(makeChip(label, selected, density, endMarginDp = if (idx < loopPresets.lastIndex) 4 else 0) {
-                session.autoStopConfig = session.autoStopConfig.copy(maxLoops = value)
-                saveAutoStopPrefs()
-                rightContentContainer.post { rebuildRightContent(density) }
-            })
-        }
-        card.addView(loopRow)
-
-        val minRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        }
-        minRow.addView(TextView(this).apply {
-            text = "Phút:"
-            textSize = 10.5f
-            setTextColor(UiTheme.TEXT_MUTED)
-            layoutParams = LinearLayout.LayoutParams(UiTheme.dp(34, density), LinearLayout.LayoutParams.WRAP_CONTENT)
-        })
-        val minPresets = listOf(0 to "Tắt", 15 to "15p", 30 to "30p", 60 to "60p", 120 to "120p")
-        minPresets.forEachIndexed { idx, (value, label) ->
-            val selected = session.autoStopConfig.safeMaxMinutes == value
-            minRow.addView(makeChip(label, selected, density, endMarginDp = if (idx < minPresets.lastIndex) 4 else 0) {
-                session.autoStopConfig = session.autoStopConfig.copy(maxMinutes = value)
-                saveAutoStopPrefs()
-                rightContentContainer.post { rebuildRightContent(density) }
-            })
-        }
-        card.addView(minRow)
-
-        return card
-    }
-
-    private fun makeChip(
+    internal fun makeChip(
         label: String,
         selected: Boolean,
         density: Float,
@@ -4292,1195 +4011,7 @@ class FloatingOverlayService : Service() {
         }
     }
 
-    // ==================== TAB XẢ NHỰA PHẲNG DARK MATTE ====================
-    private fun buildResinSection(density: Float) {
-        resinEnabled = true
-        val draft = editingRotationDraft
-        if (draft != null) {
-            rightContentContainer.addView(buildCustomRotationEditor(draft, density))
-            return
-        }
-
-        if (selectedCustomRotationId == null && selectedResinTeam == null) {
-            selectedResinTeam = ResinTeam.MAVUIKA
-        }
-
-        // 1. Chọn đội hình / combo (3 preset phẳng: Mavuika | Flins | Tự chỉnh)
-        val teamRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = UiTheme.dp(6, density) }
-        }
-        ResinTeam.entries.forEach { team ->
-            val isSelected = (!useCustomTeamPreset && selectedCustomRotationId == null && selectedResinTeam == team)
-            teamRow.addView(
-                makeChip(
-                    label = team.displayName,
-                    selected = isSelected,
-                    density = density,
-                    endMarginDp = 4
-                ) {
-                    val wasOtherActive = runningResinMode && (useCustomTeamPreset || selectedCustomRotationId != null || selectedResinTeam != team)
-                    saveResinSelectionPrefs(team = team, customId = null, customTeamPreset = false)
-                    if (wasOtherActive) {
-                        stopBot("Đổi đội ${team.displayName}")
-                    } else {
-                        rightContentContainer.post { rebuildRightContent(density) }
-                    }
-                }
-            )
-        }
-        teamRow.addView(
-            makeChip(
-                label = CustomTeamRotationConfig.PRESET_DISPLAY_NAME,
-                selected = useCustomTeamPreset,
-                density = density,
-                endMarginDp = 0
-            ) {
-                val wasOtherActive = runningResinMode && !useCustomTeamPreset
-                saveResinSelectionPrefs(team = null, customId = null, customTeamPreset = true)
-                if (wasOtherActive) {
-                    stopBot("Đổi đội Tự chỉnh")
-                } else {
-                    rightContentContainer.post { rebuildRightContent(density) }
-                }
-            }
-        )
-        rightContentContainer.addView(teamRow)
-
-        // Khung gập gọn Dark Matte chỉnh 4-5 chặng chỉ hiện khi đang chọn preset Tự chỉnh
-        if (useCustomTeamPreset) {
-            rightContentContainer.addView(buildCustomTeamPresetCollapsibleCard(density))
-        }
-
-        if (customRotations.isNotEmpty()) {
-            customRotations.forEach { rot ->
-                val isSelected = (selectedCustomRotationId == rot.id)
-                val secEst = "%.1fs".format(RotationCompiler.estimatedDurationMs(rot) / 1000f)
-                val rotBtn = TextView(this).apply {
-                    text = "${rot.name} • ${rot.steps.size} bước (~$secEst)"
-                    textSize = 10.5f
-                    setTypeface(null, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
-                    setTextColor(if (isSelected) UiTheme.ACCENT else UiTheme.TEXT_PRIMARY)
-                    gravity = Gravity.CENTER_VERTICAL
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                    minHeight = UiTheme.dp(28, density)
-                    setPadding(UiTheme.dp(8, density), UiTheme.dp(4, density), UiTheme.dp(8, density), UiTheme.dp(4, density))
-                    background = UiTheme.rounded(
-                        if (isSelected) UiTheme.ACCENT_SUBTLE else UiTheme.BG_SURFACE,
-                        if (isSelected) UiTheme.ACCENT else UiTheme.BORDER,
-                        6f,
-                        density
-                    )
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = UiTheme.dp(4, density) }
-                    setOnClickListener {
-                        val wasOtherActive = runningResinMode && selectedCustomRotationId != rot.id
-                        saveResinSelectionPrefs(team = null, customId = rot.id)
-                        if (wasOtherActive) {
-                            stopBot("Đổi sang ${rot.name}")
-                        } else {
-                            rightContentContainer.post { rebuildRightContent(density) }
-                        }
-                    }
-                }
-                rightContentContainer.addView(rotBtn)
-            }
-        }
-
-        // 2. Lưới 5 chip chọn loại nhựa: Nguyên Chất, Cô Đặc, Dễ Vỡ, Khoảnh Khắc, Thủ công
-        val cfg = domainFarmConfig.sanitized()
-        rightContentContainer.addView(TextView(this).apply {
-            text = "Loại nhựa xả tại Cổ Thụ"
-            textSize = 10f
-            setTextColor(UiTheme.TEXT_SECONDARY)
-            setPadding(0, 0, 0, UiTheme.dp(3, density))
-        })
-
-        val resinGridRows = listOf(
-            listOf(DomainClaimMode.ORIGINAL, DomainClaimMode.CONDENSED, DomainClaimMode.FRAGILE),
-            listOf(DomainClaimMode.TRANSIENT, DomainClaimMode.MANUAL)
-        )
-        resinGridRows.forEach { modesInRow ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = UiTheme.dp(4, density) }
-            }
-            modesInRow.forEachIndexed { idx, mode ->
-                row.addView(
-                    makeChip(
-                        label = mode.shortLabel,
-                        selected = cfg.claimMode == mode,
-                        density = density,
-                        endMarginDp = if (idx < modesInRow.lastIndex) 4 else 0
-                    ) {
-                        domainFarmConfig = domainFarmConfig.copy(claimMode = mode).sanitized()
-                        DomainFarmStore.save(this, domainFarmConfig)
-                        if (mode == DomainClaimMode.CONDENSED && session.resinBudgetConfig.costMode != ResinCostMode.CONDENSED_40) {
-                            session.resinBudgetConfig = session.resinBudgetConfig.copy(costMode = ResinCostMode.CONDENSED_40)
-                            saveSafetyAndResinPrefs()
-                        } else if (mode == DomainClaimMode.ORIGINAL && session.resinBudgetConfig.costMode != ResinCostMode.ORIGINAL_20) {
-                            session.resinBudgetConfig = session.resinBudgetConfig.copy(costMode = ResinCostMode.ORIGINAL_20)
-                            saveSafetyAndResinPrefs()
-                        }
-                        rightContentContainer.post { rebuildRightContent(density) }
-                    }
-                )
-            }
-            rightContentContainer.addView(row)
-        }
-
-        // 3. Công tắc Đôi mắt (Full Auto) + nút Test mắt
-        val visionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = UiTheme.dp(2, density)
-                bottomMargin = UiTheme.dp(4, density)
-            }
-        }
-        val swVision = createStyledSwitch("Đôi mắt (Full Auto)").apply {
-            textSize = 11f
-            isChecked = cfg.visionModeEnabled
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = UiTheme.dp(6, density)
-            }
-            setOnCheckedChangeListener { _, isChecked ->
-                domainFarmConfig = domainFarmConfig.copy(visionModeEnabled = isChecked).sanitized()
-                DomainFarmStore.save(this@FloatingOverlayService, domainFarmConfig)
-                logAndRefresh(
-                    if (isChecked) "Bật Đôi mắt (Full Auto)"
-                    else "Tắt Đôi mắt (dùng luồng hẹn giờ)"
-                )
-                rightContentContainer.post { rebuildRightContent(density) }
-            }
-        }
-        val btnTestEyes = TextView(this).apply {
-            text = "Test mắt"
-            textSize = 10.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(UiTheme.ACCENT)
-            gravity = Gravity.CENTER
-            minHeight = UiTheme.dp(30, density)
-            setPadding(UiTheme.dp(10, density), UiTheme.dp(4, density), UiTheme.dp(10, density), UiTheme.dp(4, density))
-            background = UiTheme.interactiveButtonBg(
-                UiTheme.ACCENT_SUBTLE,
-                UiTheme.BG_ELEVATED,
-                UiTheme.ACCENT,
-                6f,
-                density
-            )
-            setOnClickListener { testVisionEyesOnce() }
-        }
-        visionRow.addView(swVision)
-        visionRow.addView(btnTestEyes)
-        rightContentContainer.addView(visionRow)
-
-        // 4. Bộ chỉnh Số lượt
-        val runsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = UiTheme.dp(6, density) }
-        }
-        val isVision = cfg.visionModeEnabled
-        val currentRuns = if (isVision) cfg.maxVisionRuns else cfg.combatRotationsPerRun
-        runsRow.addView(TextView(this).apply {
-            text = if (isVision) "Số lượt:" else "Combo/trận:"
-            textSize = 10.5f
-            setTextColor(UiTheme.TEXT_SECONDARY)
-            layoutParams = LinearLayout.LayoutParams(UiTheme.dp(74, density), LinearLayout.LayoutParams.WRAP_CONTENT)
-        })
-        runsRow.addView(makeStepSmallBtn("-1", density) {
-            domainFarmConfig = if (isVision) {
-                domainFarmConfig.copy(maxVisionRuns = cfg.maxVisionRuns - 1).sanitized()
-            } else {
-                domainFarmConfig.copy(combatRotationsPerRun = cfg.combatRotationsPerRun - 1).sanitized()
-            }
-            DomainFarmStore.save(this, domainFarmConfig)
-            rightContentContainer.post { rebuildRightContent(density) }
-        })
-        runsRow.addView(TextView(this).apply {
-            text = if (isVision) "$currentRuns lượt" else "$currentRuns vòng"
-            textSize = 11f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(UiTheme.TEXT_PRIMARY)
-            gravity = Gravity.CENTER
-            maxLines = 1
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        runsRow.addView(makeStepSmallBtn("+1", density) {
-            domainFarmConfig = if (isVision) {
-                domainFarmConfig.copy(maxVisionRuns = cfg.maxVisionRuns + 1).sanitized()
-            } else {
-                domainFarmConfig.copy(combatRotationsPerRun = cfg.combatRotationsPerRun + 1).sanitized()
-            }
-            DomainFarmStore.save(this, domainFarmConfig)
-            rightContentContainer.post { rebuildRightContent(density) }
-        })
-        rightContentContainer.addView(runsRow)
-
-        // 4b. Bảo vệ nhiệt & pin chủ động (Dark Matte phẳng, mặc định BẬT 43°C / 15% không sạc)
-        val tgCfg = thermalBatteryGuard.config.sanitized()
-        val thermalBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(UiTheme.dp(8, density), UiTheme.dp(6, density), UiTheme.dp(8, density), UiTheme.dp(6, density))
-            background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 6f, density)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = UiTheme.dp(6, density) }
-        }
-        val swThermalGuard = createStyledSwitch("Bảo vệ nhiệt & pin (${thermalBatteryGuard.statusLabel()})").apply {
-            textSize = 10.5f
-            isChecked = tgCfg.enabled
-            setOnCheckedChangeListener { _, isChecked ->
-                updateThermalGuardConfig(tgCfg.copy(enabled = isChecked))
-                logAndRefresh(
-                    if (isChecked) "Bật Bảo vệ nhiệt & pin (${thermalBatteryGuard.config.shortLabel()})"
-                    else "Tắt Bảo vệ nhiệt & pin"
-                )
-                rightContentContainer.post { rebuildRightContent(density) }
-            }
-        }
-        thermalBox.addView(swThermalGuard)
-        if (tgCfg.enabled) {
-            val tgQuickRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = UiTheme.dp(4, density) }
-            }
-            listOf(41f, 43f, 45f).forEach { tempOpt ->
-                val selected = kotlin.math.abs(tgCfg.maxTempCelsius - tempOpt) < 0.5f
-                tgQuickRow.addView(
-                    makeChip("${tempOpt.toInt()}°C", selected, density, endMarginDp = 3) {
-                        updateThermalGuardConfig(tgCfg.copy(maxTempCelsius = tempOpt))
-                        rightContentContainer.post { rebuildRightContent(density) }
-                    }
-                )
-            }
-            listOf(15, 20).forEachIndexed { idx, batOpt ->
-                val selected = tgCfg.minBatteryPercent == batOpt
-                tgQuickRow.addView(
-                    makeChip("$batOpt%", selected, density, endMarginDp = if (idx == 0) 3 else 0) {
-                        updateThermalGuardConfig(tgCfg.copy(minBatteryPercent = batOpt))
-                        rightContentContainer.post { rebuildRightContent(density) }
-                    }
-                )
-            }
-            thermalBox.addView(tgQuickRow)
-        }
-        rightContentContainer.addView(thermalBox)
-
-        // 5. Nút Bắt đầu (#2F855A) / Dừng (#C53030)
-        val plan = currentSelectedResinPlan() ?: ResinDomainConfig.presetPlan(ResinTeam.MAVUIKA)
-        val isResinRunning = session.isRunning && runningResinMode
-        val btnPrimaryAction = TextView(this).apply {
-            text = if (isResinRunning) "Dừng (${plan.displayName})" else "Bắt đầu (${plan.displayName})"
-            textSize = 11.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(UiTheme.TEXT_PRIMARY)
-            gravity = Gravity.CENTER
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            minHeight = UiTheme.dp(36, density)
-            background = if (isResinRunning) {
-                UiTheme.interactiveButtonBg(UiTheme.BTN_STOP, UiTheme.BTN_STOP_PRESSED, Color.TRANSPARENT, 7f, density)
-            } else {
-                UiTheme.interactiveButtonBg(UiTheme.BTN_START, UiTheme.BTN_START_PRESSED, Color.TRANSPARENT, 7f, density)
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = UiTheme.dp(6, density) }
-            setOnClickListener {
-                if (isResinRunning) {
-                    stopBot("Đã dừng")
-                } else {
-                    startResinPlan(currentSelectedResinPlan() ?: plan)
-                }
-            }
-        }
-        rightContentContainer.addView(btnPrimaryAction)
-
-        // 5b. Thống kê phiên Farm gọn 1 dòng Dark Matte + nút Xóa thống kê
-        val statsStrip = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(UiTheme.dp(7, density), UiTheme.dp(5, density), UiTheme.dp(7, density), UiTheme.dp(5, density))
-            background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 6f, density)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = UiTheme.dp(6, density) }
-        }
-        statsStrip.addView(TextView(this).apply {
-            text = farmSessionStats.formatOneLineSummary()
-            textSize = 9.5f
-            setTextColor(UiTheme.TEXT_SECONDARY)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = UiTheme.dp(6, density)
-            }
-        })
-        statsStrip.addView(TextView(this).apply {
-            text = "Xóa thống kê"
-            textSize = 9f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(UiTheme.ACCENT)
-            maxLines = 1
-            setPadding(UiTheme.dp(6, density), UiTheme.dp(3, density), UiTheme.dp(6, density), UiTheme.dp(3, density))
-            background = UiTheme.interactiveButtonBg(UiTheme.ACCENT_SUBTLE, UiTheme.BG_ELEVATED, UiTheme.BORDER, 5f, density)
-            setOnClickListener {
-                farmSessionStats.reset()
-                logAndRefresh("Đã xóa thống kê phiên farm")
-                rightContentContainer.post { rebuildRightContent(density) }
-            }
-        })
-        rightContentContainer.addView(statsStrip)
-
-        // 6. Mục gập gọn các thông số ms nâng cao & tùy chỉnh combo
-        val toggleHeader = TextView(this).apply {
-            text = if (advancedMsExpanded) "Thông số ms & nâng cao [-]" else "Thông số ms & nâng cao [+]"
-            textSize = 10.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(if (advancedMsExpanded) UiTheme.ACCENT else UiTheme.TEXT_SECONDARY)
-            gravity = Gravity.CENTER_VERTICAL
-            minHeight = UiTheme.dp(30, density)
-            setPadding(UiTheme.dp(8, density), UiTheme.dp(4, density), UiTheme.dp(8, density), UiTheme.dp(4, density))
-            background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 6f, density)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            setOnClickListener {
-                advancedMsExpanded = !advancedMsExpanded
-                rightContentContainer.post { rebuildRightContent(density) }
-            }
-        }
-        rightContentContainer.addView(toggleHeader)
-
-        if (!advancedMsExpanded) return
-
-        rightContentContainer.addView(UiTheme.hairlineDivider(this, density, verticalMarginDp = 6))
-
-        // Sao lưu / Khôi phục cấu hình JSON (schemaVersion = 1) qua Clipboard
-        val backupRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = UiTheme.dp(6, density) }
-        }
-        backupRow.addView(makeMiniBtn("Sao lưu", density, endMarginDp = 4, accent = true) {
-            handleConfigBackupExport()
-        })
-        backupRow.addView(makeMiniBtn("Khôi phục", density, endMarginDp = 0) {
-            handleConfigBackupRestore(density)
-        })
-        rightContentContainer.addView(backupRow)
-
-        val selectedCustom = selectedCustomRotationId?.let { cid -> customRotations.firstOrNull { it.id == cid } }
-        val rotActionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = UiTheme.dp(5, density) }
-        }
-        rotActionRow.addView(makeMiniBtn("+ Tạo", density, endMarginDp = 4, accent = true) {
-            if (!CustomRotationStore.canAdd(customRotations)) {
-                Toast.makeText(this, "Tối đa ${CustomRotationStore.MAX_ROTATIONS} combo", Toast.LENGTH_SHORT).show()
-                return@makeMiniBtn
-            }
-            if (runningResinMode) stopBot("Dừng để tạo combo")
-            editingRotationDraft = CustomRotationStore.newRotation(customRotations)
-            rightContentContainer.post { rebuildRightContent(density) }
-        })
-        rotActionRow.addView(makeMiniBtn("Nhân bản", density, endMarginDp = 4) {
-            if (!CustomRotationStore.canAdd(customRotations)) {
-                Toast.makeText(this, "Tối đa ${CustomRotationStore.MAX_ROTATIONS} combo", Toast.LENGTH_SHORT).show()
-                return@makeMiniBtn
-            }
-            val presetTeam = selectedResinTeam
-            when {
-                selectedCustom != null -> {
-                    customRotations = CustomRotationStore.duplicate(customRotations, selectedCustom.id)
-                    CustomRotationStore.save(this, customRotations)
-                    val newest = customRotations.lastOrNull()
-                    if (newest != null) saveResinSelectionPrefs(team = null, customId = newest.id)
-                    rightContentContainer.post { rebuildRightContent(density) }
-                }
-                useCustomTeamPreset -> {
-                    val cloned = CustomRotationStore.fromCustomTeamPreset(customRotations, customTeamRotationConfig)
-                    customRotations = CustomRotationStore.upsert(customRotations, cloned)
-                    CustomRotationStore.save(this, customRotations)
-                    saveResinSelectionPrefs(team = null, customId = cloned.id)
-                    rightContentContainer.post { rebuildRightContent(density) }
-                }
-                presetTeam != null -> {
-                    val cloned = CustomRotationStore.fromPreset(
-                        existing = customRotations,
-                        team = presetTeam,
-                        mapping = domainFarmConfig.mappingFor(presetTeam),
-                        mavuikaSpinHoldMs = domainFarmConfig.mavuikaSpinHoldMs
-                    )
-                    customRotations = CustomRotationStore.upsert(customRotations, cloned)
-                    CustomRotationStore.save(this, customRotations)
-                    saveResinSelectionPrefs(team = null, customId = cloned.id)
-                    rightContentContainer.post { rebuildRightContent(density) }
-                }
-            }
-        })
-        rotActionRow.addView(makeMiniBtn("Sửa", density, endMarginDp = 4) {
-            val target = selectedCustom ?: return@makeMiniBtn
-            if (runningResinMode) stopBot("Dừng để sửa ${target.name}")
-            editingRotationDraft = target
-            rightContentContainer.post { rebuildRightContent(density) }
-        }.apply {
-            isEnabled = selectedCustom != null
-            alpha = if (selectedCustom != null) 1f else 0.45f
-        })
-        rotActionRow.addView(makeMiniBtn("Xóa", density, endMarginDp = 0) {
-            val target = selectedCustom ?: return@makeMiniBtn
-            if (runningResinMode) stopBot("Xóa ${target.name}")
-            customRotations = CustomRotationStore.delete(customRotations, target.id)
-            CustomRotationStore.save(this, customRotations)
-            val fallbackCustom = customRotations.firstOrNull()
-            if (fallbackCustom != null) {
-                saveResinSelectionPrefs(team = null, customId = fallbackCustom.id)
-            } else {
-                saveResinSelectionPrefs(team = ResinTeam.MAVUIKA, customId = null)
-            }
-            rightContentContainer.post { rebuildRightContent(density) }
-        }.apply {
-            isEnabled = selectedCustom != null
-            alpha = if (selectedCustom != null) 1f else 0.45f
-        })
-        rightContentContainer.addView(rotActionRow)
-
-        rightContentContainer.addView(buildTeamSlotAndQModeCard(density))
-        rightContentContainer.addView(buildLiveQCalibrationCard(density))
-        rightContentContainer.addView(buildDomainMoveAndClaimCard(density))
-
-        val swLeyLine = createStyledSwitch("Tự đóng bảng Địa Mạch").apply {
-            textSize = 11f
-            isChecked = domainFarmConfig.autoDismissLeyLineDisorder
-            setOnCheckedChangeListener { _, isChecked ->
-                domainFarmConfig = domainFarmConfig.copy(autoDismissLeyLineDisorder = isChecked).sanitized()
-                DomainFarmStore.save(this@FloatingOverlayService, domainFarmConfig)
-            }
-        }
-        rightContentContainer.addView(swLeyLine)
-
-        val swDoor = createStyledSwitch("Chạy từ cửa tới chìa").apply {
-            textSize = 11f
-            isChecked = domainFarmConfig.runFromGateOnStart
-            isEnabled = !domainFarmConfig.comboOnlyInPlace
-            alpha = if (domainFarmConfig.comboOnlyInPlace) 0.5f else 1f
-            setOnCheckedChangeListener { _, isChecked ->
-                domainFarmConfig = domainFarmConfig.copy(runFromGateOnStart = isChecked).sanitized()
-                DomainFarmStore.save(this@FloatingOverlayService, domainFarmConfig)
-            }
-        }
-        rightContentContainer.addView(swDoor)
-
-        val swComboOnly = createStyledSwitch("Chỉ đánh combo tại chỗ").apply {
-            textSize = 11f
-            isChecked = domainFarmConfig.comboOnlyInPlace
-            setOnCheckedChangeListener { _, isChecked ->
-                domainFarmConfig = domainFarmConfig.copy(comboOnlyInPlace = isChecked).sanitized()
-                DomainFarmStore.save(this@FloatingOverlayService, domainFarmConfig)
-                swDoor.isEnabled = !isChecked
-                swDoor.alpha = if (isChecked) 0.5f else 1f
-            }
-        }
-        rightContentContainer.addView(swComboOnly)
-
-        rightContentContainer.addView(buildResinBudgetCard(density))
-        rightContentContainer.addView(buildAutoStopCard(density))
-        rightContentContainer.addView(buildSafetyControlsCard(density))
-    }
-
-    /** Khung gập gọn Dark Matte chỉnh preset đội hình thứ 3 (Tự chỉnh 4 Slot, tối đa 5 chặng). */
-    private fun buildCustomTeamPresetCollapsibleCard(density: Float): LinearLayout {
-        val cfg = customTeamRotationConfig.sanitized()
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(UiTheme.dp(8, density), UiTheme.dp(6, density), UiTheme.dp(8, density), UiTheme.dp(6, density))
-            background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 6f, density)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = UiTheme.dp(6, density) }
-        }
-
-        val header = TextView(this).apply {
-            val mark = if (customTeamPresetExpanded) "[-]" else "[+]"
-            text = "Tự chỉnh (${cfg.stages.size} chặng) $mark"
-            textSize = 10.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(UiTheme.ACCENT)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setOnClickListener {
-                customTeamPresetExpanded = !customTeamPresetExpanded
-                rightContentContainer.post { rebuildRightContent(density) }
-            }
-        }
-        card.addView(header)
-
-        card.addView(TextView(this).apply {
-            text = cfg.summaryLine()
-            textSize = 9.5f
-            setTextColor(UiTheme.TEXT_SECONDARY)
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, UiTheme.dp(2, density), 0, 0)
-        })
-
-        if (!customTeamPresetExpanded) return card
-
-        card.addView(UiTheme.hairlineDivider(this, density, verticalMarginDp = 5))
-
-        fun commitStages(nextStages: List<CustomTeamStage>) {
-            if (runningResinMode && useCustomTeamPreset) stopBot("Đổi chặng Tự chỉnh")
-            customTeamRotationConfig = CustomTeamRotationConfig(nextStages).sanitized()
-            CustomTeamRotationStore.save(this, customTeamRotationConfig)
-            rightContentContainer.post { rebuildRightContent(density) }
-        }
-
-        cfg.stages.forEachIndexed { idx, stage ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = UiTheme.dp(4, density) }
-            }
-
-            // Nút chọn Slot 1..4
-            row.addView(TextView(this).apply {
-                text = "Ô${stage.slot}"
-                textSize = 10f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(UiTheme.ACCENT)
-                gravity = Gravity.CENTER
-                minHeight = UiTheme.dp(26, density)
-                setPadding(UiTheme.dp(6, density), UiTheme.dp(2, density), UiTheme.dp(6, density), UiTheme.dp(2, density))
-                background = UiTheme.interactiveButtonBg(UiTheme.ACCENT_SUBTLE, UiTheme.BG_ELEVATED, UiTheme.ACCENT, 5f, density)
-                layoutParams = LinearLayout.LayoutParams(UiTheme.dp(34, density), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = UiTheme.dp(4, density)
-                }
-                setOnClickListener {
-                    val nextSlot = (stage.slot % 4) + 1
-                    val updated = cfg.stages.toMutableList()
-                    updated[idx] = stage.copy(slot = nextSlot)
-                    commitStages(updated)
-                }
-            })
-
-            // Nút xoay vòng hành động (E, Q, E->Q, Q->E, E+2NA, Q+Giữ CA, Chỉ Đánh thường)
-            row.addView(TextView(this).apply {
-                text = stage.action.label
-                textSize = 9.5f
-                setTextColor(UiTheme.TEXT_PRIMARY)
-                gravity = Gravity.CENTER_VERTICAL
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                minHeight = UiTheme.dp(26, density)
-                setPadding(UiTheme.dp(6, density), UiTheme.dp(2, density), UiTheme.dp(6, density), UiTheme.dp(2, density))
-                background = UiTheme.interactiveButtonBg(UiTheme.BG_ELEVATED, UiTheme.BG_ROOT, UiTheme.BORDER, 5f, density)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = UiTheme.dp(4, density)
-                }
-                setOnClickListener {
-                    val nextAction = stage.action.next()
-                    val updated = cfg.stages.toMutableList()
-                    updated[idx] = stage.copy(action = nextAction, durationMs = nextAction.defaultDurationMs)
-                    commitStages(updated)
-                }
-            })
-
-            // Nút chỉnh nhanh thời gian chờ / giữ
-            val stepMs = if (stage.action == CustomStageAction.Q_PLUS_HOLD_CA) 400L else 150L
-            row.addView(makeStepSmallBtn("-", density) {
-                val updated = cfg.stages.toMutableList()
-                updated[idx] = stage.copy(durationMs = stage.durationMs - stepMs).sanitized()
-                commitStages(updated)
-            })
-            row.addView(TextView(this).apply {
-                text = "${stage.durationMs}"
-                textSize = 9.5f
-                setTextColor(UiTheme.TEXT_SECONDARY)
-                gravity = Gravity.CENTER
-                maxLines = 1
-                layoutParams = LinearLayout.LayoutParams(UiTheme.dp(38, density), LinearLayout.LayoutParams.WRAP_CONTENT)
-            })
-            row.addView(makeStepSmallBtn("+", density) {
-                val updated = cfg.stages.toMutableList()
-                updated[idx] = stage.copy(durationMs = stage.durationMs + stepMs).sanitized()
-                commitStages(updated)
-            })
-
-            // Nút xóa chặng (giữ tối thiểu 1 chặng)
-            if (cfg.stages.size > 1) {
-                row.addView(TextView(this).apply {
-                    text = "x"
-                    textSize = 10f
-                    setTypeface(null, Typeface.BOLD)
-                    setTextColor(UiTheme.DANGER_TEXT)
-                    gravity = Gravity.CENTER
-                    setPadding(UiTheme.dp(5, density), UiTheme.dp(2, density), UiTheme.dp(5, density), UiTheme.dp(2, density))
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { marginStart = UiTheme.dp(3, density) }
-                    setOnClickListener {
-                        val updated = cfg.stages.toMutableList()
-                        updated.removeAt(idx)
-                        commitStages(updated)
-                    }
-                })
-            }
-
-            card.addView(row)
-        }
-
-        val footerActionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = UiTheme.dp(2, density) }
-        }
-        if (cfg.stages.size < CustomTeamRotationConfig.MAX_STAGES) {
-            footerActionRow.addView(makeMiniBtn("+ Chặng", density, endMarginDp = 4, accent = true) {
-                val nextSlot = ((cfg.stages.lastOrNull()?.slot ?: 0) % 4) + 1
-                commitStages(cfg.stages + CustomTeamStage(nextSlot, CustomStageAction.E_THEN_Q, 600L))
-            })
-        }
-        footerActionRow.addView(makeMiniBtn("Mẫu chuẩn", density, endMarginDp = 0) {
-            commitStages(CustomTeamRotationConfig.DEFAULT_STAGES)
-        })
-        card.addView(footerActionRow)
-
-        return card
-    }
-
-    /** Thẻ ánh xạ vị trí ô 1..4 trong game + thời lượng Trọng kích Mavuika + công tắc Bỏ qua soi màu Q. */
-    private fun buildTeamSlotAndQModeCard(density: Float): LinearLayout {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(UiTheme.dp(8, density), UiTheme.dp(6, density), UiTheme.dp(8, density), UiTheme.dp(6, density))
-            background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 8f, density)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = UiTheme.dp(6, density) }
-        }
-
-        val activePreset = if (!useCustomTeamPreset && selectedCustomRotationId == null) selectedResinTeam else null
-        if (activePreset != null) {
-            val mapping = domainFarmConfig.mappingFor(activePreset)
-            val headerRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = UiTheme.dp(4, density) }
-            }
-            headerRow.addView(TextView(this).apply {
-                text = "Ánh xạ ô nhân vật trong game (chạm để đổi ô 1–4)"
-                textSize = 10.5f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(UiTheme.TEXT_SECONDARY)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            if (mapping != TeamSlotMapping.DEFAULT) {
-                headerRow.addView(TextView(this).apply {
-                    text = "Mặc định"
-                    textSize = 9.5f
-                    setTypeface(null, Typeface.BOLD)
-                    setTextColor(UiTheme.ACCENT)
-                    setPadding(UiTheme.dp(5, density), UiTheme.dp(2, density), UiTheme.dp(5, density), UiTheme.dp(2, density))
-                    background = UiTheme.interactiveButtonBg(UiTheme.ACCENT_SUBTLE, UiTheme.BORDER, UiTheme.ACCENT, 5f, density)
-                    setOnClickListener {
-                        domainFarmConfig = domainFarmConfig.withMapping(activePreset, TeamSlotMapping.DEFAULT).sanitized()
-                        DomainFarmStore.save(this@FloatingOverlayService, domainFarmConfig)
-                        rightContentContainer.post { rebuildRightContent(density) }
-                    }
-                })
-            }
-            card.addView(headerRow)
-
-            // 2x2 grid gọn gàng để tên nhân vật không bị tràn trên cả màn dọc và ngang
-            for (rowIdx in 0..1) {
-                val slotRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = UiTheme.dp(4, density) }
-                }
-                for (colIdx in 0..1) {
-                    val roleIdx = rowIdx * 2 + colIdx
-                    val roleName = activePreset.roleNames[roleIdx]
-                    val slotNum = mapping.slotForRole(roleIdx)
-                    slotRow.addView(
-                        makeChip(
-                            label = "$roleName: Ô$slotNum",
-                            selected = true,
-                            density = density,
-                            endMarginDp = if (colIdx == 0) 4 else 0
-                        ) {
-                            if (runningResinMode) stopBot("Đổi ánh xạ ô ${activePreset.displayName}")
-                            val nextMap = mapping.cycleRoleSlot(roleIdx)
-                            domainFarmConfig = domainFarmConfig.withMapping(activePreset, nextMap).sanitized()
-                            DomainFarmStore.save(this@FloatingOverlayService, domainFarmConfig)
-                            rightContentContainer.post { rebuildRightContent(density) }
-                        }
-                    )
-                }
-                card.addView(slotRow)
-            }
-
-            if (activePreset == ResinTeam.MAVUIKA) {
-                val spinRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = UiTheme.dp(4, density) }
-                }
-                spinRow.addView(TextView(this).apply {
-                    text = "Giữ Trọng kích:"
-                    textSize = 10.5f
-                    setTextColor(UiTheme.TEXT_MUTED)
-                    layoutParams = LinearLayout.LayoutParams(UiTheme.dp(82, density), LinearLayout.LayoutParams.WRAP_CONTENT)
-                })
-                spinRow.addView(makeStepSmallBtn("-200", density) {
-                    domainFarmConfig = domainFarmConfig.copy(
-                        mavuikaSpinHoldMs = domainFarmConfig.mavuikaSpinHoldMs - 200L
-                    ).sanitized()
-                    DomainFarmStore.save(this@FloatingOverlayService, domainFarmConfig)
-                    rightContentContainer.post { rebuildRightContent(density) }
-                })
-                spinRow.addView(TextView(this).apply {
-                    text = "${domainFarmConfig.mavuikaSpinHoldMs} ms"
-                    textSize = 10.5f
-                    setTypeface(null, Typeface.BOLD)
-                    setTextColor(UiTheme.TEXT_PRIMARY)
-                    gravity = Gravity.CENTER
-                    maxLines = 1
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                })
-                spinRow.addView(makeStepSmallBtn("+200", density) {
-                    domainFarmConfig = domainFarmConfig.copy(
-                        mavuikaSpinHoldMs = domainFarmConfig.mavuikaSpinHoldMs + 200L
-                    ).sanitized()
-                    DomainFarmStore.save(this@FloatingOverlayService, domainFarmConfig)
-                    rightContentContainer.post { rebuildRightContent(density) }
-                })
-                card.addView(spinRow)
-            }
-        }
-
-        card.addView(createStyledSwitch("Bỏ qua soi màu Q (bấm theo nhịp)").apply {
-            textSize = 11f
-            isChecked = domainFarmConfig.bypassBurstColorCheck
-            setOnCheckedChangeListener { _, isChecked ->
-                domainFarmConfig = domainFarmConfig.copy(bypassBurstColorCheck = isChecked).sanitized()
-                DomainFarmStore.save(this@FloatingOverlayService, domainFarmConfig)
-                logAndRefresh(
-                    if (isChecked) "Bật Bỏ qua soi màu Q (bấm theo nhịp chuẩn)"
-                    else "Tắt Bỏ qua soi màu Q (dùng Soi Q / mẫu đã học)"
-                )
-            }
-        })
-
-        return card
-    }
-
-    /** Thẻ chỉnh thời gian chạy tới chìa (Vào đầu / Đánh lại), Test chạy chìa & Tự nhận thưởng Nhựa Cô Đặc. */
-    private fun buildDomainMoveAndClaimCard(density: Float): LinearLayout {
-        val cfg = domainFarmConfig.sanitized()
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(UiTheme.dp(8, density), UiTheme.dp(6, density), UiTheme.dp(8, density), UiTheme.dp(6, density))
-            background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 8f, density)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = UiTheme.dp(6, density) }
-        }
-
-        card.addView(TextView(this).apply {
-            text = "Di chuyển chìa & Tự nhận thưởng (${cfg.claimMode.shortLabel})"
-            textSize = 10.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(UiTheme.TEXT_SECONDARY)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, 0, 0, UiTheme.dp(4, density))
-        })
-
-        fun addMsAdjustRow(title: String, currentMs: Long, onUpdate: (Long) -> Unit) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = UiTheme.dp(4, density) }
-            }
-            row.addView(TextView(this).apply {
-                text = title
-                textSize = 10.5f
-                setTextColor(UiTheme.TEXT_MUTED)
-                maxLines = 1
-                layoutParams = LinearLayout.LayoutParams(UiTheme.dp(70, density), LinearLayout.LayoutParams.WRAP_CONTENT)
-            })
-            row.addView(makeStepSmallBtn("-200", density) { onUpdate(currentMs - 200L) })
-            row.addView(TextView(this).apply {
-                text = "$currentMs ms"
-                textSize = 10.5f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(UiTheme.TEXT_PRIMARY)
-                gravity = Gravity.CENTER
-                maxLines = 1
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            row.addView(makeStepSmallBtn("+200", density) { onUpdate(currentMs + 200L) })
-            card.addView(row)
-        }
-
-        addMsAdjustRow("Chạy cửa:", cfg.doorWalkToKeyMs) { next ->
-            domainFarmConfig = domainFarmConfig.copy(doorWalkToKeyMs = next).sanitized()
-            DomainFarmStore.save(this, domainFarmConfig)
-            rightContentContainer.post { rebuildRightContent(density) }
-        }
-        addMsAdjustRow("Đánh lại:", cfg.retryWalkToKeyMs) { next ->
-            domainFarmConfig = domainFarmConfig.copy(retryWalkToKeyMs = next).sanitized()
-            DomainFarmStore.save(this, domainFarmConfig)
-            rightContentContainer.post { rebuildRightContent(density) }
-        }
-        addMsAdjustRow("Tới Cây:", cfg.walkToTreeMs) { next ->
-            domainFarmConfig = domainFarmConfig.copy(walkToTreeMs = next).sanitized()
-            DomainFarmStore.save(this, domainFarmConfig)
-            rightContentContainer.post { rebuildRightContent(density) }
-        }
-        addMsAdjustRow("Chờ thưởng:", cfg.rewardAnimWaitMs) { next ->
-            domainFarmConfig = domainFarmConfig.copy(rewardAnimWaitMs = next).sanitized()
-            DomainFarmStore.save(this, domainFarmConfig)
-            rightContentContainer.post { rebuildRightContent(density) }
-        }
-
-        val testRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        }
-        testRow.addView(makeMiniBtn("Căn Tâm Joystick", density, endMarginDp = 4) {
-            openMarkerOverlay(editable = true)
-        })
-        testRow.addView(makeMiniBtn("Test chạy tới chìa", density, endMarginDp = 0, accent = true) {
-            testWalkToKeyOnce()
-        })
-        card.addView(testRow)
-
-        return card
-    }
-
-    private fun buildLiveQCalibrationCard(density: Float): LinearLayout {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(UiTheme.dp(8, density), UiTheme.dp(6, density), UiTheme.dp(8, density), UiTheme.dp(6, density))
-            background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 8f, density)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = UiTheme.dp(6, density) }
-        }
-
-        val headerRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = UiTheme.dp(4, density) }
-        }
-        val learnedSlots = (1..4).filter { learnedQSamples[it - 1] != null }
-        headerRow.addView(TextView(this).apply {
-            text = if (learnedSlots.isEmpty()) {
-                "Học mẫu màu Q (đứng sân khi Q đầy → chạm)"
-            } else {
-                "Mẫu Q đã học: ${learnedSlots.joinToString(",") { "NV$it" }} (còn lại: 7 hệ)"
-            }
-            textSize = 10.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(UiTheme.TEXT_SECONDARY)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        if (learnedSlots.isNotEmpty()) {
-            headerRow.addView(TextView(this).apply {
-                text = "Xóa mẫu"
-                textSize = 9.5f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(UiTheme.DANGER_TEXT)
-                setPadding(UiTheme.dp(6, density), UiTheme.dp(2, density), UiTheme.dp(6, density), UiTheme.dp(2, density))
-                background = UiTheme.interactiveButtonBg(UiTheme.DANGER_BG, UiTheme.DANGER_PRESSED, UiTheme.DANGER_BORDER, 5f, density)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { marginStart = UiTheme.dp(4, density) }
-                setOnClickListener { clearLearnedBurstSamples(density) }
-            })
-        }
-        card.addView(headerRow)
-
-        val slotRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        }
-        for (slot in 1..4) {
-            val sample = learnedQSamples[slot - 1]
-            val borderColor = if (sample != null) {
-                Color.rgb(sample.red.coerceIn(40, 255), sample.green.coerceIn(40, 255), sample.blue.coerceIn(40, 255))
-            } else {
-                UiTheme.BORDER
-            }
-            val btn = TextView(this).apply {
-                text = if (sample != null) "NV$slot [OK]" else "Học NV$slot"
-                textSize = 10f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(if (sample != null) UiTheme.ACCENT else UiTheme.TEXT_PRIMARY)
-                gravity = Gravity.CENTER
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                minHeight = UiTheme.dp(30, density)
-                setPadding(UiTheme.dp(2, density), UiTheme.dp(4, density), UiTheme.dp(2, density), UiTheme.dp(4, density))
-                background = UiTheme.interactiveButtonBg(
-                    if (sample != null) UiTheme.ACCENT_SUBTLE else UiTheme.BG_ELEVATED,
-                    UiTheme.BORDER,
-                    borderColor,
-                    6f,
-                    density
-                )
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (slot < 4) marginEnd = UiTheme.dp(4, density)
-                }
-                setOnClickListener { learnBurstColorForSlot(slot, density) }
-            }
-            slotRow.addView(btn)
-        }
-        card.addView(slotRow)
-
-        return card
-    }
-
-    private fun buildCustomRotationEditor(draft: CustomRotation, density: Float): LinearLayout {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(UiTheme.dp(6, density), UiTheme.dp(6, density), UiTheme.dp(6, density), UiTheme.dp(6, density))
-            background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER_STRONG, 8f, density)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = UiTheme.dp(6, density) }
-        }
-
-        val secEst = "%.1fs".format(RotationCompiler.estimatedDurationMs(draft) / 1000f)
-        box.addView(TextView(this).apply {
-            text = "Sửa ${draft.name} (${draft.steps.size}/${CustomRotationStore.MAX_STEPS} bước • ~$secEst)"
-            textSize = 11f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(UiTheme.ACCENT)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, 0, 0, UiTheme.dp(4, density))
-        })
-
-        draft.steps.forEachIndexed { index, step ->
-            val stepCard = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(UiTheme.dp(6, density), UiTheme.dp(5, density), UiTheme.dp(6, density), UiTheme.dp(5, density))
-                background = UiTheme.rounded(UiTheme.BG_ROOT, UiTheme.BORDER, 6f, density)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = UiTheme.dp(4, density) }
-            }
-
-            val topRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = UiTheme.dp(3, density) }
-            }
-            topRow.addView(TextView(this).apply {
-                text = "#${index + 1}"
-                textSize = 10f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(UiTheme.TEXT_MUTED)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = UiTheme.dp(4, density) }
-            })
-            topRow.addView(makeStepSmallBtn("NV${step.slot}", density) {
-                val nextSlot = (step.slot % 4) + 1
-                editingRotationDraft = draft.withStepReplaced(index, step.copy(slot = nextSlot))
-                rightContentContainer.post { rebuildRightContent(density) }
-            }.apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = UiTheme.dp(4, density) }
-            })
-            topRow.addView(TextView(this).apply {
-                text = step.kind.label
-                textSize = 10.5f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(UiTheme.ACCENT)
-                gravity = Gravity.CENTER
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                minHeight = UiTheme.dp(28, density)
-                setPadding(UiTheme.dp(4, density), UiTheme.dp(3, density), UiTheme.dp(4, density), UiTheme.dp(3, density))
-                background = UiTheme.interactiveButtonBg(UiTheme.ACCENT_SUBTLE, UiTheme.BORDER, UiTheme.ACCENT, 6f, density)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = UiTheme.dp(4, density)
-                }
-                setOnClickListener {
-                    val nextKind = step.kind.next()
-                    editingRotationDraft = draft.withStepReplaced(
-                        index,
-                        RotationStep(step.slot, nextKind, nextKind.defaultParam)
-                    )
-                    rightContentContainer.post { rebuildRightContent(density) }
-                }
-            })
-            topRow.addView(makeIconTinyBtn("↑", index > 0, density, endMarginDp = 2) {
-                editingRotationDraft = draft.withStepMoved(index, -1)
-                rightContentContainer.post { rebuildRightContent(density) }
-            })
-            topRow.addView(makeIconTinyBtn("↓", index < draft.steps.lastIndex, density, endMarginDp = 2) {
-                editingRotationDraft = draft.withStepMoved(index, 1)
-                rightContentContainer.post { rebuildRightContent(density) }
-            })
-            topRow.addView(makeIconTinyBtn("X", draft.steps.size > CustomRotationStore.MIN_STEPS, density, endMarginDp = 0, danger = true) {
-                editingRotationDraft = draft.withStepRemoved(index)
-                rightContentContainer.post { rebuildRightContent(density) }
-            })
-            stepCard.addView(topRow)
-
-            val paramRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            }
-            val paramHint = when (step.kind) {
-                RotationActionKind.ATTACK_N -> "Số đòn:"
-                RotationActionKind.HOLD_E, RotationActionKind.HOLD_ATTACK -> "Giữ nút:"
-                RotationActionKind.WAIT -> "Đợi:"
-                else -> "Chờ sau:"
-            }
-            paramRow.addView(TextView(this).apply {
-                text = paramHint
-                textSize = 10f
-                setTextColor(UiTheme.TEXT_SECONDARY)
-                layoutParams = LinearLayout.LayoutParams(UiTheme.dp(52, density), LinearLayout.LayoutParams.WRAP_CONTENT)
-            })
-            paramRow.addView(makeStepSmallBtn("-${step.kind.stepSize}", density) {
-                val nextVal = step.kind.clampParam(step.param - step.kind.stepSize)
-                editingRotationDraft = draft.withStepReplaced(index, step.copy(param = nextVal))
-                rightContentContainer.post { rebuildRightContent(density) }
-            })
-            paramRow.addView(TextView(this).apply {
-                text = "${step.param} ${step.kind.unit}"
-                textSize = 10.5f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(UiTheme.TEXT_PRIMARY)
-                gravity = Gravity.CENTER
-                maxLines = 1
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            paramRow.addView(makeStepSmallBtn("+${step.kind.stepSize}", density) {
-                val nextVal = step.kind.clampParam(step.param + step.kind.stepSize)
-                editingRotationDraft = draft.withStepReplaced(index, step.copy(param = nextVal))
-                rightContentContainer.post { rebuildRightContent(density) }
-            })
-            stepCard.addView(paramRow)
-
-            box.addView(stepCard)
-        }
-
-        val footer = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = UiTheme.dp(4, density) }
-        }
-        footer.addView(makeMiniBtn("+ Bước", density, endMarginDp = 4) {
-            editingRotationDraft = draft.withStepAdded()
-            rightContentContainer.post { rebuildRightContent(density) }
-        })
-        footer.addView(makeMiniBtn("Lưu combo", density, endMarginDp = 4, accent = true) {
-            val saved = draft.normalized()
-            customRotations = CustomRotationStore.upsert(customRotations, saved)
-            CustomRotationStore.save(this, customRotations)
-            saveResinSelectionPrefs(team = null, customId = saved.id)
-            editingRotationDraft = null
-            logAndRefresh("Đã lưu ${saved.name} (${saved.steps.size} bước)")
-            rightContentContainer.post { rebuildRightContent(density) }
-        })
-        footer.addView(makeMiniBtn("Hủy", density, endMarginDp = 0) {
-            editingRotationDraft = null
-            rightContentContainer.post { rebuildRightContent(density) }
-        })
-        box.addView(footer)
-
-        return box
-    }
-
-    private fun makeIconTinyBtn(
+    internal fun makeIconTinyBtn(
         symbol: String,
         enabled: Boolean,
         density: Float,
@@ -5515,7 +4046,7 @@ class FloatingOverlayService : Service() {
         }
     }
 
-    private fun createStyledSwitch(label: String): Switch {
+    internal fun createStyledSwitch(label: String): Switch {
         return Switch(this).apply {
             text = label
             textSize = 12f
@@ -5837,7 +4368,7 @@ class FloatingOverlayService : Service() {
         }
     }
 
-    private fun stopBot(reason: String? = null) {
+    internal fun stopBot(reason: String? = null) {
         val wasResin = runningResinMode
         visionJob?.cancel()
         visionJob = null
@@ -5874,7 +4405,7 @@ class FloatingOverlayService : Service() {
         }
     }
 
-    private fun logAndRefresh(message: String) {
+    internal fun logAndRefresh(message: String) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             handler.post {
                 if (!isServiceDestroyed) {

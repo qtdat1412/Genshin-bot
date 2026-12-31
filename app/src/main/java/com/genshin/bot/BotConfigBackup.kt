@@ -360,7 +360,9 @@ object BotConfigBackup {
             appendLine("    \"comboOnlyInPlace\": ${cleanDomain.comboOnlyInPlace},")
             appendLine("    \"visionModeEnabled\": ${cleanDomain.visionModeEnabled},")
             appendLine("    \"maxVisionRuns\": ${cleanDomain.maxVisionRuns},")
-            appendLine("    \"menuScale\": ${fmt(cleanDomain.menuScale)}")
+            appendLine("    \"menuScale\": ${fmt(cleanDomain.menuScale)},")
+            appendLine("    \"autoResinCascadeEnabled\": ${cleanDomain.autoResinCascadeEnabled},")
+            appendLine("    \"resinCascadePreset\": \"${cleanDomain.resinCascadePreset.code}\"")
             appendLine("  },")
             appendLine("  \"burstThresholds\": {")
             appendLine("    \"minColoredSat\": ${fmt(cleanThresholds.minColoredSat)},")
@@ -621,7 +623,10 @@ object BotConfigBackup {
                     comboOnlyInPlace = (dfRaw["comboOnlyInPlace"] as? Boolean) ?: def.comboOnlyInPlace,
                     visionModeEnabled = (dfRaw["visionModeEnabled"] as? Boolean) ?: def.visionModeEnabled,
                     maxVisionRuns = (dfRaw["maxVisionRuns"] as? Number)?.toInt() ?: def.maxVisionRuns,
-                    menuScale = (dfRaw["menuScale"] as? Number)?.toFloat() ?: def.menuScale
+                    menuScale = (dfRaw["menuScale"] as? Number)?.toFloat() ?: def.menuScale,
+                    autoResinCascadeEnabled = (dfRaw["autoResinCascadeEnabled"] as? Boolean)
+                        ?: def.autoResinCascadeEnabled,
+                    resinCascadePreset = ResinCascadePreset.fromCode(dfRaw["resinCascadePreset"] as? String)
                 ).sanitized()
             }
             else -> {

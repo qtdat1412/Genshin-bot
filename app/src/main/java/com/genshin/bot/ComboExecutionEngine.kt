@@ -618,6 +618,7 @@ interface VisionActionGateway {
     fun onLog(message: String)
     fun onRunStarted(runNumber: Int) = Unit
     fun onRunClaimed(completedRuns: Int)
+    fun onRunClaimed(completedRuns: Int, actualClaimMode: DomainClaimMode) = onRunClaimed(completedRuns)
     fun onVisionComboInterrupted() = Unit
     fun consumeDeferredThermalStopReason(): String? = null
 }
@@ -858,9 +859,12 @@ class VisionDomainCoordinator(
                 }
             }
 
+            val cascadeActive = cfg.visionModeEnabled && cfg.autoResinCascadeEnabled && cfg.claimMode != DomainClaimMode.MANUAL
             val selection = if (finalPopupScan != null) {
-                VisionTextMatcher.selectSafeResinUsePoint(
-                    mode = cfg.claimMode,
+                VisionTextMatcher.selectSafeResinCascadeUsePoint(
+                    primaryMode = cfg.claimMode,
+                    cascadeEnabled = cascadeActive,
+                    cascadePreset = cfg.resinCascadePreset,
                     boxes = finalPopupScan.boxes,
                     roiWidthPx = finalPopupScan.bitmapWidth,
                     roiHeightPx = finalPopupScan.bitmapHeight,
@@ -869,11 +873,23 @@ class VisionDomainCoordinator(
             } else null
 
             if (selection == null) {
-                actions.onLog("Đã hết ${cfg.claimMode.label} — dừng an toàn")
+                val exhaustedMsg = if (cascadeActive) {
+                    "Đã hết ${cfg.claimMode.label} và chuỗi tự chuyển (${cfg.resinCascadePreset.label}) — dừng an toàn"
+                } else {
+                    "Đã hết ${cfg.claimMode.label} — dừng an toàn"
+                }
+                actions.onLog(exhaustedMsg)
                 return VisionSessionReport(VisionStopOutcome.STOPPED_RESIN_EXHAUSTED, completedRuns)
             }
 
-            actions.onLog("Xả ${cfg.claimMode.shortLabel} (${selection.matchedLabel})")
+            val actualClaimMode = selection.usedMode.takeIf { it != DomainClaimMode.MANUAL } ?: cfg.claimMode
+            if (selection.cascadedFrom != null && actualClaimMode != selection.cascadedFrom) {
+                actions.onLog(
+                    "Hết ${selection.cascadedFrom.shortLabel} -> Tự chuyển xả ${actualClaimMode.shortLabel} (${selection.matchedLabel})"
+                )
+            } else {
+                actions.onLog("Xả ${actualClaimMode.shortLabel} (${selection.matchedLabel})")
+            }
             actions.tapPercent(selection.xPct, selection.yPct)
 
             // Xử lý hộp thoại Xác nhận phụ hoặc cảnh báo Túi đầy sau khi bấm Dùng nhựa
@@ -891,13 +907,13 @@ class VisionDomainCoordinator(
                     popupRoi = confirmScan.roi
                 )
                 if (confirmPt != null) {
-                    actions.onLog("Xác nhận dùng ${cfg.claimMode.shortLabel}")
+                    actions.onLog("Xác nhận dùng ${actualClaimMode.shortLabel}")
                     actions.tapPercent(confirmPt.first, confirmPt.second)
                 }
             }
 
             completedRuns++
-            actions.onRunClaimed(completedRuns)
+            actions.onRunClaimed(completedRuns, actualClaimMode)
 
             delay(POST_CLAIM_REWARD_WAIT_MS)
 
