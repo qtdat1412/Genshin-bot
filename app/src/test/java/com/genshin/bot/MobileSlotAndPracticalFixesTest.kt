@@ -332,7 +332,7 @@ class MobileSlotAndPracticalFixesTest {
             flinsSteps.map { it.name }
         )
         assertEquals(780L, flinsSteps.first { it.name == "Aino E" }.delayMs)
-        assertEquals(950L, flinsSteps.first { it.name == "Aino Q" }.burstWaitMs)
+        assertEquals(450L, flinsSteps.first { it.name == "Aino Q" }.delayMs)
         assertEquals(550L, flinsSteps.first { it.name == "Sucrose E" }.delayMs)
         assertEquals(950L, flinsSteps.first { it.name == "Sucrose Q" }.burstWaitMs)
         assertTrue(flinsSteps.first { it.name == "Flins Q1" }.isQuickBurst)
@@ -376,15 +376,15 @@ class MobileSlotAndPracticalFixesTest {
         }
         assertEquals(
             listOf(
-                "[Slot 1->2 | UI_1] Ineffa: E",
-                "[Slot 2->4 | UI_3] Aino: E -> Q",
-                "[Slot 4->3 | UI_3] Sucrose: E -> Q",
-                "[Slot 3->1 | UI_1] Flins: E -> 3NA -> Mini-Q -> E -> 2NA -> Mini-Q -> 2NA"
+                "[Slot 1 -> 2 | Dự bị #1 (UI_1)] Ineffa: E",
+                "[Slot 2 -> 4 | Dự bị #3 (UI_3)] Aino: E -> Q",
+                "[Slot 4 -> 3 | Dự bị #3 (UI_3)] Sucrose: E -> Q",
+                "[Slot 3 -> 1 | Dự bị #1 (UI_1)] Flins: E -> 3NA -> Mini-Q -> E -> 2NA -> Mini-Q -> 2NA"
             ),
             switchLogs
         )
         assertEquals(
-            "[Slot 1->4 | UI_3] Aino: E -> Q",
+            "[Slot 1 -> 4 | Dự bị #3 (UI_3)] Aino: E -> Q",
             ComboExecutionEngine.formatSwitchLogLine(
                 fromSlot = 1,
                 toSlot = 4,
@@ -468,21 +468,19 @@ class MobileSlotAndPracticalFixesTest {
         )
         val locked = ResinDomainConfig.enforceAnimationLocks(rawUnsafe)
 
-        assertEquals(360L, locked[0].delayMs)
+        assertEquals(260L, locked[0].delayMs)
         assertEquals(2100L, locked[1].delayMs)
         assertEquals(2100L, locked[1].burstWaitMs)
-        assertEquals(360L, locked[2].delayMs)
+        assertEquals(260L, locked[2].delayMs)
         assertEquals(900L, locked[3].delayMs)
         assertEquals(900L, locked[3].burstWaitMs)
-        assertEquals(360L, locked[4].delayMs)
+        assertEquals(260L, locked[4].delayMs)
         assertEquals(850L, locked[5].delayMs)
         assertEquals(850L, locked[5].burstWaitMs)
 
-        // Mặc định bật Bỏ qua soi màu Q khi chưa học mẫu màu Q nào
+        // Sau khi xóa Soi Q, sanitized() luôn giữ bypassBurstColorCheck = true
         assertTrue(DomainFarmConfig.DEFAULT.bypassBurstColorCheck)
-        val savedOffCfg = DomainFarmConfig(bypassBurstColorCheck = false)
-        assertTrue(savedOffCfg.withDefaultBypassWhenUnlearned(hasAnyLearnedQSample = false).bypassBurstColorCheck)
-        assertFalse(savedOffCfg.withDefaultBypassWhenUnlearned(hasAnyLearnedQSample = true).bypassBurstColorCheck)
+        assertTrue(DomainFarmConfig(bypassBurstColorCheck = false).sanitized().bypassBurstColorCheck)
 
         val custom = CustomRotation(
             id = "c5",

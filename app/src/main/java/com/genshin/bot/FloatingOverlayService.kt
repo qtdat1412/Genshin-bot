@@ -682,13 +682,7 @@ class FloatingOverlayService : Service() {
                 }
             }
 
-            override fun inspectBurstReady(slot: Int): Boolean? {
-                val (qx, qy) = ButtonCoordsStore.get(this@FloatingOverlayService, BotButton.BURST_Q)
-                val learned = if (slot in 1..4) learnedQSamples[slot - 1] else null
-                val res = ScreenCaptureService.instance?.inspectBurst(qx, qy, learned)
-                session.recordBurstCheck(res)
-                return res?.ready
-            }
+            override fun inspectBurstReady(slot: Int): Boolean = true
 
             override fun onLog(message: String) {
                 logAndRefresh(message)
@@ -1157,7 +1151,15 @@ class FloatingOverlayService : Service() {
                     return
                 }
                 val step = decision.action
-                val minSafeDelay = comboEngine.minSafeStepDelayMs(decision.stepIndex)
+                val switchOffsetMs = domainFarmConfig.switchDelayOffsetMs
+                if (MobilePartySlotMapper.isSwitchButton(step.button)) {
+                    val cdWait = comboEngine.computeRequiredPreSwitchWaitMs(nowMs())
+                    if (cdWait > 0L) {
+                        handler.postDelayed({ runResinSteps(plan, token) }, cdWait)
+                        return
+                    }
+                }
+                val minSafeDelay = comboEngine.minSafeStepDelayMs(decision.stepIndex, switchOffsetMs)
                 val completeStep: (GestureOutcome, Long, Long, Long) -> Unit = { outcome, expectedMs, elapsedMs, baseWait ->
                     if (!isServiceDestroyed && runningResinMode) {
                         val waitWithJitter = if (step.type == ResinActionType.WAIT) {
@@ -1244,65 +1246,21 @@ class FloatingOverlayService : Service() {
                             )
                         }
                     }
-                    ResinActionType.CHECK_BURST_Q -> {
-                        val (xPct, yPct) = ButtonCoordsStore.get(this, step.button)
-                        if (domainFarmConfig.bypassBurstColorCheck) {
-                            logAndRefresh(
-                                comboEngine.formatStepExecutionLog(
-                                    decision.stepIndex,
-                                    step,
-                                    "(theo nhịp ${step.burstWaitMs}ms)"
-                                )
-                            )
-                            service.tapPercent(xPct, yPct) { outcome, elapsedMs ->
-                                completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.burstWaitMs)
-                            }
-                        } else {
-                            val learned = if (step.slot in 1..4) learnedQSamples[step.slot - 1] else null
-                            val burstStatus = ScreenCaptureService.instance?.inspectBurst(xPct, yPct, learned)
-                            session.recordBurstCheck(burstStatus)
-                            when {
-                                burstStatus?.ready == true -> {
-                                    val src = if (burstStatus.usedLearnedSample) "mẫu NV${step.slot}" else burstStatus.reason
-                                    logAndRefresh(
-                                        comboEngine.formatStepExecutionLog(
-                                            decision.stepIndex,
-                                            step,
-                                            "Đầy ($src, S=${"%.2f".format(burstStatus.avgRingSat)})"
-                                        )
-                                    )
-                                    service.tapPercent(xPct, yPct) { outcome, elapsedMs ->
-                                        completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.burstWaitMs)
-                                    }
-                                }
-                                burstStatus == null -> {
-                                    logAndRefresh(
-                                        comboEngine.formatStepExecutionLog(
-                                            decision.stepIndex,
-                                            step,
-                                            "Bấm thẳng (Soi Q tắt)"
-                                        )
-                                    )
-                                    service.tapPercent(xPct, yPct) { outcome, elapsedMs ->
-                                        completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.burstWaitMs)
-                                    }
-                                }
-                                else -> {
-                                    val detail = "Chưa đầy (${burstStatus.reason}, S=${"%.2f".format(burstStatus.avgRingSat)} V=${"%.2f".format(burstStatus.avgRingVal)})"
-                                    logAndRefresh(comboEngine.formatBurstSkipLog(step.slot, step.name, detail))
-                                    val (fx, fy) = ButtonCoordsStore.get(this, step.fallbackButton)
-                                    service.tapPercent(fx, fy) { outcome, elapsedMs ->
-                                        completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.fallbackWaitMs)
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    ResinActionType.CHECK_BURST_Q,
                     ResinActionType.TAP -> {
                         val (xPct, yPct) = ButtonCoordsStore.get(this, step.button)
+                        val isSwitch = MobilePartySlotMapper.isSwitchButton(step.button)
+                        val baseWaitMs = when {
+                            isSwitch -> MobilePartySlotMapper.computeEffectiveSwapSettleMs(step.delayMs, switchOffsetMs)
+                            step.button == BotButton.BURST_Q -> maxOf(step.delayMs, step.burstWaitMs)
+                            else -> step.delayMs
+                        }
                         logAndRefresh(comboEngine.formatStepExecutionLog(decision.stepIndex, step))
                         service.tapPercent(xPct, yPct) { outcome, elapsedMs ->
-                            completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, step.delayMs)
+                            if (isSwitch) {
+                                comboEngine.recordSwitchDispatched(nowMs())
+                            }
+                            completeStep(outcome, EXPECTED_TAP_MS, elapsedMs, baseWaitMs)
                         }
                     }
                 }
@@ -1421,16 +1379,16 @@ class FloatingOverlayService : Service() {
         visionJob = null
         if (runningResinMode && domainFarmConfig.visionModeEnabled) {
             val msg = if (revokedBySystem) {
-                "Hệ thống thu hồi quyền quay màn hình — Soi Q Tắt / Mắt Tắt, dừng an toàn"
+                "Hệ thống thu hồi quyền quay màn hình — Mắt Tắt, dừng an toàn"
             } else {
-                "Đã tắt quyền quay màn hình — Soi Q Tắt / Mắt Tắt"
+                "Đã tắt quyền quay màn hình — Mắt Tắt"
             }
             stopBot(msg)
         } else {
             val msg = if (revokedBySystem) {
-                "Hệ thống thu hồi quyền quay màn hình — Soi Q Tắt / Mắt Tắt"
+                "Hệ thống thu hồi quyền quay màn hình — Mắt Tắt"
             } else {
-                "Soi Q Tắt / Mắt Tắt"
+                "Đôi mắt Tắt"
             }
             logAndRefresh(msg)
         }
@@ -1842,99 +1800,12 @@ class FloatingOverlayService : Service() {
         }
         runCatching { startActivity(intent) }
             .onFailure {
-                Toast.makeText(this, "Không mở được xin quyền soi màu", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Không mở được xin quyền Đôi mắt", Toast.LENGTH_SHORT).show()
                 expandPanel()
             }
     }
 
-    // ==================== LIVE Q CALIBRATION & TEST ====================
-    private fun sampleWithHiddenPanel(onSample: () -> Unit) {
-        if (ScreenCaptureService.instance == null) {
-            logAndRefresh("Chưa bật Soi Q — bấm nút Soi Q bên dưới")
-            Toast.makeText(this, "Hãy bấm 'Soi Q' để cấp quyền trước", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (samplingPeekInProgress) return
-        samplingPeekInProgress = true
-        val hidePanel = expanded && ::panelView.isInitialized && panelView.isAttachedToWindow
-        if (hidePanel) {
-            panelView.visibility = View.INVISIBLE
-            layoutHandler.postDelayed({
-                try {
-                    if (!isServiceDestroyed) onSample()
-                } finally {
-                    if (::panelView.isInitialized) panelView.visibility = View.VISIBLE
-                    samplingPeekInProgress = false
-                }
-            }, 180L)
-        } else {
-            try {
-                onSample()
-            } finally {
-                samplingPeekInProgress = false
-            }
-        }
-    }
-
-    internal fun learnBurstColorForSlot(slot: Int, density: Float) {
-        if (slot !in 1..4) return
-        sampleWithHiddenPanel {
-            val (qx, qy) = ButtonCoordsStore.get(this, BotButton.BURST_Q)
-            val m = ScreenCaptureService.instance?.captureBurstSample(qx, qy)
-            if (m == null) {
-                logAndRefresh("Học Q NV$slot: Chưa có khung hình")
-                Toast.makeText(this, "Chưa có khung hình — thử lại sau 1 giây", Toast.LENGTH_SHORT).show()
-                return@sampleWithHiddenPanel
-            }
-            if (!PixelColorSampler.isPlausibleChargedSample(m)) {
-                logAndRefresh("Học Q NV$slot: Nút Q quá tối/xám (chưa đầy)")
-                Toast.makeText(
-                    this,
-                    "Màu tại nút Q quá tối/xám — hãy đứng sân NV$slot khi Q sáng đầy rồi học lại",
-                    Toast.LENGTH_LONG
-                ).show()
-                return@sampleWithHiddenPanel
-            }
-            val learned = PixelColorSampler.learnBurstSample(m)
-            learnedQSamples[slot - 1] = learned
-            BurstSampleStore.save(this, slot, learned)
-            val msg = "Đã học màu Q NV$slot (${learned.shortLabel()})"
-            logAndRefresh(msg)
-            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-            if (selectedSection == MacroSection.RESIN_FARM && ::rightContentContainer.isInitialized) {
-                rebuildRightContent(density)
-            }
-        }
-    }
-
-    internal fun clearLearnedBurstSamples(density: Float) {
-        learnedQSamples = arrayOfNulls(4)
-        BurstSampleStore.clearAll(this)
-        domainFarmConfig = domainFarmConfig.withDefaultBypassWhenUnlearned(hasAnyLearnedQSample = false).sanitized()
-        DomainFarmStore.save(this, domainFarmConfig)
-        logAndRefresh("Đã xóa mẫu Q — tự bật Bỏ qua soi màu Q (bấm theo nhịp)")
-        Toast.makeText(this, "Đã xóa mẫu Q & bật lại Bỏ qua soi màu Q", Toast.LENGTH_SHORT).show()
-        if (selectedSection == MacroSection.RESIN_FARM && ::rightContentContainer.isInitialized) {
-            rebuildRightContent(density)
-        }
-    }
-
-    private fun testBurstColor() {
-        sampleWithHiddenPanel {
-            val (qx, qy) = ButtonCoordsStore.get(this, BotButton.BURST_Q)
-            val learnedSlot1 = learnedQSamples.getOrNull(0)
-            val res = ScreenCaptureService.instance?.inspectBurst(qx, qy, learnedSlot1)
-            if (res == null) {
-                logAndRefresh("Thử Q: Chưa có khung hình")
-                Toast.makeText(this, "Chưa bật Soi Q hoặc chưa có khung hình", Toast.LENGTH_SHORT).show()
-                return@sampleWithHiddenPanel
-            }
-            val statusLabel = if (res.ready) "ĐẦY" else "CHƯA"
-            val logMsg = "Thử Q: $statusLabel (${res.reason}) S=${"%.2f".format(res.avgRingSat)} V=${"%.2f".format(res.avgRingVal)}"
-            logAndRefresh(logMsg)
-            Toast.makeText(this, logMsg, Toast.LENGTH_LONG).show()
-        }
-    }
+    // Soi Q theo màu pixel đã được gỡ bỏ hoàn toàn; combo luôn bấm thẳng Q theo chuỗi đã định.
 
     private fun runOverlayPreflightCheck() {
         val hasOverlay = Settings.canDrawOverlays(this)
@@ -4542,7 +4413,7 @@ class FloatingOverlayService : Service() {
             val accOk = BotAccessibilityService.instance != null
             val capOk = ScreenCaptureService.instance?.hasActiveProjection() == true
             val accLabel = if (accOk) "Trợ năng Bật" else "Trợ năng Tắt"
-            val capLabel = if (capOk) "Soi Q / Mắt Bật" else "Soi Q Tắt / Mắt Tắt"
+            val capLabel = if (capOk) "Đôi mắt Bật" else "Đôi mắt Tắt"
             panelServiceBadge.text = "$accLabel • $capLabel"
             panelServiceBadge.setTextColor(if (accOk) UiTheme.SUCCESS_TEXT else UiTheme.DANGER_TEXT)
         }

@@ -391,7 +391,7 @@ class ScreenCaptureService : Service() {
         )
         val stopAction = Notification.Action.Builder(
             Icon.createWithResource(this, applicationInfo.icon),
-            "Tắt soi Q",
+            "Tắt Đôi mắt",
             stopPending
         ).build()
 
@@ -399,12 +399,12 @@ class ScreenCaptureService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "GenshinBot Soi Màu",
+                "GenshinBot Đôi Mắt",
                 NotificationManager.IMPORTANCE_LOW
             )
             mgr.createNotificationChannel(channel)
             return Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("GenshinBot đang soi trạng thái nút Q")
+                .setContentTitle("GenshinBot Đôi mắt đang hoạt động")
                 .setSmallIcon(applicationInfo.icon)
                 .addAction(stopAction)
                 .setOngoing(true)
@@ -412,7 +412,7 @@ class ScreenCaptureService : Service() {
         }
         @Suppress("DEPRECATION")
         return Notification.Builder(this)
-            .setContentTitle("GenshinBot đang soi trạng thái nút Q")
+            .setContentTitle("GenshinBot Đôi mắt đang hoạt động")
             .setSmallIcon(applicationInfo.icon)
             .addAction(stopAction)
             .build()

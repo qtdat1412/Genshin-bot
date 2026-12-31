@@ -118,9 +118,8 @@ object RotationCompiler {
                         name = "$tag Q",
                         button = BotButton.BURST_Q,
                         delayMs = p,
-                        type = ResinActionType.CHECK_BURST_Q,
+                        type = ResinActionType.TAP,
                         burstWaitMs = p,
-                        fallbackWaitMs = BURST_FALLBACK_MS,
                         slot = active,
                         isQuickBurst = false
                     )
@@ -129,9 +128,8 @@ object RotationCompiler {
                         name = "$tag Q nhanh",
                         button = BotButton.BURST_Q,
                         delayMs = p,
-                        type = ResinActionType.CHECK_BURST_Q,
+                        type = ResinActionType.TAP,
                         burstWaitMs = p,
-                        fallbackWaitMs = BURST_FALLBACK_MS,
                         slot = active,
                         isQuickBurst = true
                     )

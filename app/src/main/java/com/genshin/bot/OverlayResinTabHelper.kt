@@ -5,6 +5,7 @@ import android.graphics.Typeface
 import android.text.TextUtils
 import android.view.Gravity
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 
@@ -467,7 +468,6 @@ internal class OverlayResinTabHelper(
         container.addView(rotActionRow)
 
         container.addView(buildTeamSlotAndQModeCard(density))
-        container.addView(buildLiveQCalibrationCard(density))
         container.addView(buildDomainMoveAndClaimCard(density))
 
         val swLeyLine = host.createStyledSwitch("Tự đóng bảng Địa Mạch").apply {
@@ -703,20 +703,63 @@ internal class OverlayResinTabHelper(
             }
         }
 
-        card.addView(host.createStyledSwitch("Bỏ qua soi màu Q (bấm theo nhịp)").apply {
-            textSize = 11f
-            isChecked = host.domainFarmConfig.bypassBurstColorCheck
-            setOnCheckedChangeListener { _, isChecked ->
-                host.domainFarmConfig = host.domainFarmConfig.copy(bypassBurstColorCheck = isChecked).sanitized()
-                DomainFarmStore.save(host, host.domainFarmConfig)
-                host.logAndRefresh(
-                    if (isChecked) "Bật Bỏ qua soi màu Q (bấm theo nhịp chuẩn)"
-                    else "Tắt Bỏ qua soi màu Q (dùng Soi Q / mẫu đã học)"
-                )
-            }
+        // Thanh trượt gọn: Độ trễ đổi nhân vật (+ms), mặc định 0ms, dải -100ms..+400ms
+        val currentOffset = host.domainFarmConfig.switchDelayOffsetMs
+        val offsetHeader = LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = UiTheme.dp(4, density) }
+        }
+        offsetHeader.addView(TextView(host).apply {
+            text = "Độ trễ đổi nhân vật (+ms)"
+            textSize = 10.5f
+            setTextColor(UiTheme.TEXT_SECONDARY)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
+        val offsetValueText = TextView(host).apply {
+            text = formatSignedMs(currentOffset)
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(UiTheme.ACCENT)
+        }
+        offsetHeader.addView(offsetValueText)
+        card.addView(offsetHeader)
+
+        val seekBar = SeekBar(host).apply {
+            max = ((MobilePartySlotMapper.MAX_SWAP_OFFSET_MS - MobilePartySlotMapper.MIN_SWAP_OFFSET_MS) / 10L).toInt()
+            progress = ((currentOffset - MobilePartySlotMapper.MIN_SWAP_OFFSET_MS) / 10L).toInt().coerceIn(0, max)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val valueMs = MobilePartySlotMapper.MIN_SWAP_OFFSET_MS + progress * 10L
+                    offsetValueText.text = formatSignedMs(valueMs)
+                    if (fromUser) {
+                        host.domainFarmConfig = host.domainFarmConfig
+                            .copy(switchDelayOffsetMs = valueMs)
+                            .sanitized()
+                        DomainFarmStore.save(host, host.domainFarmConfig)
+                    }
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    host.logAndRefresh("Độ trễ đổi nhân vật: ${formatSignedMs(host.domainFarmConfig.switchDelayOffsetMs)}")
+                }
+            })
+        }
+        card.addView(seekBar)
 
         return card
+    }
+
+    private fun formatSignedMs(ms: Long): String = when {
+        ms > 0L -> "+${ms}ms"
+        else -> "${ms}ms"
     }
 
     private fun buildDomainMoveAndClaimCard(density: Float): LinearLayout {
@@ -806,99 +849,6 @@ internal class OverlayResinTabHelper(
             host.testWalkToKeyOnce()
         })
         card.addView(testRow)
-
-        return card
-    }
-
-    private fun buildLiveQCalibrationCard(density: Float): LinearLayout {
-        val card = LinearLayout(host).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(UiTheme.dp(8, density), UiTheme.dp(6, density), UiTheme.dp(8, density), UiTheme.dp(6, density))
-            background = UiTheme.rounded(UiTheme.BG_SURFACE, UiTheme.BORDER, 8f, density)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = UiTheme.dp(6, density) }
-        }
-
-        val headerRow = LinearLayout(host).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = UiTheme.dp(4, density) }
-        }
-        val learnedSlots = (1..4).filter { host.learnedQSamples[it - 1] != null }
-        headerRow.addView(TextView(host).apply {
-            text = if (learnedSlots.isEmpty()) {
-                "Học mẫu màu Q (đứng sân khi Q đầy → chạm)"
-            } else {
-                "Mẫu Q đã học: ${learnedSlots.joinToString(",") { "NV$it" }} (còn lại: 7 hệ)"
-            }
-            textSize = 10.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(UiTheme.TEXT_SECONDARY)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        if (learnedSlots.isNotEmpty()) {
-            headerRow.addView(TextView(host).apply {
-                text = "Xóa mẫu"
-                textSize = 9.5f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(UiTheme.DANGER_TEXT)
-                setPadding(UiTheme.dp(6, density), UiTheme.dp(2, density), UiTheme.dp(6, density), UiTheme.dp(2, density))
-                background = UiTheme.interactiveButtonBg(UiTheme.DANGER_BG, UiTheme.DANGER_PRESSED, UiTheme.DANGER_BORDER, 5f, density)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { marginStart = UiTheme.dp(4, density) }
-                setOnClickListener { host.clearLearnedBurstSamples(density) }
-            })
-        }
-        card.addView(headerRow)
-
-        val slotRow = LinearLayout(host).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        }
-        for (slot in 1..4) {
-            val sample = host.learnedQSamples[slot - 1]
-            val borderColor = if (sample != null) {
-                Color.rgb(sample.red.coerceIn(40, 255), sample.green.coerceIn(40, 255), sample.blue.coerceIn(40, 255))
-            } else {
-                UiTheme.BORDER
-            }
-            val btn = TextView(host).apply {
-                text = if (sample != null) "NV$slot [OK]" else "Học NV$slot"
-                textSize = 10f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(if (sample != null) UiTheme.ACCENT else UiTheme.TEXT_PRIMARY)
-                gravity = Gravity.CENTER
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                minHeight = UiTheme.dp(30, density)
-                setPadding(UiTheme.dp(2, density), UiTheme.dp(4, density), UiTheme.dp(2, density), UiTheme.dp(4, density))
-                background = UiTheme.interactiveButtonBg(
-                    if (sample != null) UiTheme.ACCENT_SUBTLE else UiTheme.BG_ELEVATED,
-                    UiTheme.BORDER,
-                    borderColor,
-                    6f,
-                    density
-                )
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (slot < 4) marginEnd = UiTheme.dp(4, density)
-                }
-                setOnClickListener { host.learnBurstColorForSlot(slot, density) }
-            }
-            slotRow.addView(btn)
-        }
-        card.addView(slotRow)
 
         return card
     }

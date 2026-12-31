@@ -208,10 +208,25 @@ class ComboExecutionEngine(
     var lastClearedBannerText: String? = null
         private set
 
+    @Volatile
+    var lastSwitchAtMs: Long = 0L
+        private set
+
     fun resetDomainCleared() {
         domainCleared = false
         lastClearedBannerText = null
     }
+
+    fun resetSwapClock() {
+        lastSwitchAtMs = 0L
+    }
+
+    fun recordSwitchDispatched(nowMs: Long) {
+        lastSwitchAtMs = nowMs
+    }
+
+    fun computeRequiredPreSwitchWaitMs(nowMs: Long): Long =
+        MobilePartySlotMapper.computeRemainingSwapCooldownMs(lastSwitchAtMs, nowMs)
 
     fun markDomainCleared(detectedText: String) {
         lastClearedBannerText = detectedText
@@ -242,6 +257,7 @@ class ComboExecutionEngine(
         activeSlot = safeStartSlot
         pausedByAccessibilityLoss = false
         resetDomainCleared()
+        resetSwapClock()
         frameDropGuard.reset()
         runToken++
         session.start(nowMs, "Bí cảnh (${plan.displayName})")
@@ -310,7 +326,7 @@ class ComboExecutionEngine(
     }
 
     /** Tính ngưỡng delay tối thiểu an toàn cho bước hiện tại để Humanized jitter không cắt phạm animation lock. */
-    fun minSafeStepDelayMs(stepIndex: Int = currentStepIndex): Long {
+    fun minSafeStepDelayMs(stepIndex: Int = currentStepIndex, switchDelayOffsetMs: Long = 0L): Long {
         val step = steps.getOrNull(stepIndex) ?: return FrameDropGuard.MIN_STEP_DELAY_MS
         val nextStep = steps.getOrNull(stepIndex + 1)
         val nextIsSwitch = nextStep?.let { MobilePartySlotMapper.isSwitchButton(it.button) } == true
@@ -319,9 +335,9 @@ class ComboExecutionEngine(
         } == true
         return when {
             MobilePartySlotMapper.isSwitchButton(step.button) ->
-                step.delayMs.coerceAtLeast(ResinDomainConfig.MIN_POST_SWITCH_DELAY_MS)
+                MobilePartySlotMapper.computeEffectiveSwapSettleMs(step.delayMs, switchDelayOffsetMs)
             step.button == BotButton.BURST_Q || step.type == ResinActionType.CHECK_BURST_Q ->
-                maxOf(ResinDomainConfig.minBurstLockMs(step, nextIsSwitch), step.burstWaitMs)
+                maxOf(ResinDomainConfig.minBurstLockMs(step, nextIsSwitch), step.delayMs)
             step.button == BotButton.SKILL_E && nextIsBurst ->
                 step.delayMs.coerceAtLeast(FrameDropGuard.MIN_STEP_DELAY_MS)
             else -> FrameDropGuard.MIN_STEP_DELAY_MS
@@ -369,30 +385,17 @@ class ComboExecutionEngine(
     }
 
     /**
-     * Đánh giá `Soi Q` tại đúng thời điểm bước [step] thực thi (chỉ gọi SAU KHI đã chờ xong toàn bộ delay thoát hoạt ảnh
-     * của bước `E` liền trước). Nếu `Soi Q` quyết định bỏ qua (`ready == false`), trả về log `[Soi Q] Bỏ qua Q ở Slot X`.
+     * Đã xóa hoàn toàn logic Soi Q theo màu pixel: luôn bấm thẳng Q theo đúng chuỗi combo đã định,
+     * tuyệt đối không gọi `MediaProjection` soi năng lượng trong trận.
      */
     fun evaluateBurstStep(
         step: ResinAction,
-        bypassBurstColorCheck: Boolean,
-        inspectBurstReady: (slot: Int) -> Boolean?,
-        detailReason: String? = null
+        @Suppress("UNUSED_PARAMETER") bypassBurstColorCheck: Boolean = true,
+        @Suppress("UNUSED_PARAMETER") inspectBurstReady: (slot: Int) -> Boolean? = { true },
+        @Suppress("UNUSED_PARAMETER") detailReason: String? = null
     ): BurstCheckDecision {
-        val slotNum = (if (step.slot in 1..4) step.slot else activeSlot).coerceIn(1, 4)
-        val burstWait = step.burstWaitMs.coerceAtLeast(200L)
-        if (bypassBurstColorCheck) {
-            return BurstCheckDecision.FireBurst(burstWait)
-        }
-        val ready = inspectBurstReady(slotNum)
-        return if (ready == null || ready) {
-            BurstCheckDecision.FireBurst(burstWait)
-        } else {
-            BurstCheckDecision.SkipToFallback(
-                fallbackButton = step.fallbackButton,
-                waitMs = step.fallbackWaitMs.coerceAtLeast(120L),
-                skipLog = formatBurstSkipLog(slotNum, step.name, detailReason)
-            )
-        }
+        val burstWait = maxOf(step.delayMs, step.burstWaitMs).coerceAtLeast(200L)
+        return BurstCheckDecision.FireBurst(burstWait)
     }
 
     fun onStepFinished(
@@ -582,13 +585,14 @@ class ComboExecutionEngine(
             charName: String,
             upcomingActions: List<ResinAction>
         ): String {
-            val uiTag = MobilePartySlotMapper.uiLabel(uiButton) ?: uiButton.shortLabel
             val chain = summarizeActionTokens(upcomingActions)
-            return if (chain.isEmpty()) {
-                "[Slot $fromSlot->$toSlot | $uiTag] $charName"
-            } else {
-                "[Slot $fromSlot->$toSlot | $uiTag] $charName: $chain"
-            }
+            return MobilePartySlotMapper.formatDetailedSwitchLog(
+                fromSlot = fromSlot,
+                toSlot = toSlot,
+                uiButton = uiButton,
+                actorName = charName,
+                upcomingTokens = chain
+            )
         }
     }
 }
@@ -1054,35 +1058,84 @@ class VisionDomainCoordinator(
 
         val comboJob: Job = launch {
             var rotations = 0
+            var lastSwitchClockMs = 0L
+
+            suspend fun dispatchGuardedSwitch(
+                toSlot: Int,
+                baseSettleMs: Long,
+                actorName: String,
+                upcomingTokens: String,
+                fallbackLabel: String
+            ): Boolean {
+                val fromSlot = comboEngine.activeSlot
+                val mappedBtn = MobilePartySlotMapper.slotButtonFor(fromSlot, toSlot) ?: return false
+                // Đảm bảo khoảng cách giữa 2 lần đổi nhân vật đạt chuẩn Mobile swap cooldown >= 1000ms.
+                val cdWait = MobilePartySlotMapper.computeRemainingSwapCooldownMs(lastSwitchClockMs, nowMsProvider())
+                if (cdWait > 0L) {
+                    delayFn(cdWait)
+                }
+                if (!isActive || abortOutcomeRef.get() != null) return false
+                val logLine = if (upcomingTokens.isNotBlank() || actorName.isNotBlank()) {
+                    MobilePartySlotMapper.formatDetailedSwitchLog(
+                        fromSlot = fromSlot,
+                        toSlot = toSlot,
+                        uiButton = mappedBtn,
+                        actorName = actorName.ifBlank { fallbackLabel },
+                        upcomingTokens = upcomingTokens
+                    )
+                } else {
+                    val uiTag = MobilePartySlotMapper.uiLabel(mappedBtn) ?: mappedBtn.shortLabel
+                    val reserveNum = MobilePartySlotMapper.reserveSlotNumber(mappedBtn)
+                    "[Slot $fromSlot -> $toSlot | Dự bị #$reserveNum ($uiTag)] $fallbackLabel"
+                }
+                actions.onLog(logLine)
+                withContext(NonCancellable) {
+                    actions.tapButton(mappedBtn)
+                    comboEngine.syncActiveSlotAfterSwitch(mappedBtn)
+                    lastSwitchClockMs = nowMsProvider()
+                    comboEngine.recordSwitchDispatched(lastSwitchClockMs)
+                }
+                val settleMs = MobilePartySlotMapper.computeEffectiveSwapSettleMs(baseSettleMs, cfg.switchDelayOffsetMs)
+                delayFn(settleMs)
+                return true
+            }
+
             while (isActive && !comboEngine.combatCompleteDetected && abortOutcomeRef.get() == null && rotations < MAX_VISION_COMBAT_ROTATIONS) {
                 if (comboEngine.activeSlot != startSlot) {
-                    val syncBtn = MobilePartySlotMapper.slotButtonFor(comboEngine.activeSlot, startSlot)
-                    if (syncBtn != null) {
-                        val fromSlot = comboEngine.activeSlot
-                        val uiTag = MobilePartySlotMapper.uiLabel(syncBtn) ?: syncBtn.shortLabel
-                        actions.onLog("[Slot $fromSlot -> $startSlot, tap $uiTag] Đồng bộ đầu vòng")
-                        withContext(NonCancellable) {
-                            actions.tapButton(syncBtn)
-                            comboEngine.syncActiveSlotAfterSwitch(syncBtn)
-                        }
-                        delayFn(ResinDomainConfig.MAVUIKA_SWITCH_DELAY_MS)
-                        if (!isActive || comboEngine.combatCompleteDetected || abortOutcomeRef.get() != null) break
-                    }
+                    dispatchGuardedSwitch(
+                        toSlot = startSlot,
+                        baseSettleMs = MobilePartySlotMapper.DEFAULT_SWAP_SETTLE_MS,
+                        actorName = "",
+                        upcomingTokens = "",
+                        fallbackLabel = "Đồng bộ đầu vòng"
+                    )
+                    if (!isActive || comboEngine.combatCompleteDetected || abortOutcomeRef.get() != null) break
                 }
                 comboEngine.session.recordLoop()
-                for (raw in lockedSteps) {
-                    if (!isActive || comboEngine.combatCompleteDetected || abortOutcomeRef.get() != null) break
+                var activeAtomicGroup: String? = null
+                for (stepIdx in lockedSteps.indices) {
+                    val raw = lockedSteps[stepIdx]
+                    val stayingInAtomicGroup = activeAtomicGroup != null && raw.atomicGroupId == activeAtomicGroup
+                    if (!isActive || abortOutcomeRef.get() != null) break
+                    // Chỉ ngắt ở ranh giới an toàn sau khi hoàn tất trọn vẹn nhóm nguyên tử (VD cụm Aino E->Q / chuỗi Flins).
+                    if (comboEngine.combatCompleteDetected && !stayingInAtomicGroup) break
+                    activeAtomicGroup = raw.atomicGroupId
+
                     if (MobilePartySlotMapper.isSwitchButton(raw.button) && raw.slot in 1..4) {
-                        val fromSlot = comboEngine.activeSlot
-                        val toSlot = raw.slot
-                        val mappedBtn = MobilePartySlotMapper.slotButtonFor(fromSlot, toSlot) ?: continue
-                        val uiTag = MobilePartySlotMapper.uiLabel(mappedBtn) ?: mappedBtn.shortLabel
-                        actions.onLog("[Slot $fromSlot -> $toSlot, tap $uiTag] ${raw.name}")
-                        withContext(NonCancellable) {
-                            actions.tapButton(mappedBtn)
-                            comboEngine.syncActiveSlotAfterSwitch(mappedBtn)
+                        val upcoming = ArrayList<ResinAction>(8)
+                        var lookIdx = stepIdx + 1
+                        while (lookIdx < lockedSteps.size && !MobilePartySlotMapper.isSwitchButton(lockedSteps[lookIdx].button)) {
+                            upcoming += lockedSteps[lookIdx]
+                            lookIdx++
                         }
-                        delayFn(raw.delayMs.coerceAtLeast(80L))
+                        val chain = ComboExecutionEngine.summarizeActionTokens(upcoming)
+                        dispatchGuardedSwitch(
+                            toSlot = raw.slot,
+                            baseSettleMs = raw.delayMs,
+                            actorName = raw.actorName,
+                            upcomingTokens = chain,
+                            fallbackLabel = raw.name
+                        )
                         continue
                     }
 
@@ -1092,7 +1145,7 @@ class VisionDomainCoordinator(
                         raw.copy(slot = comboEngine.activeSlot)
                     }
                     // Thực thi trọn vẹn bước kỹ năng hiện tại; không ngắt giữa đòn đang giữ khi cờ vừa bật.
-                    executeSingleComboAction(actionToRun, cfg) {
+                    executeSingleComboAction(actionToRun) {
                         isActive && abortOutcomeRef.get() == null
                     }
                 }
@@ -1182,7 +1235,6 @@ class VisionDomainCoordinator(
 
     private suspend fun executeSingleComboAction(
         step: ResinAction,
-        cfg: DomainFarmConfig,
         shouldContinue: () -> Boolean
     ) {
         if (!shouldContinue()) return
@@ -1204,26 +1256,16 @@ class VisionDomainCoordinator(
                 actions.holdButton(step.button, holdMs, chunkMs, shouldContinue)
                 if (shouldContinue()) delayFn(step.delayMs.coerceAtLeast(80L))
             }
-            ResinActionType.CHECK_BURST_Q -> {
-                when (val decision = comboEngine.evaluateBurstStep(
-                    step = step,
-                    bypassBurstColorCheck = cfg.bypassBurstColorCheck,
-                    inspectBurstReady = actions::inspectBurstReady
-                )) {
-                    is BurstCheckDecision.FireBurst -> {
-                        actions.tapButton(step.button)
-                        if (shouldContinue()) delayFn(decision.waitMs)
-                    }
-                    is BurstCheckDecision.SkipToFallback -> {
-                        actions.onLog(decision.skipLog)
-                        actions.tapButton(decision.fallbackButton)
-                        if (shouldContinue()) delayFn(decision.waitMs)
-                    }
-                }
-            }
+            ResinActionType.CHECK_BURST_Q,
             ResinActionType.TAP -> {
+                // Luôn bấm thẳng Q/E/NA theo đúng chuỗi combo đã định, tuyệt đối không gọi Soi Q.
                 actions.tapButton(step.button)
-                if (shouldContinue()) delayFn(step.delayMs.coerceAtLeast(80L))
+                val waitMs = if (step.button == BotButton.BURST_Q) {
+                    maxOf(step.delayMs, step.burstWaitMs).coerceAtLeast(200L)
+                } else {
+                    step.delayMs.coerceAtLeast(80L)
+                }
+                if (shouldContinue()) delayFn(waitMs)
             }
         }
     }

@@ -196,8 +196,8 @@ class MavuikaVisionPinchRegressionTest {
         assertTrue(cleared != null && cleared.contains("DOMAIN_COMPLETE"))
         assertTrue(engine.combatCompleteDetected)
         assertEquals("Khi bị ngắt lúc Bennett đứng sân, activeSlot phải giữ đúng 3 (không reset mù về 1)", 3, engine.activeSlot)
-        assertTrue(logs.any { it.contains("[Slot 1 -> 2, tap UI_1]") })
-        assertTrue(logs.any { it.contains("[Slot 2 -> 3, tap UI_2]") })
+        assertTrue(logs.any { it.contains("Slot 1 -> 2") && it.contains("UI_1") })
+        assertTrue(logs.any { it.contains("Slot 2 -> 3") && it.contains("UI_2") })
         assertTrue(logs.any { it.contains("combatCompleteDetected=true") })
 
         // Bước chuẩn bị mở ván mới: từ Slot 3 (Bennett) về Slot 1 (Mavuika) phải bấm UI_1 (BotButton.SLOT_1)
@@ -210,8 +210,8 @@ class MavuikaVisionPinchRegressionTest {
     }
 
     @Test
-    fun flinsCombo_ainoAndSucroseExitDelays_andSoiQRunsStrictlyAfterSkillEAnimationExit() = runBlocking {
-        // 1. Preset Flins: Aino E -> Q >= 750ms (780ms, Q lock 950ms); Sucrose E -> Q >= 550ms (550ms, Q lock 950ms)
+    fun flinsCombo_ainoAndSucroseExitDelays_andDirectBurstTapWithoutSoiQ() = runBlocking {
+        // 1. Preset Flins: Aino E -> Q = 780ms, Aino Q = 450ms; Sucrose E -> Q = 550ms, Sucrose Q = 950ms; không còn Soi Q
         val flinsSteps = DomainMacroSteps.buildFlinsCombo()
         assertEquals(flinsSteps, ResinDomainConfig.getCombo(ResinTeam.FLINS))
 
@@ -222,70 +222,39 @@ class MavuikaVisionPinchRegressionTest {
 
         assertEquals(ainoEIndex + 1, ainoQIndex)
         assertEquals(sucroseEIndex + 1, sucroseQIndex)
-        assertTrue("Aino E -> Q phải >= 750ms", flinsSteps[ainoEIndex].delayMs >= 750L)
         assertEquals(780L, flinsSteps[ainoEIndex].delayMs)
-        assertEquals(950L, flinsSteps[ainoQIndex].burstWaitMs)
-        assertTrue("Sucrose E -> Q phải >= 550ms", flinsSteps[sucroseEIndex].delayMs >= 550L)
+        assertEquals(450L, flinsSteps[ainoQIndex].delayMs)
+        assertEquals(ResinActionType.TAP, flinsSteps[ainoQIndex].type)
         assertEquals(550L, flinsSteps[sucroseEIndex].delayMs)
         assertEquals(950L, flinsSteps[sucroseQIndex].burstWaitMs)
+        assertEquals(ResinActionType.TAP, flinsSteps[sucroseQIndex].type)
 
-        // ComboExecutionEngine.minSafeStepDelayMs khóa cứng delay E -> Q chống jitter âm cắt ngắn
         val checkEngine = ComboExecutionEngine(BotSessionController())
         checkEngine.startCombo(ResinTeam.FLINS, nowMs = 0L)
         assertTrue(checkEngine.minSafeStepDelayMs(ainoEIndex) >= 780L)
         assertTrue(checkEngine.minSafeStepDelayMs(sucroseEIndex) >= 550L)
 
-        // 2. Xác minh thứ tự Soi Q: chỉ lấy mẫu màu nút Q SAU KHI đã chờ xong hoàn toàn delay thoát hoạt ảnh của E,
-        // và khi Soi Q bỏ qua (ready = false ở Slot 4 Aino) thì ghi rõ "[Soi Q] Bỏ qua Q ở Slot 4" vào Mini-log.
+        // 2. Xác minh bấm thẳng Aino Q & Sucrose Q theo đúng nhịp sau E mà KHÔNG gọi inspectBurstReady (Soi Q đã xóa).
         val engine = ComboExecutionEngine(BotSessionController())
-        val testAinoDelayMs = 120L
-        val testSucroseDelayMs = 90L
         val plan = ResinPlan(
-            key = "flins_soiq_order",
-            displayName = "Flins Soi Q",
+            key = "flins_direct_q",
+            displayName = "Flins Direct Q",
             startActiveSlot = 1,
             steps = listOf(
-                ResinAction("Sang Aino", BotButton.SLOT_3, 80L, slot = 4, actorName = "Aino"),
-                ResinAction("Aino E", BotButton.SKILL_E, testAinoDelayMs, slot = 4, actorName = "Aino", shortToken = "E"),
-                ResinAction(
-                    name = "Aino Q",
-                    button = BotButton.BURST_Q,
-                    delayMs = 200L,
-                    type = ResinActionType.CHECK_BURST_Q,
-                    burstWaitMs = 200L,
-                    fallbackButton = BotButton.ATTACK,
-                    fallbackWaitMs = 120L,
-                    slot = 4,
-                    actorName = "Aino",
-                    shortToken = "Q",
-                    isFourStarBurst = true
-                ),
-                ResinAction("Sang Sucrose", BotButton.SLOT_3, 80L, slot = 3, actorName = "Sucrose"),
-                ResinAction("Sucrose E", BotButton.SKILL_E, testSucroseDelayMs, slot = 3, actorName = "Sucrose", shortToken = "E"),
-                ResinAction(
-                    name = "Sucrose Q",
-                    button = BotButton.BURST_Q,
-                    delayMs = 200L,
-                    type = ResinActionType.CHECK_BURST_Q,
-                    burstWaitMs = 200L,
-                    fallbackButton = BotButton.ATTACK,
-                    fallbackWaitMs = 120L,
-                    slot = 3,
-                    actorName = "Sucrose",
-                    shortToken = "Q",
-                    isFourStarBurst = true
-                )
+                ResinAction("Sang Aino", BotButton.SLOT_3, 290L, slot = 4, actorName = "Aino", atomicGroupId = ResinDomainConfig.ATOMIC_GROUP_AINO_EQ),
+                ResinAction("Aino E", BotButton.SKILL_E, 780L, slot = 4, actorName = "Aino", shortToken = "E", atomicGroupId = ResinDomainConfig.ATOMIC_GROUP_AINO_EQ),
+                ResinAction("Aino Q", BotButton.BURST_Q, 450L, type = ResinActionType.TAP, burstWaitMs = 450L, slot = 4, actorName = "Aino", shortToken = "Q", isFourStarBurst = true, atomicGroupId = ResinDomainConfig.ATOMIC_GROUP_AINO_EQ),
+                ResinAction("Sang Sucrose", BotButton.SLOT_3, 290L, slot = 3, actorName = "Sucrose"),
+                ResinAction("Sucrose E", BotButton.SKILL_E, 550L, slot = 3, actorName = "Sucrose", shortToken = "E"),
+                ResinAction("Sucrose Q", BotButton.BURST_Q, 950L, type = ResinActionType.TAP, burstWaitMs = 950L, slot = 3, actorName = "Sucrose", shortToken = "Q", isFourStarBurst = true)
             )
         )
         engine.startPlan(plan, nowMs = 0L, presetTeam = ResinTeam.FLINS)
 
         val events = Collections.synchronizedList(mutableListOf<String>())
-        val logs = Collections.synchronizedList(mutableListOf<String>())
-        var ainoETapDoneAtNs = 0L
-        var ainoInspectAtNs = 0L
-        var sucroseETapDoneAtNs = 0L
-        var sucroseInspectAtNs = 0L
         val finishedSucroseQ = AtomicBoolean(false)
+        var fakeNowMs = 1_000L
+        var soiQInvocations = 0
 
         val fakeVision = object : VisionPerceptionGateway {
             override fun isMediaProjectionReady(): Boolean = true
@@ -312,11 +281,7 @@ class MavuikaVisionPinchRegressionTest {
             override suspend fun tapButton(button: BotButton) {
                 val curSlot = engine.activeSlot
                 events += "tap:$curSlot:${button.name}"
-                if (button == BotButton.SKILL_E && curSlot == 4) {
-                    ainoETapDoneAtNs = System.nanoTime()
-                } else if (button == BotButton.SKILL_E && curSlot == 3) {
-                    sucroseETapDoneAtNs = System.nanoTime()
-                } else if (button == BotButton.BURST_Q && curSlot == 3) {
+                if (button == BotButton.BURST_Q && curSlot == 3) {
                     finishedSucroseQ.set(true)
                 }
             }
@@ -326,55 +291,26 @@ class MavuikaVisionPinchRegressionTest {
             override suspend fun pushJoystickUntil(maxHoldMs: Long, shouldContinue: () -> Boolean) = Unit
             override suspend fun swipeCameraHorizontalPx(swipePx: Int) = Unit
             override fun inspectBurstReady(slot: Int): Boolean {
-                events += "inspect:$slot"
-                if (slot == 4) {
-                    ainoInspectAtNs = System.nanoTime()
-                    return false // Giả lập Aino chưa đủ Nộ -> Soi Q bỏ qua Q
-                }
-                if (slot == 3) {
-                    sucroseInspectAtNs = System.nanoTime()
-                    return true // Sucrose đủ Nộ -> bấm Q
-                }
-                return true
+                soiQInvocations++
+                return false
             }
-            override fun onLog(message: String) {
-                logs += message
-            }
+            override fun onLog(message: String) = Unit
             override fun onRunClaimed(completedRuns: Int) = Unit
         }
 
-        val cfg = DomainFarmConfig.DEFAULT.copy(bypassBurstColorCheck = false)
         val coordinator = VisionDomainCoordinator(
             engine,
             fakeVision,
             fakeActions,
             pollIntervalMs = 15L,
+            delayFn = { ms -> fakeNowMs += ms; delay(1L) },
             combatPollIntervalMs = 15L
         )
-        coordinator.runCombatWithParallelWatcher(plan, cfg)
+        coordinator.runCombatWithParallelWatcher(plan, DomainFarmConfig.DEFAULT) { fakeNowMs }
 
-        val ainoWaitBeforeSoiQMs = (ainoInspectAtNs - ainoETapDoneAtNs) / 1_000_000L
-        val sucroseWaitBeforeSoiQMs = (sucroseInspectAtNs - sucroseETapDoneAtNs) / 1_000_000L
-        assertTrue(
-            "Soi Q của Aino phải chạy SAU KHI chờ đủ delay thoát hoạt ảnh E (${ainoWaitBeforeSoiQMs}ms < ${testAinoDelayMs}ms)",
-            ainoWaitBeforeSoiQMs >= testAinoDelayMs - 15L
-        )
-        assertTrue(
-            "Soi Q của Sucrose phải chạy SAU KHI chờ đủ delay thoát hoạt ảnh E (${sucroseWaitBeforeSoiQMs}ms < ${testSucroseDelayMs}ms)",
-            sucroseWaitBeforeSoiQMs >= testSucroseDelayMs - 15L
-        )
-
-        // Thứ tự sự kiện: tap E -> chờ xong delay -> inspect Q -> Aino bị skip sang ATTACK, Sucrose đủ Nộ bấm BURST_Q
-        val ainoTapIdx = events.indexOf("tap:4:SKILL_E")
-        val ainoInspectIdx = events.indexOf("inspect:4")
-        val ainoFallbackIdx = events.indexOf("tap:4:ATTACK")
-        assertTrue(ainoTapIdx in 0 until ainoInspectIdx && ainoInspectIdx < ainoFallbackIdx)
-        assertFalse("Aino bị Soi Q bỏ qua không được bấm BURST_Q", events.contains("tap:4:BURST_Q"))
-        assertTrue("Sucrose đủ Nộ phải bấm BURST_Q sau inspect", events.indexOf("inspect:3") < events.indexOf("tap:3:BURST_Q"))
-        assertTrue(
-            "Mini-log phải ghi rõ '[Soi Q] Bỏ qua Q ở Slot 4': logs=$logs",
-            logs.any { it.contains("[Soi Q] Bỏ qua Q ở Slot 4") }
-        )
+        assertEquals("Soi Q đã xóa sạch, không được gọi inspectBurstReady", 0, soiQInvocations)
+        assertTrue("Aino phải bấm thẳng BURST_Q sau SKILL_E", events.indexOf("tap:4:SKILL_E") < events.indexOf("tap:4:BURST_Q"))
+        assertTrue("Sucrose phải bấm thẳng BURST_Q sau SKILL_E", events.indexOf("tap:3:SKILL_E") < events.indexOf("tap:3:BURST_Q"))
     }
 
     @Test

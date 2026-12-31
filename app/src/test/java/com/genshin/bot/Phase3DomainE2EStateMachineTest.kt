@@ -671,7 +671,8 @@ class Phase3DomainE2EStateMachineTest {
             actions = actions,
             pollIntervalMs = 200L,
             watcherDispatcher = singleThreadDispatcher,
-            delayFn = { ms -> fakeClockMs += ms; yield() }
+            delayFn = { ms -> fakeClockMs += ms; yield() },
+            combatPollIntervalMs = 200L
         )
         val report = coordinator.runFullAuto(plan, domainCfg) { fakeClockMs }
 
@@ -679,9 +680,8 @@ class Phase3DomainE2EStateMachineTest {
         assertEquals(1, report.completedRuns)
         assertEquals(1, stats.completedRuns)
         assertEquals(40, stats.totalEstimatedResin)
-        assertTrue("Soi Q phải kiểm tra các slot có bước Q (1, 2, 4): $inspectedBurstSlots", inspectedBurstSlots.containsAll(listOf(1, 2, 4)))
-        assertTrue("Slot 1 và Slot 4 phải bắn Q: $firedBurstSlots", firedBurstSlots.containsAll(listOf(1, 4)))
-        assertFalse("Slot 2 chưa đầy Q nên Soi Q không được bấm Q", firedBurstSlots.contains(2))
+        assertTrue("Soi Q đã xóa sạch, không được gọi inspectBurstReady: $inspectedBurstSlots", inspectedBurstSlots.isEmpty())
+        assertTrue("Mọi bước Q (Slot 1, 2, 4) phải bấm thẳng Q: $firedBurstSlots", firedBurstSlots.containsAll(listOf(1, 2, 4)))
         assertTrue("Chặng 4 Q + Giữ CA phải giữ nút ATTACK", heldButtons.contains(BotButton.ATTACK))
 
         // Xuất JSON backup -> thay đổi cấu hình hoàn toàn -> khôi phục lại JSON -> xác nhận nguyên vẹn 100%

@@ -71,7 +71,7 @@ class ResinDomainConfigTest {
         val switchButtons = mutableListOf<BotButton>()
         for (step in steps) {
             if (MobilePartySlotMapper.isSwitchButton(step.button)) {
-                assertEquals(360L, step.delayMs)
+                assertEquals(ResinDomainConfig.FLINS_SWITCH_DELAY_MS, step.delayMs)
                 switchButtons.add(step.button)
                 activeChar = MobilePartySlotMapper.nextActiveSlot(activeChar, step.button)
                 visited.add(activeChar)
@@ -87,9 +87,9 @@ class ResinDomainConfigTest {
 
         val names = steps.map { it.name }
         assertEquals("Sang Ineffa", names.first())
-        assertEquals(420L, steps.first { it.name == "Ineffa E" }.delayMs)
+        assertEquals(720L, steps.first { it.name == "Ineffa E" }.delayMs)
         assertEquals(780L, steps.first { it.name == "Aino E" }.delayMs)
-        assertEquals(950L, steps.first { it.name == "Aino Q" }.burstWaitMs)
+        assertEquals(450L, steps.first { it.name == "Aino Q" }.delayMs)
         assertTrue(steps.first { it.name == "Aino Q" }.isFourStarBurst)
         assertEquals(550L, steps.first { it.name == "Sucrose E" }.delayMs)
         assertEquals(950L, steps.first { it.name == "Sucrose Q" }.burstWaitMs)
@@ -112,21 +112,21 @@ class ResinDomainConfigTest {
     }
 
     @Test
-    fun checkBurstQSteps_haveSafeFallbackAndNonCaptureDelays() {
+    fun checkBurstQSteps_haveSafeDirectTapDelaysWithoutSoiQ() {
         for (team in ResinTeam.entries) {
             val burstSteps = ResinDomainConfig.getCombo(team)
-                .filter { it.type == ResinActionType.CHECK_BURST_Q }
-            assertTrue("Team $team should have CHECK_BURST_Q steps", burstSteps.isNotEmpty())
+                .filter { it.button == BotButton.BURST_Q }
+            assertTrue("Team $team should have BURST_Q steps", burstSteps.isNotEmpty())
             for (step in burstSteps) {
-                assertEquals(BotButton.BURST_Q, step.button)
+                assertEquals(ResinActionType.TAP, step.type)
                 val minExpected = when {
+                    step.atomicGroupId == ResinDomainConfig.ATOMIC_GROUP_AINO_EQ -> ResinDomainConfig.FLINS_AINO_Q_WAIT_MS
                     step.isFourStarBurst -> ResinDomainConfig.FOUR_STAR_BURST_LOCK_MS
                     step.isQuickBurst -> ResinDomainConfig.QUICK_BURST_WAIT_MS
                     else -> ResinDomainConfig.FIVE_STAR_BURST_LOCK_MS
                 }
-                assertTrue("Non-capture delay too short for ${step.name}", step.delayMs >= minExpected)
+                assertTrue("Direct Q delay too short for ${step.name}", step.delayMs >= minExpected)
                 assertTrue("Burst wait too short for ${step.name}", step.burstWaitMs >= minExpected)
-                assertTrue("Fallback wait must be positive", step.fallbackWaitMs in 100L..800L)
             }
         }
     }

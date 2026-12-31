@@ -360,6 +360,7 @@ object BotConfigBackup {
             appendLine("    \"comboOnlyInPlace\": ${cleanDomain.comboOnlyInPlace},")
             appendLine("    \"visionModeEnabled\": ${cleanDomain.visionModeEnabled},")
             appendLine("    \"maxVisionRuns\": ${cleanDomain.maxVisionRuns},")
+            appendLine("    \"switchDelayOffsetMs\": ${cleanDomain.switchDelayOffsetMs},")
             appendLine("    \"menuScale\": ${fmt(cleanDomain.menuScale)},")
             appendLine("    \"autoResinCascadeEnabled\": ${cleanDomain.autoResinCascadeEnabled},")
             appendLine("    \"resinCascadePreset\": \"${cleanDomain.resinCascadePreset.code}\"")
@@ -626,7 +627,9 @@ object BotConfigBackup {
                     menuScale = (dfRaw["menuScale"] as? Number)?.toFloat() ?: def.menuScale,
                     autoResinCascadeEnabled = (dfRaw["autoResinCascadeEnabled"] as? Boolean)
                         ?: def.autoResinCascadeEnabled,
-                    resinCascadePreset = ResinCascadePreset.fromCode(dfRaw["resinCascadePreset"] as? String)
+                    resinCascadePreset = ResinCascadePreset.fromCode(dfRaw["resinCascadePreset"] as? String),
+                    switchDelayOffsetMs = (dfRaw["switchDelayOffsetMs"] as? Number)?.toLong()
+                        ?: def.switchDelayOffsetMs
                 ).sanitized()
             }
             else -> {

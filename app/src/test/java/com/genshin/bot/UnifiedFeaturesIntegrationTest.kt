@@ -136,7 +136,7 @@ class UnifiedFeaturesIntegrationTest {
                         }
                         assertTrue(tx in 1f..2398f && ty in 1f..1078f)
 
-                        if (step.type == ResinActionType.CHECK_BURST_Q) {
+                        if (step.button == BotButton.BURST_Q) {
                             val learned = learnedSlots[step.slot - 1]
                             val frameHsv = if (step.slot == 2) {
                                 // Slot 2 matches learned Electro Q

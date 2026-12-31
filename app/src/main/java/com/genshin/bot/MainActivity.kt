@@ -206,7 +206,7 @@ class MainActivity : AppCompatActivity() {
             runCatching {
                 startActivity(Intent(this, ScreenCapturePermissionActivity::class.java))
             }.onFailure {
-                statusMessageText.text = "Không mở được màn hình cấp quyền soi Q."
+                statusMessageText.text = "Không mở được màn hình cấp quyền Đôi mắt."
                 statusMessageText.setTextColor(UiTheme.DANGER_TEXT)
             }
         }
@@ -743,7 +743,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         permCard.addView(createActionButton(
-            label = "3. Quyền soi màu nút Q",
+            label = "3. Quyền Đôi mắt (Ghi màn hình)",
             fillColor = UiTheme.BG_ELEVATED,
             pressedColor = UiTheme.BORDER,
             borderColor = UiTheme.BORDER,
@@ -754,7 +754,7 @@ class MainActivity : AppCompatActivity() {
                 runCatching {
                     startActivity(Intent(this@MainActivity, ScreenCapturePermissionActivity::class.java))
                 }.onFailure {
-                    statusMessageText.text = "Không mở được màn hình cấp quyền soi Q."
+                    statusMessageText.text = "Không mở được màn hình cấp quyền Đôi mắt."
                 }
             }
         })
@@ -1111,7 +1111,7 @@ class MainActivity : AppCompatActivity() {
 
         styleStatusPill(overlayBadge, if (overlayOk) "Menu nổi: Bật" else "Menu nổi: Tắt", overlayOk, density)
         styleStatusPill(accBadge, if (accOk) "Trợ năng: Bật" else "Trợ năng: Tắt", accOk, density)
-        styleStatusPill(captureBadge, if (capOk) "Soi Q: Bật" else "Soi Q: Tắt", capOk, density)
+        styleStatusPill(captureBadge, if (capOk) "Đôi mắt: Bật" else "Đôi mắt: Tắt", capOk, density)
 
         if (::sessionSummaryText.isInitialized) {
             sessionSummaryText.text = LiveSessionStatsHolder.snapshot.formatCompactSummary()

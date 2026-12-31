@@ -30,11 +30,11 @@ class Phase5CustomTeamPresetTest {
         }
         assertEquals(listOf(1, 2, 3, 4, 1), visitedSlots)
 
-        // Every E immediately before CHECK_BURST_Q must respect MIN_POST_SKILL_E_BEFORE_Q_MS
+        // Every E immediately before BURST_Q must respect MIN_POST_SKILL_E_BEFORE_Q_MS
         for (i in 0 until plan.steps.lastIndex) {
             val cur = plan.steps[i]
             val next = plan.steps[i + 1]
-            if (cur.button == BotButton.SKILL_E && next.type == ResinActionType.CHECK_BURST_Q) {
+            if (cur.button == BotButton.SKILL_E && next.button == BotButton.BURST_Q) {
                 assertTrue(
                     "E -> Q exit delay must be >= ${ResinDomainConfig.MIN_POST_SKILL_E_BEFORE_Q_MS}ms",
                     cur.delayMs >= ResinDomainConfig.MIN_POST_SKILL_E_BEFORE_Q_MS
@@ -42,8 +42,9 @@ class Phase5CustomTeamPresetTest {
             }
         }
 
-        // Verify CHECK_BURST_Q steps exist for Soi Q compatibility and final HOLD CA exists
-        assertEquals(4, plan.steps.count { it.type == ResinActionType.CHECK_BURST_Q })
+        // Verify direct TAP BURST_Q steps (no Soi Q) and final HOLD CA exists
+        assertEquals(4, plan.steps.count { it.button == BotButton.BURST_Q && it.type == ResinActionType.TAP })
+        assertEquals(0, plan.steps.count { it.type == ResinActionType.CHECK_BURST_Q })
         val holdStep = plan.steps.last()
         assertEquals(ResinActionType.HOLD, holdStep.type)
         assertEquals(BotButton.ATTACK, holdStep.button)

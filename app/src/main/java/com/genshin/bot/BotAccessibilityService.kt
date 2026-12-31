@@ -158,7 +158,14 @@ class BotAccessibilityService : AccessibilityService() {
         )
 
         val path = Path().apply { moveTo(x, y) }
-        val durationMs = if (cfg.enabled) Random.nextLong(55L, 90L) else 65L
+        val durationMs = if (cfg.enabled) {
+            Random.nextLong(
+                MobilePartySlotMapper.HYPEROS_TAP_MIN_MS,
+                MobilePartySlotMapper.HYPEROS_TAP_MAX_MS + 1L
+            )
+        } else {
+            MobilePartySlotMapper.HYPEROS_TAP_DEFAULT_MS
+        }
         val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
 

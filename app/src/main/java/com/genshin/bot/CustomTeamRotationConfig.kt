@@ -166,8 +166,7 @@ data class CustomTeamRotationConfig(
                         name = "$tag Q",
                         button = BotButton.BURST_Q,
                         delayMs = qWait,
-                        type = ResinActionType.CHECK_BURST_Q,
-                        fallbackButton = BotButton.ATTACK,
+                        type = ResinActionType.TAP,
                         burstWaitMs = qWait,
                         slot = activeSlot,
                         actorName = actor,
@@ -177,38 +176,41 @@ data class CustomTeamRotationConfig(
 
                 CustomStageAction.E_THEN_Q -> {
                     val eExitMs = waitMs.coerceAtLeast(ResinDomainConfig.MIN_POST_SKILL_E_BEFORE_Q_MS)
+                    val groupId = "custom_eq_$idx"
                     out += ResinAction(
                         name = "$tag E",
                         button = BotButton.SKILL_E,
                         delayMs = eExitMs,
                         slot = activeSlot,
                         actorName = actor,
-                        shortToken = "E"
+                        shortToken = "E",
+                        atomicGroupId = groupId
                     )
                     out += ResinAction(
                         name = "$tag Q",
                         button = BotButton.BURST_Q,
                         delayMs = DEFAULT_Q_WAIT_MS,
-                        type = ResinActionType.CHECK_BURST_Q,
-                        fallbackButton = BotButton.ATTACK,
+                        type = ResinActionType.TAP,
                         burstWaitMs = DEFAULT_Q_WAIT_MS,
                         slot = activeSlot,
                         actorName = actor,
-                        shortToken = "Q"
+                        shortToken = "Q",
+                        atomicGroupId = groupId
                     )
                 }
 
                 CustomStageAction.Q_THEN_E -> {
+                    val groupId = "custom_qe_$idx"
                     out += ResinAction(
                         name = "$tag Q",
                         button = BotButton.BURST_Q,
                         delayMs = DEFAULT_Q_WAIT_MS,
-                        type = ResinActionType.CHECK_BURST_Q,
-                        fallbackButton = BotButton.SKILL_E,
+                        type = ResinActionType.TAP,
                         burstWaitMs = DEFAULT_Q_WAIT_MS,
                         slot = activeSlot,
                         actorName = actor,
-                        shortToken = "Q"
+                        shortToken = "Q",
+                        atomicGroupId = groupId
                     )
                     out += ResinAction(
                         name = "$tag E",
@@ -216,7 +218,8 @@ data class CustomTeamRotationConfig(
                         delayMs = waitMs,
                         slot = activeSlot,
                         actorName = actor,
-                        shortToken = "E"
+                        shortToken = "E",
+                        atomicGroupId = groupId
                     )
                 }
 
@@ -234,16 +237,17 @@ data class CustomTeamRotationConfig(
                 }
 
                 CustomStageAction.Q_PLUS_HOLD_CA -> {
+                    val groupId = "custom_qca_$idx"
                     out += ResinAction(
                         name = "$tag Q",
                         button = BotButton.BURST_Q,
                         delayMs = DEFAULT_Q_WAIT_MS,
-                        type = ResinActionType.CHECK_BURST_Q,
-                        fallbackButton = BotButton.ATTACK,
+                        type = ResinActionType.TAP,
                         burstWaitMs = DEFAULT_Q_WAIT_MS,
                         slot = activeSlot,
                         actorName = actor,
-                        shortToken = "Q"
+                        shortToken = "Q",
+                        atomicGroupId = groupId
                     )
                     out += ResinAction(
                         name = "$tag Giữ CA",

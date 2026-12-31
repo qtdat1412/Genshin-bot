@@ -173,12 +173,12 @@ class CustomRotationTest {
         }
 
         assertTrue(compiled.any { it.type == ResinActionType.HOLD && it.holdMs == 900L })
-        assertTrue(compiled.any { it.type == ResinActionType.CHECK_BURST_Q && it.slot == 4 })
+        assertTrue(compiled.any { it.button == BotButton.BURST_Q && it.type == ResinActionType.TAP && it.slot == 4 })
         assertTrue(compiled.any { it.type == ResinActionType.DASH && it.slot == 3 })
         assertTrue(compiled.any { it.type == ResinActionType.WAIT && it.jitterMs == 0L })
         assertEquals(2, compiled.count { it.name.startsWith("NV2 Đánh") })
 
-        // Kiểm tra cả 2 preset gốc cũng được gắn đúng slot 1..4 cho từng bước CHECK_BURST_Q
+        // Kiểm tra cả 2 preset gốc cũng được gắn đúng slot 1..4 cho từng bước Q bấm thẳng
         val mavPlan = ResinDomainConfig.presetPlan(ResinTeam.MAVUIKA)
         assertEquals(3, mavPlan.steps.first { it.name == "Bennett Q" }.slot)
         assertEquals(4, mavPlan.steps.first { it.name == "Citlali Q" }.slot)
